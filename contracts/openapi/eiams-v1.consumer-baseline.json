@@ -936,11 +936,13 @@
         "src/modules/organization/services/organization.service.ts"
       ],
       "responseProperties": [
+        "email",
         "employeeNumber",
         "fullName",
         "id",
         "jobTitle",
         "orgUnitId",
+        "phone",
         "status"
       ]
     },
@@ -959,11 +961,13 @@
         "src/modules/organization/services/organization.service.ts"
       ],
       "responseProperties": [
+        "email",
         "employeeNumber",
         "fullName",
         "id",
         "jobTitle",
         "orgUnitId",
+        "phone",
         "status"
       ]
     },
@@ -1277,6 +1281,7 @@
         "src/modules/organization/services/organization.service.ts"
       ],
       "responseProperties": [
+        "code",
         "id",
         "name",
         "parentId",
@@ -1300,6 +1305,7 @@
         "src/modules/organization/services/organization.service.ts"
       ],
       "responseProperties": [
+        "code",
         "id",
         "name",
         "parentId",
@@ -1369,9 +1375,7 @@
         "src/modules/receiving/services/receiving.service.ts"
       ],
       "responseProperties": [
-        "code",
-        "id",
-        "nameAr"
+        "name"
       ]
     },
     {
