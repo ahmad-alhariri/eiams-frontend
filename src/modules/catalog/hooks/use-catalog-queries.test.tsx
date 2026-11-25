@@ -5,8 +5,10 @@ import { type PropsWithChildren } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { createQueryClient } from '@/shared/services/query.client'
+import type { ListMaterialsQuery } from '@/shared/types/catalog.wire-types'
 import { fixtureUuid } from '@/test/msw/factories'
 import { okJson, okPageJson } from '@/test/msw/envelope'
+import { wireMaterialUnitConversion } from '@/test/msw/catalog-wire-fixtures'
 import { server } from '@/test/msw/server'
 
 const activeScope = vi.hoisted(() => ({
@@ -26,6 +28,7 @@ import {
   useMaterialFamiliesQuery,
   useMaterialFamilyQuery,
   useMaterialQuery,
+  useMaterialUnitConversionsQuery,
   useMaterialsQuery,
   useUnitOfMeasureQuery,
   useUnitsOfMeasureQuery,
@@ -266,5 +269,171 @@ describe('catalog query hooks', () => {
 
     expect(requestedUrls[0]).toContain('page=1')
     expect(requestedUrls[0]).not.toContain('page=0')
+  })
+
+  it('retains a deferred page only for the same material-list request identity', async () => {
+    let releasePageTwo: (() => void) | undefined
+    let releaseSearch: (() => void) | undefined
+    let markPageTwoStarted: (() => void) | undefined
+    let markSearchStarted: (() => void) | undefined
+    const pageTwoStarted = new Promise<void>((resolve) => {
+      markPageTwoStarted = resolve
+    })
+    const searchStarted = new Promise<void>((resolve) => {
+      markSearchStarted = resolve
+    })
+    const pageTwoWait = new Promise<void>((resolve) => {
+      releasePageTwo = resolve
+    })
+    const searchWait = new Promise<void>((resolve) => {
+      releaseSearch = resolve
+    })
+    const row = (id: string, nameAr: string) => ({ ...makeMaterial(), id, nameAr })
+
+    server.use(
+      http.get(`${API_BASE_URL}/catalog/materials`, async ({ request }) => {
+        const params = new URL(request.url).searchParams
+        const page = Number(params.get('page'))
+        const search = params.get('search')
+        if (search === 'desktop') {
+          markSearchStarted?.()
+          await searchWait
+          return okPageJson([row('search-result', 'نتيجة البحث الجديدة')], {
+            page,
+            pageSize: 20,
+            totalCount: 1,
+            totalPages: 1,
+          })
+        }
+        if (page === 2) {
+          markPageTwoStarted?.()
+          await pageTwoWait
+          return okPageJson([row('page-two', 'نتيجة الصفحة الثانية')], {
+            page,
+            pageSize: 20,
+            totalCount: 40,
+            totalPages: 2,
+          })
+        }
+        return okPageJson([row('page-one', 'نتيجة الصفحة الأولى')], {
+          page,
+          pageSize: 20,
+          totalCount: 40,
+          totalPages: 2,
+        })
+      }),
+    )
+
+    const client = createQueryClient()
+    const wrapper = ({ children }: PropsWithChildren) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    )
+    const { result, rerender } = renderHook(
+      ({ query }: { query: ListMaterialsQuery }) => useMaterialsQuery(query),
+      {
+        initialProps: { query: { page: 1, pageSize: 20, search: 'laptop' } },
+        wrapper,
+      },
+    )
+
+    await waitFor(() => expect(result.current.data?.items[0]?.nameAr).toBe('نتيجة الصفحة الأولى'))
+    rerender({ query: { page: 2, pageSize: 20, search: 'laptop' } })
+    await pageTwoStarted
+    await waitFor(() => {
+      expect(result.current.isPlaceholderData).toBe(true)
+      expect(result.current.data?.items[0]?.nameAr).toBe('نتيجة الصفحة الأولى')
+    })
+
+    rerender({ query: { page: 2, pageSize: 20, search: 'desktop' } })
+    await searchStarted
+    expect(result.current.isPlaceholderData).toBe(false)
+    expect(result.current.data).toBeUndefined()
+
+    releasePageTwo?.()
+    releaseSearch?.()
+    await waitFor(() => expect(result.current.data?.items[0]?.nameAr).toBe('نتيجة البحث الجديدة'))
+  })
+
+  it('does not reuse active conversion rows when the history filter changes', async () => {
+    const materialId = fixtureUuid(25)
+    let releasePageTwo: (() => void) | undefined
+    let releaseHistory: (() => void) | undefined
+    let markPageTwoStarted: (() => void) | undefined
+    let markHistoryStarted: (() => void) | undefined
+    const pageTwoStarted = new Promise<void>((resolve) => {
+      markPageTwoStarted = resolve
+    })
+    const historyStarted = new Promise<void>((resolve) => {
+      markHistoryStarted = resolve
+    })
+    const pageTwoWait = new Promise<void>((resolve) => {
+      releasePageTwo = resolve
+    })
+    const historyWait = new Promise<void>((resolve) => {
+      releaseHistory = resolve
+    })
+    const active = wireMaterialUnitConversion({
+      id: fixtureUuid(26),
+      materialId,
+      status: 'Active',
+    })
+    const archived = wireMaterialUnitConversion({
+      id: fixtureUuid(27),
+      materialId,
+      status: 'Archived',
+    })
+    server.use(
+      http.get(
+        `${API_BASE_URL}/catalog/materials/${materialId}/unit-conversions`,
+        async ({ request }) => {
+          const params = new URL(request.url).searchParams
+          const page = Number(params.get('page'))
+          const includeArchived = params.get('includeArchived') === 'true'
+          if (includeArchived) {
+            markHistoryStarted?.()
+            await historyWait
+            return okPageJson([archived], { page, pageSize: 20, totalCount: 1, totalPages: 1 })
+          }
+          if (page === 2) {
+            markPageTwoStarted?.()
+            await pageTwoWait
+            return okPageJson([wireMaterialUnitConversion({ ...active, id: fixtureUuid(28) })], {
+              page,
+              pageSize: 20,
+              totalCount: 40,
+              totalPages: 2,
+            })
+          }
+          return okPageJson([active], { page, pageSize: 20, totalCount: 40, totalPages: 2 })
+        },
+      ),
+    )
+
+    const client = createQueryClient()
+    const wrapper = ({ children }: PropsWithChildren) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    )
+    const { result, rerender } = renderHook(
+      ({ page, includeArchived }: { page: number; includeArchived: boolean }) =>
+        useMaterialUnitConversionsQuery(materialId, { page, pageSize: 20, includeArchived }),
+      { initialProps: { page: 1, includeArchived: false }, wrapper },
+    )
+
+    await waitFor(() => expect(result.current.data?.items[0]?.id).toBe(active.id))
+    rerender({ page: 2, includeArchived: false })
+    await pageTwoStarted
+    await waitFor(() => {
+      expect(result.current.isPlaceholderData).toBe(true)
+      expect(result.current.data?.items[0]?.id).toBe(active.id)
+    })
+
+    rerender({ page: 2, includeArchived: true })
+    await historyStarted
+    expect(result.current.isPlaceholderData).toBe(false)
+    expect(result.current.data).toBeUndefined()
+
+    releasePageTwo?.()
+    releaseHistory?.()
+    await waitFor(() => expect(result.current.data?.items[0]?.id).toBe(archived.id))
   })
 })

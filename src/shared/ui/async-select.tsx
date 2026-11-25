@@ -25,6 +25,8 @@ export interface AsyncSelectProps<T> {
    * Returns the server result; the component renders at most `maxResults` of them.
    */
   loadOptions: (query: string) => Promise<AsyncSelectOption<T>[]>
+  /** Changes when the lookup context changes, invalidating prior results. */
+  requestKey?: string
   /** Query length that triggers a search. Default: 2. */
   minQueryLength?: number
   /** Maximum number of loader results rendered in the panel. Default: 10. */
@@ -124,6 +126,7 @@ function AsyncSelect<T>({
   value,
   onValueChange,
   loadOptions,
+  requestKey,
   minQueryLength = 2,
   maxResults = 10,
   placeholder = 'اكتب للبحث...',
@@ -145,6 +148,7 @@ function AsyncSelect<T>({
   const [selectedOption, setSelectedOption] = useState<AsyncSelectOption<T> | null>(initialOption)
   const [result, setResult] = useState<{
     query: string
+    requestKey: string | undefined
     options: AsyncSelectOption<T>[]
     status: 'success' | 'error'
   } | null>(null)
@@ -217,7 +221,8 @@ function AsyncSelect<T>({
 
   // The panel state derives from the result atom instead of being synced from
   // an effect, so no synchronous setState happens inside the effect body.
-  const resultMatchesQuery = result != null && result.query === trimmedQuery
+  const resultMatchesQuery =
+    result != null && result.query === trimmedQuery && result.requestKey === requestKey
   const visibleOptions = resultMatchesQuery ? result.options : []
   const status: AsyncSelectStatus = !queryReady
     ? 'idle'
@@ -261,7 +266,7 @@ function AsyncSelect<T>({
         if (requestId !== requestIdRef.current) {
           return
         }
-        setResult({ query, options: loaded.slice(0, maxResults), status: 'success' })
+        setResult({ query, requestKey, options: loaded.slice(0, maxResults), status: 'success' })
         retypingRef.current = false
         if (!interactedRef.current) {
           return
@@ -279,7 +284,7 @@ function AsyncSelect<T>({
         if (requestId !== requestIdRef.current) {
           return
         }
-        setResult({ query, options: [], status: 'error' })
+        setResult({ query, requestKey, options: [], status: 'error' })
         retypingRef.current = false
         if (!interactedRef.current) {
           return
@@ -293,7 +298,7 @@ function AsyncSelect<T>({
           onOpenChangeProp?.(true)
         }
       })
-  }, [trimmedQuery, queryReady, maxResults, disabled, readOnly, onOpenChangeProp])
+  }, [trimmedQuery, queryReady, maxResults, disabled, readOnly, onOpenChangeProp, requestKey])
 
   function handleInputValueChange(next: string, eventDetails: Combobox.Root.ChangeEventDetails) {
     if (disabled || readOnly) {

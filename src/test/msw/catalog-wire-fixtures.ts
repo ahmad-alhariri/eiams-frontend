@@ -146,8 +146,8 @@ export function wireMaterial(overrides: Partial<Material> = {}): Material {
  * NUMBER the contract declares; the generated fixture's string `'12'` is the
  * fiction `docs/material-unit-conversion-contract-decision.md` retired.
  *
- * There is no `status`: a conversion's lifecycle ends in DELETE, so no
- * fixture may mint a status the route does not serve.
+ * Status and rowVersion are served fields used for history filtering and
+ * expectedRowVersion writes.
  */
 export function wireMaterialUnitConversion(
   overrides: Partial<MaterialUnitConversion> = {},
@@ -159,6 +159,8 @@ export function wireMaterialUnitConversion(
       fromUnitId: CATALOG_ALT_UNIT_ID,
       toBaseUnitId: CATALOG_UNIT_ID,
       factor: 12,
+      status: 'Active',
+      rowVersion: 3,
     },
     overrides,
   )

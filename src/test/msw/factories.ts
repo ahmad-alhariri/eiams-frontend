@@ -526,8 +526,8 @@ export function createMaterial(overrides: FixtureOverrides<Material> = {}): Mate
  * fromUnitId, toBaseUnitId, factor }`.
  *
  * `factor` is a JSON NUMBER on the wire even though the column is
- * `DECIMAL(18,6)`; the old string `'12'` was the snapshot's fiction. No
- * `status`, no `material`/`unit`/`baseUnit` references, no `rowVersion`.
+ * `DECIMAL(18,6)`; the old string `'12'` was the snapshot's fiction. It now
+ * includes status and rowVersion, but no material/unit/baseUnit references.
  */
 export function createMaterialUnitConversion(
   overrides: FixtureOverrides<MaterialUnitConversion> = {},
@@ -539,6 +539,8 @@ export function createMaterialUnitConversion(
       fromUnitId: fixtureUuid(26),
       toBaseUnitId: fixtureUuid(23),
       factor: 12,
+      status: 'Active',
+      rowVersion: 3,
     },
     overrides,
   )

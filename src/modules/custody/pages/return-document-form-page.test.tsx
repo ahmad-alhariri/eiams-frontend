@@ -204,7 +204,7 @@ function useDocumentHandlers() {
   server.use(
     // Header section fetches warehouse options for the source-warehouse select.
     http.get(`${API_BASE_URL}/warehouses`, () => okPageJson([WAREHOUSE])),
-    http.get(`${API_BASE_URL}/catalog/materials`, () =>
+    http.get(`${API_BASE_URL}/warehouse-documents/creation-materials`, () =>
       okPageJson([
         CONSUMABLE_MATERIAL,
         ASSET_MATERIAL,
@@ -213,10 +213,26 @@ function useDocumentHandlers() {
         DURABLE_NO_CUSTODY_MATERIAL,
       ]),
     ),
+    http.post(
+      `${API_BASE_URL}/warehouse-documents/creation-materials/recheck`,
+      async ({ request }) => {
+        const body = (await request.json()) as { materialIds: string[] }
+        return okJson(
+          [
+            CONSUMABLE_MATERIAL,
+            ASSET_MATERIAL,
+            DURABLE_QTY_MATERIAL,
+            DURABLE_SERIAL_MATERIAL,
+            DURABLE_NO_CUSTODY_MATERIAL,
+          ].filter((item) => body.materialIds.includes(item.id)),
+        )
+      },
+    ),
     // The line editor resolves an alternative unit's label from the real
     // units-of-measure list; empty here because this suite carries no
     // conversions.
     http.get(`${API_BASE_URL}/catalog/units-of-measure`, () => okPageJson([])),
+    http.get(`${API_BASE_URL}/catalog/materials/:materialId/unit-conversions`, () => okJson([])),
     http.get(`${API_BASE_URL}/warehouses/:warehouseId/capabilities`, () =>
       okJson([
         createWarehouseCapability({

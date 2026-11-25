@@ -152,6 +152,23 @@ describe('query and render profile audit (eiams-frontend-e25-t05)', () => {
     expect(scanRule(pageQueryOffenders)).toEqual([])
   })
 
+  it('uses page-only identity retention for material lists and paged conversions', () => {
+    const source = (path: string) => {
+      const file = SCANNED.find((candidate) => relativeToRepo(candidate) === path)
+      if (file === undefined) throw new Error(`Expected production source in scan: ${path}`)
+      return readSource(file)
+    }
+    const catalogQueries = source('src/modules/catalog/hooks/use-catalog-queries.ts')
+    const referenceQueries = source('src/shared/catalog/use-catalog-reference-queries.ts')
+
+    expect(catalogQueries).toMatch(
+      /placeholderData:\s*keepPreviousDataOnlyForPageChange\(scope,\s*enabled,\s*queryKey,\s*5\)/u,
+    )
+    expect(referenceQueries).toMatch(
+      /placeholderData:\s*keepPreviousDataOnlyForPageChange\(\s*scope,\s*enabled,\s*queryKey,\s*7,\s*options\.allPages !== true,?\s*\)/u,
+    )
+  })
+
   it('detects an arbitrary staleTime number', () => {
     expect(staleTimeOffenders('useQuery({ staleTime: 1234 })')).toHaveLength(1)
     expect(staleTimeOffenders('useQuery({ staleTime: OPERATIONAL_STALE_TIME })')).toHaveLength(0)

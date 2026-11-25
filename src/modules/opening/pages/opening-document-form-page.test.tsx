@@ -159,7 +159,12 @@ function usePageHandlers(
         reversedBy: null,
       }),
     ),
-    http.get(`${API_BASE_URL}/catalog/materials`, () => okPageJson([material, assetMaterial])),
+    http.get(`${API_BASE_URL}/warehouse-documents/creation-materials`, () =>
+      okPageJson([material, assetMaterial]),
+    ),
+    http.post(`${API_BASE_URL}/warehouse-documents/creation-materials/recheck`, () =>
+      okJson([material, assetMaterial]),
+    ),
     http.get(`${API_BASE_URL}/warehouses/:warehouseId/capabilities`, () =>
       okJson(capabilityResponse),
     ),
@@ -576,19 +581,18 @@ describe('OpeningDocumentFormPage', () => {
   }, 10_000)
 
   it('shows a server-authoritative one-time policy rejection and remains on the draft page', async () => {
+    const store: WarehouseDocument[] = []
+    let completeDraftCalls = 0
+    usePageHandlers(store, () => 'EIAMS-OPN-2024-0009')
     server.use(
-      http.post(`${API_BASE_URL}/warehouse-documents/complete-draft`, () =>
+      http.post(`${API_BASE_URL}/warehouse-documents/complete-draft`, () => {
+        completeDraftCalls += 1
         // "Already initialized" is a real, specific backend policy rejection:
         // OPENING_DOCUMENTS_ALREADY_INITIALIZED, 409 (OpeningDocumentsErrors.cs).
         // The invented `validation.failed` matched no code in the API, and the
         // bespoke titleAr hand-wrote Arabic the server cannot produce.
-        errJson(409, { code: 'OPENING_DOCUMENTS_ALREADY_INITIALIZED' }),
-      ),
-      http.get(`${API_BASE_URL}/warehouses`, () => okPageJson([warehouse])),
-      http.get(`${API_BASE_URL}/catalog/materials`, () => okPageJson([material])),
-      http.get(`${API_BASE_URL}/warehouses/:warehouseId/capabilities`, () => okJson([capability])),
-      http.get(`${API_BASE_URL}/catalog/materials/:materialId/unit-conversions`, () => okJson([])),
-      unitsOfMeasureHandler(),
+        return errJson(409, { code: 'OPENING_DOCUMENTS_ALREADY_INITIALIZED' })
+      }),
     )
 
     const user = userEvent.setup()
@@ -598,6 +602,7 @@ describe('OpeningDocumentFormPage', () => {
     await user.click(screen.getByRole('button', { name: 'حفظ المسودة' }))
 
     expect(await screen.findByText('سبق تهيئة الرصيد الافتتاحي لهذا المستودع.')).toBeInTheDocument()
+    expect(completeDraftCalls).toBe(1)
     expect(
       screen.getByText(
         'الرصيد الافتتاحي إجراء تهيئة لمرة واحدة وليس مستنداً دورياً. يعرض النظام نتيجة التحقق المعتمدة عند حفظ المسودة أو متابعة دورة المستند.',

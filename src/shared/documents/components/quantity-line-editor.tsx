@@ -9,7 +9,10 @@ import {
 } from '@/shared/catalog/use-catalog-reference-queries'
 import { MATERIAL_KIND_LABELS } from '@/shared/catalog/material-kind-labels'
 import { isMaterialKind, policyDescription } from '@/shared/catalog/material-kind-policy'
-import { useScopedMaterialSelector } from '@/shared/scopes/use-scoped-material-selector'
+import {
+  useCreationMaterialSelection,
+  type CreationMaterialGate,
+} from '@/shared/documents/use-creation-material-selection'
 import {
   UNBOUND_CAPABILITY_VALIDATOR,
   type CapabilityValidatorBinding,
@@ -92,6 +95,8 @@ export interface QuantityLineEditorProps {
    * its own rule here; the editor never learns that rule.
    */
   materialFilter?: ((material: Material) => boolean) | undefined
+  materialFilterKey?: string
+  onMaterialGateChange?: (gate: CreationMaterialGate) => void
   /**
    * Optional factory binding the editor to the session's capability validator.
    * The factory is invoked once per render with the document's warehouseId, so a
@@ -176,6 +181,7 @@ interface MaterialSelectorControlProps {
   onValueChange: (value: string | null, option: AsyncSelectOption<Material> | undefined) => void
   scopeReady: boolean
   value: string
+  requestKey: string
 }
 
 /**
@@ -189,12 +195,14 @@ function MaterialSelectorControl({
   onValueChange,
   scopeReady,
   value,
+  requestKey,
 }: MaterialSelectorControlProps) {
   const { error, formDescriptionId, formItemId, formMessageId, required } = useFormField()
   return (
     <AsyncSelect<Material>
       value={value === '' ? null : value}
       loadOptions={loadOptions}
+      requestKey={requestKey}
       onValueChange={onValueChange}
       disabled={disabled || !scopeReady}
       inputProps={{
@@ -287,6 +295,8 @@ interface QuantityLineRowProps {
   balance?: number | null | undefined
   /** Page-supplied extra content for this line (D-IAR-01 asset selector slot). */
   assetSlot?: ReactNode
+  materialRequestKey: string
+  materialGate: CreationMaterialGate
 }
 
 /**
@@ -308,6 +318,8 @@ function QuantityLineRow({
   validates,
   balance,
   assetSlot,
+  materialRequestKey,
+  materialGate,
 }: QuantityLineRowProps) {
   const { control, getValues, setValue } = useFormContext<DocumentLinesContainer>()
   const line = (useWatch({ control, name: `lines.${index}` }) ?? {}) as Partial<QuantityLineValues>
@@ -315,6 +327,7 @@ function QuantityLineRow({
   const activeMaterialId = line.materialId ?? ''
   const conversionsQuery = useMaterialUnitConversionsQuery(
     activeMaterialId === '' ? undefined : activeMaterialId,
+    { includeArchived: false },
   )
   const capability = validates(line.materialDomainId, operation)
   const materialKind = isMaterialKind(line.materialKind) ? line.materialKind : null
@@ -337,6 +350,7 @@ function QuantityLineRow({
               <FormLabel>المادة</FormLabel>
               <MaterialSelectorControl
                 value={materialField.value}
+                requestKey={materialRequestKey}
                 onValueChange={(nextValue, option) => {
                   const payload = option?.payload
                   materialField.onChange(nextValue ?? '')
@@ -383,6 +397,12 @@ function QuantityLineRow({
                 </p>
               )}
               <FormMessage />
+              {materialGate.status === 'invalid' &&
+              materialGate.materialIds.includes(activeMaterialId) ? (
+                <p role="alert" className="text-sm text-destructive">
+                  هذه المادة غير مؤهلة في سياق المستند الحالي؛ أزلها أو اختر مادة أخرى.
+                </p>
+              ) : null}
             </FormItem>
           )}
         />
@@ -610,31 +630,30 @@ export function QuantityLineEditor({
   assetSlotForLine,
   includeAssetMaterials = false,
   materialFilter,
+  materialFilterKey,
+  onMaterialGateChange,
 }: QuantityLineEditorProps) {
   const { control, formState } = useFormContext<DocumentLinesContainer>()
   const { fields, append, remove } = useFieldArray({ control, name: 'lines' })
-  const materialSelector = useScopedMaterialSelector(includeAssetMaterials)
-  const filteredLoadOptions = useCallback(
-    async (query: string) => {
-      const results = await materialSelector.loadOptions(query)
-      if (materialFilter === undefined) {
-        return results
-      }
-      // The rule belongs to the calling document module; the editor only
-      // applies it. An option without a material payload cannot be judged, so
-      // it is not offered.
-      return results.filter(
-        (option) => option.payload !== undefined && materialFilter(option.payload),
-      )
-    },
-    [materialSelector, materialFilter],
+  const lines = useWatch({ control, name: 'lines' })
+  const allowMaterial = useCallback(
+    (material: Material) =>
+      (includeAssetMaterials || material.materialKind !== 'Asset') &&
+      (materialFilter === undefined || materialFilter(material)),
+    [includeAssetMaterials, materialFilter],
   )
+  const creationMaterials = useCreationMaterialSelection(
+    warehouseId ? { warehouseId, documentType, creationFlow: 'CompleteDraft' } : undefined,
+    (lines ?? []).map((line) => line?.materialId ?? ''),
+    allowMaterial,
+    materialFilterKey,
+  )
+  const filteredLoadOptions = creationMaterials.loadOptions
   const capabilityValidator: CapabilityValidatorBinding =
     capabilityValidation === undefined
       ? UNBOUND_CAPABILITY_VALIDATOR
       : capabilityValidation(warehouseId)
   const operation = capabilityOperationFor(documentType)
-  const lines = useWatch({ control, name: 'lines' })
   const capabilityGate = useMemo(
     () => capabilityGateForLines(lines ?? [], operation, capabilityValidator.validates),
     [lines, operation, capabilityValidator.validates],
@@ -664,6 +683,11 @@ export function QuantityLineEditor({
     onCapabilityGateChange?.(capabilityGate)
   }, [capabilityGate, onCapabilityGateChange])
 
+  useEffect(
+    () => onMaterialGateChange?.(creationMaterials.gate),
+    [creationMaterials.gate, onMaterialGateChange],
+  )
+
   return (
     <div data-slot="quantity-line-editor" className="flex flex-col gap-3">
       {fields.length === 0 ? (
@@ -680,7 +704,9 @@ export function QuantityLineEditor({
             loadMaterials={filteredLoadOptions}
             onRemove={() => remove(index)}
             operation={operation}
-            scopeReady={materialSelector.scopeReady}
+            scopeReady={creationMaterials.contextReady}
+            materialRequestKey={creationMaterials.requestKey}
+            materialGate={creationMaterials.gate}
             unitLabel={unitLabel}
             validates={capabilityValidator.validates}
             {...(balanceForLine === undefined ? {} : { balance: balanceForLine(index) })}
@@ -697,7 +723,7 @@ export function QuantityLineEditor({
         type="button"
         variant="outline"
         className="justify-self-start"
-        disabled={disabled || !materialSelector.scopeReady}
+        disabled={disabled || !creationMaterials.contextReady}
         onClick={() => append(createEmptyQuantityLine())}
       >
         <IconPlus aria-hidden data-icon="inline-start" />

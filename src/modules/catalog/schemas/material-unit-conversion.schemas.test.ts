@@ -31,7 +31,7 @@ describe('material unit-conversion schema', () => {
     )
   })
 
-  it('requires a unit and never emits a status the record does not carry', () => {
+  it('requires a valid unit and keeps read-only lifecycle metadata out of write forms', () => {
     expect(materialUnitConversionSchema.safeParse({ ...validValues, fromUnitId: '' }).success).toBe(
       false,
     )
@@ -39,10 +39,7 @@ describe('material unit-conversion schema', () => {
       materialUnitConversionSchema.safeParse({ ...validValues, fromUnitId: 'x' }).success,
     ).toBe(false)
 
-    // A conversion has no status: its lifecycle is DELETE, not status change.
-    // Zod strips an unknown key rather than rejecting it, so the assertion is on
-    // the parsed output — a silent `status: 'Active'` in a body is exactly the
-    // defect this keeps out.
+    // Status is response metadata, never a form-controlled write field.
     const parsed = materialUnitConversionSchema.safeParse({ ...validValues, status: 'Active' })
     expect(parsed.success).toBe(true)
     expect(parsed.data).toEqual({ fromUnitId: validValues.fromUnitId, factor: 12 })
@@ -56,12 +53,10 @@ describe('material unit-conversion schema', () => {
     })
   })
 
-  it('maps an update request to the factor alone', () => {
-    // Correcting a factor does not re-point the units: `fromUnitId` and
-    // `toBaseUnitId` mean remove-and-add, not update.
-    const request = toUpdateMaterialUnitConversionRequest({ ...validValues, factor: 10 })
+  it('maps update with factor and the rowVersion from the reviewed snapshot', () => {
+    const request = toUpdateMaterialUnitConversionRequest({ ...validValues, factor: 10 }, 6)
 
-    expect(request).toEqual({ factor: 10 })
+    expect(request).toEqual({ factor: 10, expectedRowVersion: 6 })
     expect(request).not.toHaveProperty('fromUnitId')
     expect(request).not.toHaveProperty('toBaseUnitId')
     expect(request).not.toHaveProperty('materialId')

@@ -13,6 +13,7 @@ import type {
 import { MASTER_DATA_STALE_TIME } from '@/shared/services/query.client'
 import {
   keepPreviousDataInSameScope,
+  keepPreviousDataOnlyForPageChange,
   queryKeys,
   RESOURCES,
   type ScopeCacheKey,
@@ -197,16 +198,18 @@ export function useMaterialsQuery(
   options: { enabled?: boolean } = {},
 ) {
   const scope = useActiveScopeCacheKey()
+  const queryKey = queryKeys.scoped(
+    scope ?? { kind: 'enterprise' },
+    CATALOG_RESOURCE,
+    'materials',
+    query,
+  )
+  const enabled = options.enabled !== undefined ? options.enabled : scope !== undefined
   return useQuery({
-    placeholderData: keepPreviousDataInSameScope(scope),
-    queryKey: queryKeys.scoped(
-      scope ?? { kind: 'enterprise' },
-      CATALOG_RESOURCE,
-      'materials',
-      query,
-    ),
+    placeholderData: keepPreviousDataOnlyForPageChange(scope, enabled, queryKey, 5),
+    queryKey,
     queryFn: ({ signal }) => catalogService.listMaterials(query, { signal }),
-    enabled: options.enabled !== undefined ? options.enabled : scope !== undefined,
+    enabled,
     staleTime: MASTER_DATA_STALE_TIME,
   })
 }

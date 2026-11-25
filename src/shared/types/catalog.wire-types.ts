@@ -45,7 +45,8 @@ export type TrackingType = 'Quantity' | 'Serial'
 
 /**
  * THE ONE VERSIONED AGGREGATE IN THIS MODULE — and the field is
- * `catalogVersion`, NOT `rowVersion`.
+ * `catalogVersion`, NOT `rowVersion`. MaterialUnitConversion independently
+ * uses its own `rowVersion` for conversion lifecycle writes.
  *
  * Materials bind `expectedCatalogVersion` (required, `> 0`) on UPDATE. The
  * frontend used to send `rowVersion`, which no material record carries, and
@@ -59,10 +60,9 @@ export type TrackingType = 'Quantity' | 'Serial'
  * `MATERIALS_CLASSIFICATION_LOCKED` (kind/tracking changed after operational
  * use) and `MATERIALS_ARCHIVED_IS_TERMINAL` (Archived is terminal).
  *
- * NO other catalog entity has any version. Do NOT add `expectedRowVersion` /
- * `rowVersion` to domain / category / family / unit / conversion — the columns
- * do not exist, the records do not bind them, and a single "upsert" shape
- * carrying `rowVersion` everywhere is what broke every material save.
+ * No other catalog record besides Material and MaterialUnitConversion is
+ * versioned. Do NOT mix the two concurrency contracts or add versions to
+ * domain / category / family / unit.
  *
  * `requiresAssetNumber` is SERVER-DERIVED (`MaterialResponse` comment +
  * create record omits it): readable, never sendable.
@@ -97,13 +97,8 @@ export interface Material {
 }
 
 /**
- * `{ id, materialId, fromUnitId, toBaseUnitId, factor }`.
- *
- * NO `status` field — a conversion is not a suspendable master record; its
- * lifecycle is DELETE, not status change. That is also why
- * {@link MaterialUnitConversionPage} has no status filter and why the service
- * exposes `removeMaterialUnitConversion` and NO
- * `setMaterialUnitConversionStatus`.
+ * `GET` response for a material unit conversion. Archived rows remain part of
+ * history and retain their optimistic-concurrency token.
  *
  * `factor` is a JSON **NUMBER** on the wire (`"factor":12.000000`), even
  * though the column is `DECIMAL(18,6)`. The shared `api-contracts.ts` design
@@ -119,7 +114,11 @@ export interface MaterialUnitConversion {
   readonly fromUnitId: Uuid
   readonly toBaseUnitId: Uuid
   readonly factor: number
+  readonly status: MaterialUnitConversionStatus
+  readonly rowVersion: number
 }
+
+export type MaterialUnitConversionStatus = 'Active' | 'Archived'
 
 /**
  * `{ items, page, pageSize, totalItems, totalPages, hasPreviousPage,
@@ -129,12 +128,13 @@ export interface MaterialUnitConversion {
 export type MaterialUnitConversionPage = ApiPage<MaterialUnitConversion>
 
 /**
- * `GET /catalog/materials/{materialId}/unit-conversions` binds NO filter —
- * the material comes from the path and nothing else but pagination applies.
+ * `GET /catalog/materials/{materialId}/unit-conversions` supports optional
+ * archived history. Omitted/false returns active rows only.
  */
 export interface ListMaterialUnitConversionsQuery {
   readonly page?: number
   readonly pageSize?: number
+  readonly includeArchived?: boolean
 }
 
 /**

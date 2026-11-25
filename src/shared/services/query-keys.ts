@@ -1,4 +1,4 @@
-import type { QueryClient, QueryKey } from '@tanstack/react-query'
+import { hashKey, type QueryClient, type QueryKey } from '@tanstack/react-query'
 
 export type ScopeCacheKey =
   { kind: 'enterprise' } | { kind: 'site'; id: string } | { kind: 'warehouse'; id: string }
@@ -81,6 +81,69 @@ export function keepPreviousDataInSameScope(
     matchesScope(previousQuery.queryKey, scope)
       ? previousData
       : undefined
+}
+
+/**
+ * Keeps rows only while a query changes its page number and nothing else.
+ * Callers pass the full current key and the index of its request object so the
+ * comparison covers scope, resource, entity id, filters, search, page size,
+ * includeArchived, and any trailing query-mode segments.
+ */
+export function keepPreviousDataOnlyForPageChange(
+  scope: ScopeCacheKey | undefined,
+  enabled: boolean,
+  currentQueryKey: QueryKey,
+  requestQueryIndex: number,
+  allowPlaceholder = true,
+): <TData>(
+  previousData: TData | undefined,
+  previousQuery: { readonly queryKey: QueryKey } | undefined,
+) => TData | undefined {
+  return <TData>(
+    previousData: TData | undefined,
+    previousQuery: { readonly queryKey: QueryKey } | undefined,
+  ): TData | undefined => {
+    if (
+      scope === undefined ||
+      !enabled ||
+      !allowPlaceholder ||
+      previousData === undefined ||
+      previousQuery === undefined ||
+      requestQueryIndex < 0 ||
+      requestQueryIndex >= currentQueryKey.length ||
+      previousQuery.queryKey.length !== currentQueryKey.length
+    ) {
+      return undefined
+    }
+
+    const previousRequest = previousQuery.queryKey[requestQueryIndex]
+    const currentRequest = currentQueryKey[requestQueryIndex]
+    if (!isPageRequest(previousRequest) || !isPageRequest(currentRequest)) return undefined
+    if (
+      !Number.isSafeInteger(previousRequest.page) ||
+      !Number.isSafeInteger(currentRequest.page) ||
+      previousRequest.page < 1 ||
+      currentRequest.page < 1 ||
+      previousRequest.page === currentRequest.page
+    ) {
+      return undefined
+    }
+
+    const previousIdentity = [...previousQuery.queryKey]
+    const currentIdentity = [...currentQueryKey]
+    previousIdentity[requestQueryIndex] = requestWithoutPage(previousRequest)
+    currentIdentity[requestQueryIndex] = requestWithoutPage(currentRequest)
+
+    return hashKey(previousIdentity) === hashKey(currentIdentity) ? previousData : undefined
+  }
+}
+
+function isPageRequest(value: unknown): value is Record<string, unknown> & { page: number } {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && 'page' in value
+}
+
+function requestWithoutPage(request: Record<string, unknown> & { page: number }) {
+  return Object.fromEntries(Object.entries(request).filter(([key]) => key !== 'page'))
 }
 
 /** Invalidates all cached server data belonging to one active scope. */

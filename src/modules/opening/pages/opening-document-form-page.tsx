@@ -28,6 +28,7 @@ import {
   documentHeaderSchema,
 } from '@/shared/documents/document-header-form'
 import { useScopedWarehouseSelector } from '@/shared/scopes/use-scoped-warehouse-selector'
+import type { CreationMaterialGate } from '@/shared/documents/use-creation-material-selection'
 import { useWarehouseCapabilityValidation } from '@/modules/warehouse/hooks/use-warehouse-capability-validation'
 import {
   assetLineSchema,
@@ -163,6 +164,14 @@ export default function OpeningDocumentFormPage() {
   const [assetCapabilityGate, setAssetCapabilityGate] = useState<AssetLineCapabilityGate>({
     status: 'ready',
   })
+  const [quantityMaterialGate, setQuantityMaterialGate] = useState<CreationMaterialGate>({
+    status: 'unknown',
+    messageAr: 'جارٍ التحقق من أهلية المواد المختارة في سياق المستند الحالي.',
+  })
+  const [assetMaterialGate, setAssetMaterialGate] = useState<CreationMaterialGate>({
+    status: 'unknown',
+    messageAr: 'جارٍ التحقق من أهلية المواد المختارة في سياق المستند الحالي.',
+  })
   const form = useForm<OpeningDocumentFormValues>({
     resolver: zodResolver(openingDocumentFormSchema) as Resolver<OpeningDocumentFormValues>,
     defaultValues: DEFAULT_VALUES,
@@ -187,7 +196,10 @@ export default function OpeningDocumentFormPage() {
   const initializationStatus = initializationQuery.data?.status
   const isAlreadyInitialized = blocksNewOpeningDocument(initializationStatus)
   const initializationBlockMessageAr = openingInitializationBlockMessageAr(initializationStatus)
-  const saveDisabled = isSaving || isCapabilityUnverified || isAlreadyInitialized
+  const materialGateReady =
+    quantityMaterialGate.status === 'ready' && assetMaterialGate.status === 'ready'
+  const saveDisabled =
+    isSaving || isCapabilityUnverified || isAlreadyInitialized || !materialGateReady
   const onQuantityCapabilityGateChange = useCallback((nextGate: QuantityLineCapabilityGate) => {
     setQuantityCapabilityGate((currentGate) =>
       retainEquivalentCapabilityGate(currentGate, nextGate),
@@ -196,10 +208,18 @@ export default function OpeningDocumentFormPage() {
   const onAssetCapabilityGateChange = useCallback((nextGate: AssetLineCapabilityGate) => {
     setAssetCapabilityGate((currentGate) => retainEquivalentCapabilityGate(currentGate, nextGate))
   }, [])
+  const onQuantityMaterialGateChange = useCallback(
+    (gate: CreationMaterialGate) => setQuantityMaterialGate(gate),
+    [],
+  )
+  const onAssetMaterialGateChange = useCallback(
+    (gate: CreationMaterialGate) => setAssetMaterialGate(gate),
+    [],
+  )
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (capabilityGate.status !== 'ready') {
+    if (capabilityGate.status !== 'ready' || !materialGateReady) {
       return
     }
     // Defence in depth: `saveDisabled` already hides the button, but a
@@ -319,6 +339,7 @@ export default function OpeningDocumentFormPage() {
               warehouseId={headerWarehouseId || undefined}
               disabled={isSaving}
               onCapabilityGateChange={onQuantityCapabilityGateChange}
+              onMaterialGateChange={onQuantityMaterialGateChange}
               capabilityValidation={useWarehouseCapabilityValidation}
             />
             <h3 className="border-t border-border pt-3 text-sm font-medium text-foreground">
@@ -330,9 +351,19 @@ export default function OpeningDocumentFormPage() {
               disabled={isSaving}
               namePrefix="assetLines"
               onCapabilityGateChange={onAssetCapabilityGateChange}
+              onMaterialGateChange={onAssetMaterialGateChange}
               capabilityValidation={useWarehouseCapabilityValidation}
             />
           </section>
+          {!materialGateReady ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              {quantityMaterialGate.status !== 'ready'
+                ? quantityMaterialGate.messageAr
+                : assetMaterialGate.status !== 'ready'
+                  ? assetMaterialGate.messageAr
+                  : ''}
+            </p>
+          ) : null}
           {capabilityGate.status !== 'ready' ? (
             <div
               data-slot="opening-capability-notice"

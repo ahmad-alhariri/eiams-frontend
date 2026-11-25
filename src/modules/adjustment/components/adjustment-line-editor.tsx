@@ -1,12 +1,20 @@
-﻿import { useFieldArray, useFormContext, Controller } from 'react-hook-form'
+﻿import { useEffect } from 'react'
+import { useFieldArray, useFormContext, Controller, useWatch } from 'react-hook-form'
 
 import type { AdjustmentFormValues } from '@/modules/adjustment/schemas/adjustment-form.schemas'
-import { useScopedMaterialSelector } from '@/shared/scopes/use-scoped-material-selector'
+import {
+  useCreationMaterialSelection,
+  type CreationMaterialGate,
+} from '@/shared/documents/use-creation-material-selection'
 import { AsyncSelect } from '@/shared/ui/async-select'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
 import { Textarea } from '@/shared/ui/textarea'
+import type { OptionLoader } from '@/shared/selectors/selector-adapter'
+import type { Material } from '@/shared/types/catalog.wire-types'
+
+const COUNT_VARIANCE_MATERIAL_GATE: CreationMaterialGate = { status: 'ready' }
 
 /**
  * Signed adjustment-line editor (e21-t05), mounted under the page's form
@@ -25,15 +33,34 @@ import { Textarea } from '@/shared/ui/textarea'
  */
 export function AdjustmentLineEditor({
   purpose,
+  warehouseId,
   disabled,
+  onMaterialGateChange,
 }: {
   purpose: AdjustmentFormValues['header']['purpose']
+  warehouseId?: string | undefined
   disabled?: boolean
+  onMaterialGateChange?: (gate: CreationMaterialGate) => void
 }) {
   const { control } = useFormContext<AdjustmentFormValues>()
   const { fields, append, remove } = useFieldArray({ control, name: 'lines' })
   const isSubmitting = disabled === true
   const isVarianceMode = purpose === 'CountVariance'
+  const lines = useWatch({ control, name: 'lines' }) ?? []
+  const materialSelection = useCreationMaterialSelection(
+    !isVarianceMode && warehouseId
+      ? { warehouseId, documentType: 'Adjustment', creationFlow: 'Adjustment' }
+      : undefined,
+    isVarianceMode ? [] : lines.map((line) => line?.materialId ?? ''),
+  )
+
+  useEffect(
+    () =>
+      onMaterialGateChange?.(
+        isVarianceMode ? COUNT_VARIANCE_MATERIAL_GATE : materialSelection.gate,
+      ),
+    [isVarianceMode, materialSelection.gate, onMaterialGateChange],
+  )
 
   return (
     <section
@@ -57,7 +84,15 @@ export function AdjustmentLineEditor({
           data-slot="adjustment-line-row"
           className="grid items-start gap-3 rounded-md border border-border/60 p-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,2fr)_auto]"
         >
-          <MaterialCell index={index} readOnly={isVarianceMode} />
+          <MaterialCell
+            index={index}
+            readOnly={isVarianceMode}
+            loadOptions={materialSelection.loadOptions}
+            requestKey={materialSelection.requestKey}
+            materialGate={materialSelection.gate}
+            scopeReady={materialSelection.contextReady}
+            disabled={isSubmitting}
+          />
           <DeltaCell index={index} readOnly={isVarianceMode} />
           <ReasonCell index={index} />
           {!isVarianceMode ? (
@@ -94,9 +129,24 @@ function emptyLine() {
   return { materialId: '', materialNameAr: '', quantityDelta: 0, reason: '' }
 }
 
-function MaterialCell({ index, readOnly }: { index: number; readOnly?: boolean }) {
+function MaterialCell({
+  index,
+  readOnly,
+  loadOptions,
+  requestKey,
+  materialGate,
+  scopeReady,
+  disabled,
+}: {
+  index: number
+  readOnly?: boolean
+  loadOptions: OptionLoader<Material>
+  requestKey: string
+  materialGate: CreationMaterialGate
+  scopeReady: boolean
+  disabled: boolean
+}) {
   const { control, watch, setValue } = useFormContext<AdjustmentFormValues>()
-  const materialSelector = useScopedMaterialSelector()
   const line = watch(`lines.${index}`)
 
   if (readOnly) {
@@ -135,12 +185,20 @@ function MaterialCell({ index, readOnly }: { index: number; readOnly?: boolean }
                 { shouldValidate: false },
               )
             }}
-            loadOptions={materialSelector.loadOptions}
+            loadOptions={loadOptions}
+            requestKey={requestKey}
+            disabled={disabled || !scopeReady}
             placeholder="ابحث عن المادة..."
             inputProps={{ 'aria-label': `مادة البند ${index + 1}` }}
           />
         )}
       />
+      {materialGate.status === 'invalid' &&
+      materialGate.materialIds.includes(line?.materialId ?? '') ? (
+        <p role="alert" className="text-sm text-destructive">
+          هذه المادة غير مؤهلة في سياق التسوية الحالي؛ أزلها أو اختر مادة أخرى.
+        </p>
+      ) : null}
     </div>
   )
 }

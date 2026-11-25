@@ -37,6 +37,8 @@ import type {
   MaterialUnitConversion,
   CreateMaterialUnitConversionRequest,
   UpdateMaterialUnitConversionRequest,
+  ArchiveMaterialUnitConversionRequest,
+  ReplaceMaterialUnitConversionRequest,
   MaterialUnitConversionPage,
   ListMaterialUnitConversionsQuery,
 } from '@/modules/catalog/types/catalog.api-types'
@@ -132,20 +134,18 @@ function materialsQuery(query: ListMaterialsQuery): WireQuery {
  * Create and update are DELIBERATELY separate types, not one "upsert": the
  * update routes accept strictly smaller bodies (domains drop `code`,
  * categories drop `materialDomainId`/`parentCategoryId`, families drop
- * `categoryId`, materials drop `familyId`/`baseUnitId`) and only Material is
- * versioned. A single upsert type is what previously let the UI send
- * `rowVersion` — a field no catalog entity except Material's
- * `catalogVersion` equivalent even has — on every material save, which the
- * backend rejects with 400 `REQUEST_VALIDATION_FAILED`.
+ * `categoryId`, materials drop `familyId`/`baseUnitId`). Material writes echo
+ * `expectedCatalogVersion`; conversion lifecycle writes echo their own
+ * `expectedRowVersion` from the reviewed conversion snapshot.
  *
  * Return types follow the controllers: a `Result<Guid>` handler answers
  * `{ id }` (`ResourceIdResponse`, HTTP 200 — never 201), and a plain `Result`
  * handler answers an EMPTY body (`requestEmpty`). Declaring `Promise<Material>`
  * for an update handed callers a phantom record the server never sent.
  *
- * Category re-parenting is its own command (`PUT .../parent`), and the
- * unit-conversion lifecycle ends in DELETE — there is no conversion status
- * command because no catalog unit-conversion controller serves one.
+ * Category re-parenting is its own command (`PUT .../parent`). Conversions
+ * retain archived rows, support atomic replace, and guard each lifecycle write
+ * with the conversion's rowVersion.
  */
 export interface CatalogService {
   listUnitsOfMeasure: (
@@ -234,9 +234,20 @@ export interface CatalogService {
     materialUnitConversionId: string,
     request: UpdateMaterialUnitConversionRequest,
   ) => Promise<void>
+  archiveMaterialUnitConversion: (
+    materialId: string,
+    materialUnitConversionId: string,
+    request: ArchiveMaterialUnitConversionRequest,
+  ) => Promise<void>
+  replaceMaterialUnitConversion: (
+    materialId: string,
+    materialUnitConversionId: string,
+    request: ReplaceMaterialUnitConversionRequest,
+  ) => Promise<ResourceIdResponse>
   removeMaterialUnitConversion: (
     materialId: string,
     materialUnitConversionId: string,
+    expectedRowVersion: number,
   ) => Promise<void>
 }
 
@@ -492,7 +503,31 @@ export function createCatalogService(transport: ApiTransport): CatalogService {
       })
     },
 
-    async removeMaterialUnitConversion(materialId, materialUnitConversionId) {
+    async archiveMaterialUnitConversion(materialId, materialUnitConversionId, request) {
+      await transport.requestEmpty({
+        path: `${pathWithId(
+          pathWithId(MATERIAL_UNIT_CONVERSION_PATH, '{materialId}', materialId),
+          '{materialUnitConversionId}',
+          materialUnitConversionId,
+        )}/archive`,
+        method: 'POST',
+        body: request,
+      })
+    },
+
+    async replaceMaterialUnitConversion(materialId, materialUnitConversionId, request) {
+      return await transport.request<ResourceIdResponse>({
+        path: `${pathWithId(
+          pathWithId(MATERIAL_UNIT_CONVERSION_PATH, '{materialId}', materialId),
+          '{materialUnitConversionId}',
+          materialUnitConversionId,
+        )}/replace`,
+        method: 'POST',
+        body: request,
+      })
+    },
+
+    async removeMaterialUnitConversion(materialId, materialUnitConversionId, expectedRowVersion) {
       await transport.requestEmpty({
         path: pathWithId(
           pathWithId(MATERIAL_UNIT_CONVERSION_PATH, '{materialId}', materialId),
@@ -500,6 +535,7 @@ export function createCatalogService(transport: ApiTransport): CatalogService {
           materialUnitConversionId,
         ),
         method: 'DELETE',
+        query: { expectedRowVersion },
       })
     },
   }

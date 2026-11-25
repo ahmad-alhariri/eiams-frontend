@@ -19,6 +19,7 @@ const activeScope = vi.hoisted(() => ({
   key: { kind: 'enterprise' as const } as { kind: 'enterprise' } | undefined,
 }))
 const permissions = vi.hoisted(() => ({ canManage: false }))
+const toastError = vi.hoisted(() => vi.fn())
 
 vi.mock('@/modules/auth/hooks/use-active-scope-context', () => ({
   useActiveScopeContext: () => ({ activeScopeCacheKey: activeScope.key }),
@@ -28,6 +29,10 @@ vi.mock('@/modules/auth/hooks/use-permission', () => ({
   usePermission: () => ({
     has: (code: string) => code === 'catalog.manage' && permissions.canManage,
   }),
+}))
+
+vi.mock('@/shared/ui/toast-manager', () => ({
+  toast: { success: vi.fn(), error: toastError, warning: vi.fn(), info: vi.fn() },
 }))
 
 const API_BASE_URL = '/api/v1'
@@ -83,6 +88,7 @@ function createWrapper(options: { retry?: false } = {}) {
 afterEach(() => {
   activeScope.key = { kind: 'enterprise' }
   permissions.canManage = false
+  toastError.mockClear()
 })
 
 describe('MaterialsListPage', () => {
@@ -194,7 +200,7 @@ describe('MaterialsListPage', () => {
     expect(receivedKinds.every((kind) => kind === null)).toBe(true)
   })
 
-  it('debounces the search over the loaded page and retries a failed materials request', async () => {
+  it('debounces server search and retries a failed materials request', async () => {
     const user = userEvent.setup()
     const searches: string[] = []
     let attempts = 0
@@ -219,9 +225,76 @@ describe('MaterialsListPage', () => {
     await user.type(screen.getByRole('searchbox', { name: 'بحث' }), 'حاسوب')
 
     await waitFor(() => expect(screen.getByText('حاسوب مكتبي')).toBeInTheDocument())
-    // No materials list binds `search`, so the box filters the rows the server
-    // already sent rather than issuing another request the server would ignore.
-    expect(searches.every((search) => search === '')).toBe(true)
+    await waitFor(() => expect(searches).toContain('حاسوب'))
+  })
+
+  it('resets to page one when server search changes', async () => {
+    const user = userEvent.setup()
+    const requests: Array<{ page: string | null; search: string | null }> = []
+    server.use(
+      http.get(`${API_BASE_URL}/catalog/materials`, ({ request }) => {
+        const url = new URL(request.url)
+        requests.push({
+          page: url.searchParams.get('page'),
+          search: url.searchParams.get('search'),
+        })
+        return okPageJson([makeMaterial()], {
+          page: Number(url.searchParams.get('page') ?? 1),
+          pageSize: 10,
+          totalCount: 30,
+          totalPages: 3,
+        })
+      }),
+      http.get(`${API_BASE_URL}/catalog/families`, () => okPageJson([])),
+      http.get(`${API_BASE_URL}/catalog/units-of-measure`, () => okPageJson([])),
+    )
+
+    render(<MaterialsListPage />, { wrapper: createWrapper() })
+    await screen.findByText('حاسوب مكتبي')
+    await user.click(screen.getByRole('button', { name: 'الصفحة التالية' }))
+    await waitFor(() => expect(requests.some((request) => request.page === '2')).toBe(true))
+    await user.type(screen.getByRole('searchbox', { name: 'بحث' }), 'طابعة')
+
+    await waitFor(() => expect(requests).toContainEqual({ page: '1', search: 'طابعة' }))
+  })
+
+  it('does not let a delayed response for an older search replace the latest results', async () => {
+    const user = userEvent.setup()
+    let releaseSlowResponse!: () => void
+    let slowRequestStarted = false
+    let slowResponseFinished = false
+    const slowResponse = new Promise<void>((resolve) => {
+      releaseSlowResponse = resolve
+    })
+    server.use(
+      http.get(`${API_BASE_URL}/catalog/materials`, async ({ request }) => {
+        const search = new URL(request.url).searchParams.get('search')
+        if (search === 'قديم') {
+          slowRequestStarted = true
+          await slowResponse
+          slowResponseFinished = true
+          return okPageJson([makeMaterial({ nameAr: 'نتيجة قديمة' })])
+        }
+        if (search === 'جديد') return okPageJson([makeMaterial({ nameAr: 'نتيجة جديدة' })])
+        return okPageJson([makeMaterial()])
+      }),
+      http.get(`${API_BASE_URL}/catalog/families`, () => okPageJson([])),
+      http.get(`${API_BASE_URL}/catalog/units-of-measure`, () => okPageJson([])),
+    )
+
+    render(<MaterialsListPage />, { wrapper: createWrapper() })
+    await screen.findByText('حاسوب مكتبي')
+    const searchbox = screen.getByRole('searchbox', { name: 'بحث' })
+    await user.type(searchbox, 'قديم')
+    await waitFor(() => expect(slowRequestStarted).toBe(true))
+    await user.clear(searchbox)
+    await user.type(searchbox, 'جديد')
+    expect(await screen.findByText('نتيجة جديدة')).toBeInTheDocument()
+
+    releaseSlowResponse()
+    await waitFor(() => expect(slowResponseFinished).toBe(true))
+    expect(screen.getByText('نتيجة جديدة')).toBeInTheDocument()
+    expect(screen.queryByText('نتيجة قديمة')).not.toBeInTheDocument()
   })
 
   it('deactivates a material through the integer status command', async () => {
@@ -244,7 +317,71 @@ describe('MaterialsListPage', () => {
     const confirmation = await screen.findByRole('alertdialog')
     await user.click(within(confirmation).getByRole('button', { name: 'تعطيل المادة' }))
 
-    await waitFor(() => expect(statusBodies).toEqual([{ status: 1 }]))
+    await waitFor(() =>
+      expect(statusBodies).toEqual([
+        { status: 1, expectedCatalogVersion: material.catalogVersion },
+      ]),
+    )
+  })
+
+  it('archives with integer status and the reviewed catalog version', async () => {
+    permissions.canManage = true
+    const material = makeMaterial({ catalogVersion: 7 })
+    const statusBodies: unknown[] = []
+    const user = userEvent.setup()
+    server.use(
+      http.get(`${API_BASE_URL}/catalog/materials`, () => okPageJson([material])),
+      http.get(`${API_BASE_URL}/catalog/families`, () => okPageJson([])),
+      http.get(`${API_BASE_URL}/catalog/units-of-measure`, () => okPageJson([])),
+      http.put(`${API_BASE_URL}/catalog/materials/${material.id}/status`, async ({ request }) => {
+        statusBodies.push(await request.json())
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+
+    render(<MaterialsListPage />, { wrapper: createWrapper() })
+    await user.click(await screen.findByRole('button', { name: `أرشفة ${material.nameAr}` }))
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'أرشفة نهائية' }),
+    )
+
+    await waitFor(() => expect(statusBodies).toEqual([{ status: 2, expectedCatalogVersion: 7 }]))
+  })
+
+  it('keeps a stale status conflict visible without retrying or substituting a newer version', async () => {
+    permissions.canManage = true
+    const material = makeMaterial({ catalogVersion: 4 })
+    let statusAttempts = 0
+    const statusBodies: unknown[] = []
+    const user = userEvent.setup()
+    server.use(
+      http.get(`${API_BASE_URL}/catalog/materials`, () => okPageJson([material])),
+      http.get(`${API_BASE_URL}/catalog/families`, () => okPageJson([])),
+      http.get(`${API_BASE_URL}/catalog/units-of-measure`, () => okPageJson([])),
+      http.put(`${API_BASE_URL}/catalog/materials/${material.id}/status`, async ({ request }) => {
+        statusAttempts += 1
+        statusBodies.push(await request.json())
+        return HttpResponse.json(
+          { success: false, error: { code: 'MATERIALS_CATALOG_VERSION_MISMATCH' } },
+          { status: 409 },
+        )
+      }),
+    )
+
+    render(<MaterialsListPage />, { wrapper: createWrapper() })
+    await user.click(await screen.findByRole('button', { name: `تعطيل ${material.nameAr}` }))
+    await user.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'تعطيل المادة' }),
+    )
+
+    await waitFor(() => expect(statusAttempts).toBe(1))
+    await waitFor(() => expect(toastError).toHaveBeenCalled())
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+    expect(statusBodies).toEqual([{ status: 1, expectedCatalogVersion: 4 }])
+    expect(toastError).toHaveBeenCalledWith({
+      title: 'تغيّرت المادة منذ تحميلها. لم تُعَد المحاولة؛ أعد تحميل القائمة قبل اتخاذ قرار جديد.',
+    })
+    expect(statusAttempts).toBe(1)
   })
 
   it('warns in Arabic that archiving is terminal and offers no way back', async () => {

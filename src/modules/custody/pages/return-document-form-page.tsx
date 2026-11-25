@@ -1,5 +1,5 @@
 ﻿import { zodResolver } from '@hookform/resolvers/zod'
-import { useCallback, useMemo, type FormEvent } from 'react'
+import { useCallback, useMemo, useState, type FormEvent } from 'react'
 import type { DeepPartial, Resolver } from 'react-hook-form'
 import { FormProvider, useForm, useWatch } from 'react-hook-form'
 import { Controller } from 'react-hook-form'
@@ -16,6 +16,7 @@ import {
   returnInfoFormSchema,
 } from '@/modules/custody/schemas/return-info.schema'
 import { QuantityLineEditor } from '@/shared/documents/components/quantity-line-editor'
+import type { CreationMaterialGate } from '@/shared/documents/use-creation-material-selection'
 import { useWarehouseCapabilityValidation } from '@/modules/warehouse/hooks/use-warehouse-capability-validation'
 import {
   buildCompleteDraftRequest,
@@ -105,6 +106,14 @@ export default function ReturnDocumentFormPage() {
   const submitErrorMessage =
     createMutation.error === null ? null : documentDraftMutationError(createMutation.error)
   const headerWarehouseId = useWatch({ control: form.control, name: 'header.warehouseId' })
+  const [materialGate, setMaterialGate] = useState<CreationMaterialGate>({
+    status: 'unknown',
+    messageAr: 'جارٍ التحقق من أهلية المواد المختارة في سياق المستند الحالي.',
+  })
+  const onMaterialGateChange = useCallback(
+    (gate: CreationMaterialGate) => setMaterialGate(gate),
+    [],
+  )
   const petalErrors = form.formState.errors.petal ?? {}
 
   const originalIssueDocumentId = useWatch({
@@ -292,7 +301,8 @@ export default function ReturnDocumentFormPage() {
     eligibleItemsFailed ||
     wrongWarehouseMessageAr !== null ||
     assetLinesMessageAr !== null ||
-    durableLinesMessageAr !== null
+    durableLinesMessageAr !== null ||
+    materialGate.status !== 'ready'
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -304,7 +314,8 @@ export default function ReturnDocumentFormPage() {
       eligibleItemsFailed ||
       wrongWarehouseMessageAr !== null ||
       assetLinesMessageAr !== null ||
-      durableLinesMessageAr !== null
+      durableLinesMessageAr !== null ||
+      materialGate.status !== 'ready'
     ) {
       return
     }
@@ -453,6 +464,8 @@ export default function ReturnDocumentFormPage() {
               disabled={isSubmitting}
               includeAssetMaterials
               materialFilter={returnMaterialFilter}
+              materialFilterKey={selectedIssueDocumentId ?? 'no-original-issue'}
+              onMaterialGateChange={onMaterialGateChange}
               assetSlotForLine={(index) => (
                 <ReturnLineAssetSelector
                   index={index}
@@ -477,6 +490,18 @@ export default function ReturnDocumentFormPage() {
           {durableLinesMessageAr !== null ? (
             <p role="alert" className="text-sm text-destructive">
               {durableLinesMessageAr}
+            </p>
+          ) : null}
+          {materialGate.status !== 'ready' ? (
+            <p
+              role={
+                materialGate.status === 'invalid' || materialGate.status === 'error'
+                  ? 'alert'
+                  : 'status'
+              }
+              className="text-sm text-muted-foreground"
+            >
+              {materialGate.messageAr}
             </p>
           ) : null}
           {submitErrorMessage !== null ? (

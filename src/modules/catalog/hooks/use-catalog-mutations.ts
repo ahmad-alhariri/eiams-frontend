@@ -15,6 +15,8 @@ import {
   type UpdateMaterialFamilyRequest,
   type UpdateMaterialRequest,
   type UpdateMaterialUnitConversionRequest,
+  type ArchiveMaterialUnitConversionRequest,
+  type ReplaceMaterialUnitConversionRequest,
   type UpdateUnitOfMeasureRequest,
 } from '@/modules/catalog/types/catalog.types'
 import { isConcurrencyConflict } from '@/shared/services/mutation-safety'
@@ -44,11 +46,28 @@ type UpdateMaterialUnitConversionVariables = {
   conversionId: string
   request: UpdateMaterialUnitConversionRequest
 }
+type ArchiveMaterialUnitConversionVariables = {
+  materialId: string
+  conversionId: string
+  request: ArchiveMaterialUnitConversionRequest
+}
+type ReplaceMaterialUnitConversionVariables = {
+  materialId: string
+  conversionId: string
+  request: ReplaceMaterialUnitConversionRequest
+}
 type UpdateUnitOfMeasureVariables = { unitId: string; request: UpdateUnitOfMeasureRequest }
 type SetUnitOfMeasureStatusVariables = { unitId: string; status: RecordStatus }
 type RemoveMaterialUnitConversionVariables = {
   materialId: string
   conversionId: string
+  expectedRowVersion: number
+}
+
+function requireConversionRowVersion(rowVersion: number) {
+  if (!Number.isSafeInteger(rowVersion) || rowVersion <= 0) {
+    throw new Error('A positive rowVersion from the conversion snapshot is required.')
+  }
 }
 
 /**
@@ -68,7 +87,11 @@ type RemoveMaterialUnitConversionVariables = {
 type SetMaterialDomainStatusVariables = { domainId: string; status: RecordStatus }
 type SetMaterialCategoryStatusVariables = { categoryId: string; status: RecordStatus }
 type SetMaterialFamilyStatusVariables = { familyId: string; status: RecordStatus }
-type SetMaterialStatusVariables = { materialId: string; status: MaterialStatus }
+type SetMaterialStatusVariables = {
+  materialId: string
+  status: MaterialStatus
+  expectedCatalogVersion: number
+}
 
 function useInvalidateCatalog() {
   const queryClient = useQueryClient()
@@ -172,24 +195,51 @@ export function useCreateMaterialUnitConversionMutation() {
 export function useUpdateMaterialUnitConversionMutation() {
   const invalidate = useInvalidateCatalog()
   return useMutation({
-    mutationFn: ({ materialId, conversionId, request }: UpdateMaterialUnitConversionVariables) =>
-      catalogService.updateMaterialUnitConversion(materialId, conversionId, request),
+    mutationFn: ({ materialId, conversionId, request }: UpdateMaterialUnitConversionVariables) => {
+      requireConversionRowVersion(request.expectedRowVersion)
+      return catalogService.updateMaterialUnitConversion(materialId, conversionId, request)
+    },
     onSuccess: invalidate,
   })
 }
 
-/**
- * The end of a conversion's lifecycle.
- *
- * A material unit conversion carries no `status` — it is not a suspendable
- * master record — so there is deliberately NO `useSetMaterialUnitConversionStatusMutation`
- * and no status route to call. Removal is the only lifecycle a conversion has.
- */
 export function useRemoveMaterialUnitConversionMutation() {
   const invalidate = useInvalidateCatalog()
   return useMutation({
-    mutationFn: ({ materialId, conversionId }: RemoveMaterialUnitConversionVariables) =>
-      catalogService.removeMaterialUnitConversion(materialId, conversionId),
+    mutationFn: ({
+      materialId,
+      conversionId,
+      expectedRowVersion,
+    }: RemoveMaterialUnitConversionVariables) => {
+      requireConversionRowVersion(expectedRowVersion)
+      return catalogService.removeMaterialUnitConversion(
+        materialId,
+        conversionId,
+        expectedRowVersion,
+      )
+    },
+    onSuccess: invalidate,
+  })
+}
+
+export function useArchiveMaterialUnitConversionMutation() {
+  const invalidate = useInvalidateCatalog()
+  return useMutation({
+    mutationFn: ({ materialId, conversionId, request }: ArchiveMaterialUnitConversionVariables) => {
+      requireConversionRowVersion(request.expectedRowVersion)
+      return catalogService.archiveMaterialUnitConversion(materialId, conversionId, request)
+    },
+    onSuccess: invalidate,
+  })
+}
+
+export function useReplaceMaterialUnitConversionMutation() {
+  const invalidate = useInvalidateCatalog()
+  return useMutation({
+    mutationFn: ({ materialId, conversionId, request }: ReplaceMaterialUnitConversionVariables) => {
+      requireConversionRowVersion(request.expectedRowVersion)
+      return catalogService.replaceMaterialUnitConversion(materialId, conversionId, request)
+    },
     onSuccess: invalidate,
   })
 }
@@ -252,8 +302,15 @@ export function useSetMaterialFamilyStatusMutation() {
 export function useSetMaterialStatusMutation() {
   const invalidate = useInvalidateCatalog()
   return useMutation({
-    mutationFn: ({ materialId, status }: SetMaterialStatusVariables) =>
-      catalogService.setMaterialStatus(materialId, { status: materialStatusCommandValue[status] }),
+    mutationFn: ({ materialId, status, expectedCatalogVersion }: SetMaterialStatusVariables) => {
+      if (!Number.isSafeInteger(expectedCatalogVersion) || expectedCatalogVersion <= 0) {
+        throw new Error('A positive catalog version from the material snapshot is required.')
+      }
+      return catalogService.setMaterialStatus(materialId, {
+        status: materialStatusCommandValue[status],
+        expectedCatalogVersion,
+      })
+    },
     onSuccess: invalidate,
   })
 }

@@ -1,5 +1,5 @@
 ﻿import { zodResolver } from '@hookform/resolvers/zod'
-import { useCallback, useMemo, type FormEvent } from 'react'
+import { useCallback, useMemo, useState, type FormEvent } from 'react'
 import { FormProvider, useForm, useWatch, Controller, type Resolver } from 'react-hook-form'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 
@@ -26,6 +26,7 @@ import {
 import { useWarehouseName } from '@/modules/inventory-count/hooks/use-count-names'
 import { useCountVarianceSeeds } from '@/modules/adjustment/hooks/use-count-variance-seeds'
 import { useScopedWarehouseSelector } from '@/shared/scopes/use-scoped-warehouse-selector'
+import type { CreationMaterialGate } from '@/shared/documents/use-creation-material-selection'
 import { ROUTE_METADATA, ROUTE_PATHS } from '@/config/routes'
 import { LoadingSpinner } from '@/shared/feedback/loading-spinner'
 import { ErrorState } from '@/shared/feedback/error-state'
@@ -267,11 +268,20 @@ function AdjustmentDraftForm({
   })
   const isSubmitting = form.formState.isSubmitting || createMutation.isPending
   const watchedPurpose = useWatch({ control: form.control, name: 'header.purpose' })
+  const warehouseId = useWatch({ control: form.control, name: 'header.warehouseId' })
+  const [materialGate, setMaterialGate] = useState<CreationMaterialGate>({
+    status: 'unknown',
+    messageAr: 'جارٍ التحقق من أهلية المواد المختارة في سياق المستند الحالي.',
+  })
+  const onMaterialGateChange = useCallback(
+    (gate: CreationMaterialGate) => setMaterialGate(gate),
+    [],
+  )
 
   const onSubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault()
-      if (createMutation.isPending) return
+      if (createMutation.isPending || materialGate.status !== 'ready') return
       void form.handleSubmit((values) => {
         createMutation.mutate(toAdjustmentDraftRequest(values), {
           onSuccess: () => {
@@ -280,7 +290,7 @@ function AdjustmentDraftForm({
         })
       })(event)
     },
-    [createMutation, form, navigate],
+    [createMutation, form, materialGate.status, navigate],
   )
 
   return (
@@ -385,7 +395,24 @@ function AdjustmentDraftForm({
           </div>
         </ContentCard>
 
-        <AdjustmentLineEditor purpose={watchedPurpose} disabled={isSubmitting} />
+        <AdjustmentLineEditor
+          purpose={watchedPurpose}
+          warehouseId={warehouseId || undefined}
+          disabled={isSubmitting}
+          onMaterialGateChange={onMaterialGateChange}
+        />
+        {materialGate.status !== 'ready' ? (
+          <p
+            role={
+              materialGate.status === 'invalid' || materialGate.status === 'error'
+                ? 'alert'
+                : 'status'
+            }
+            className="text-sm text-muted-foreground"
+          >
+            {materialGate.messageAr}
+          </p>
+        ) : null}
 
         {form.formState.errors.lines?.message ? (
           <p role="alert" className="text-sm text-destructive">
@@ -405,7 +432,11 @@ function AdjustmentDraftForm({
         ) : null}
 
         <div className="flex flex-wrap items-center gap-3">
-          <Button type="submit" disabled={isSubmitting} className="min-w-36">
+          <Button
+            type="submit"
+            disabled={isSubmitting || materialGate.status !== 'ready'}
+            className="min-w-36"
+          >
             {isSubmitting ? 'جارٍ الحفظ...' : 'حفظ المسودة'}
           </Button>
           <Button

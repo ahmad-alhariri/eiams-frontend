@@ -204,7 +204,11 @@ describe('MaterialDetailPage', () => {
     const confirmation = await screen.findByRole('alertdialog', { name: 'تعطيل مادة' })
     await user.click(within(confirmation).getByRole('button', { name: 'تعطيل المادة' }))
 
-    await waitFor(() => expect(statusBodies).toEqual([{ status: 1 }]))
+    await waitFor(() =>
+      expect(statusBodies).toEqual([
+        { status: 1, expectedCatalogVersion: material.catalogVersion },
+      ]),
+    )
   })
 
   it('offers no status action for an archived material, because Archived is terminal', async () => {

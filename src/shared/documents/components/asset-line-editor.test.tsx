@@ -5,12 +5,12 @@ import { userEvent } from '@testing-library/user-event'
 import { http } from 'msw'
 import type { ReactNode } from 'react'
 import { FormProvider, useForm, useWatch, type Resolver, type UseFormReturn } from 'react-hook-form'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 
 import { useWarehouseCapabilityValidation } from '@/modules/warehouse/hooks/use-warehouse-capability-validation'
 import { createQueryClient } from '@/shared/services/query.client'
-import { okPageJson } from '@/test/msw/envelope'
+import { okJson, okPageJson } from '@/test/msw/envelope'
 import { wireMaterial } from '@/test/msw/catalog-wire-fixtures'
 import { createWarehouseCapability, fixtureUuid } from '@/test/msw/factories'
 import { server } from '@/test/msw/server'
@@ -117,9 +117,28 @@ afterEach(() => {
   server.resetHandlers()
 })
 
+beforeEach(() => {
+  server.use(
+    http.get(`${API_BASE_URL}/warehouse-documents/creation-materials`, () =>
+      okPageJson([PRINTER, DURABLE]),
+    ),
+    http.post(`${API_BASE_URL}/warehouse-documents/creation-materials/recheck`, () =>
+      okJson([PRINTER, DURABLE]),
+    ),
+  )
+})
+
 /** Catalog materials search the editor touches while picking a material. */
 function useCatalogHandlers() {
-  server.use(http.get(`${API_BASE_URL}/catalog/materials`, () => okPageJson([PRINTER, DURABLE])))
+  server.use(
+    http.get(`${API_BASE_URL}/warehouse-documents/creation-materials`, () =>
+      okPageJson([PRINTER, DURABLE]),
+    ),
+    http.post(`${API_BASE_URL}/warehouse-documents/creation-materials/recheck`, () =>
+      okJson([PRINTER, DURABLE]),
+    ),
+    http.get(`${API_BASE_URL}/catalog/materials`, () => okPageJson([PRINTER, DURABLE])),
+  )
 }
 
 async function selectMaterial(name: string, index = 0) {
@@ -146,7 +165,7 @@ describe('AssetLineEditor', () => {
   it('shows the empty hint and appends/removes asset-line rows', async () => {
     const user = userEvent.setup()
     const { host } = createTestHost()
-    render(host(() => <AssetLineEditor documentType="Receiving" warehouseId={undefined} />))
+    render(host(() => <AssetLineEditor documentType="Receiving" warehouseId={fixtureUuid(30)} />))
 
     expect(
       screen.getByText(
@@ -169,7 +188,7 @@ describe('AssetLineEditor', () => {
   it('searches Asset materials in scope, excludes other kinds, and seeds one unit per selection', async () => {
     useCatalogHandlers()
     const { host } = createTestHost()
-    render(host(() => <AssetLineEditor documentType="Opening" warehouseId={undefined} />))
+    render(host(() => <AssetLineEditor documentType="Opening" warehouseId={fixtureUuid(30)} />))
     await userEvent.click(screen.getByRole('button', { name: 'إضافة بند أصل' }))
 
     const input = screen.getByPlaceholderText('ابحث عن مادة أصل...')
@@ -202,7 +221,7 @@ describe('AssetLineEditor', () => {
     const user = userEvent.setup()
     useCatalogHandlers()
     const { host } = createTestHost()
-    render(host(() => <AssetLineEditor documentType="Receiving" warehouseId={undefined} />))
+    render(host(() => <AssetLineEditor documentType="Receiving" warehouseId={fixtureUuid(30)} />))
     await user.click(screen.getByRole('button', { name: 'إضافة بند أصل' }))
     await selectMaterial('طابعة ليزر')
 
@@ -240,7 +259,7 @@ describe('AssetLineEditor', () => {
     const user = userEvent.setup()
     useCatalogHandlers()
     const { host } = createTestHost()
-    render(host(() => <AssetLineEditor documentType="Receiving" warehouseId={undefined} />))
+    render(host(() => <AssetLineEditor documentType="Receiving" warehouseId={fixtureUuid(30)} />))
     await user.click(screen.getByRole('button', { name: 'إضافة بند أصل' }))
     await selectMaterial('طابعة ليزر')
 
@@ -269,7 +288,7 @@ describe('AssetLineEditor', () => {
     const user = userEvent.setup()
     useCatalogHandlers()
     const { host } = createTestHost()
-    render(host(() => <AssetLineEditor documentType="Receiving" warehouseId={undefined} />))
+    render(host(() => <AssetLineEditor documentType="Receiving" warehouseId={fixtureUuid(30)} />))
     await user.click(screen.getByRole('button', { name: 'إضافة بند أصل' }))
     await selectMaterial('طابعة ليزر')
 
@@ -296,7 +315,7 @@ describe('AssetLineEditor', () => {
     const user = userEvent.setup()
     useCatalogHandlers()
     const { host } = createTestHost()
-    render(host(() => <AssetLineEditor documentType="Receiving" warehouseId={undefined} />))
+    render(host(() => <AssetLineEditor documentType="Receiving" warehouseId={fixtureUuid(30)} />))
     await user.click(screen.getByRole('button', { name: 'إضافة بند أصل' }))
     await selectMaterial('طابعة ليزر')
 
@@ -320,7 +339,7 @@ describe('AssetLineEditor', () => {
     const user = userEvent.setup()
     useCatalogHandlers()
     const { host } = createTestHost()
-    render(host(() => <AssetLineEditor documentType="Opening" warehouseId={undefined} />))
+    render(host(() => <AssetLineEditor documentType="Opening" warehouseId={fixtureUuid(30)} />))
     await user.click(screen.getByRole('button', { name: 'إضافة بند أصل' }))
     await selectMaterial('طابعة ليزر', 0)
     await user.click(screen.getByRole('button', { name: 'إضافة بند أصل' }))
@@ -361,7 +380,7 @@ describe('AssetLineEditor', () => {
     render(
       host((currentForm) => {
         form = currentForm
-        return <AssetLineEditor documentType="Receiving" warehouseId={undefined} />
+        return <AssetLineEditor documentType="Receiving" warehouseId={fixtureUuid(30)} />
       }),
     )
     await user.click(screen.getByRole('button', { name: 'إضافة بند أصل' }))
@@ -462,7 +481,7 @@ describe('AssetLineEditor', () => {
     const user = userEvent.setup()
     useCatalogHandlers()
     const { host } = createTestHost()
-    render(host(() => <AssetLineEditor documentType="Receiving" warehouseId={undefined} />))
+    render(host(() => <AssetLineEditor documentType="Receiving" warehouseId={fixtureUuid(30)} />))
     await user.click(screen.getByRole('button', { name: 'إضافة بند أصل' }))
     await selectMaterial('طابعة ليزر')
 
@@ -481,7 +500,7 @@ describe('AssetLineEditor', () => {
     render(
       host((currentForm) => {
         form = currentForm
-        return <AssetLineEditor documentType="Receiving" warehouseId={undefined} />
+        return <AssetLineEditor documentType="Receiving" warehouseId={fixtureUuid(30)} />
       }),
     )
 
@@ -505,7 +524,7 @@ describe('AssetLineEditor', () => {
     const { host } = createTestHost()
     render(
       host(
-        () => <AssetLineEditor documentType="Receiving" warehouseId={undefined} disabled />,
+        () => <AssetLineEditor documentType="Receiving" warehouseId={fixtureUuid(30)} disabled />,
         [SEEDED_LINE, createEmptyAssetLine()],
       ),
     )

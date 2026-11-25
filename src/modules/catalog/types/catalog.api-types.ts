@@ -16,7 +16,7 @@
  * on every one of them), the labels `nameAr` (the wire says `name` on domain,
  * category, family and unit of measure), nested `NamedReference` objects that
  * no catalog projection carries, declared a `rowVersion` on every entity when
- * only Material has any concurrency guard, omitted `TrackingType` entirely,
+ * Material and MaterialUnitConversion alone use version guards, omitted `TrackingType` entirely,
  * split `MaterialKind` without `Durable`, and typed the conversion `factor` as
  * a string while the wire emits a JSON number.
  *
@@ -32,10 +32,9 @@
  *  2. Status READS are strings; status WRITES are integer ordinals. See
  *     {@link RecordStatus} / {@link RecordStatusOrdinal} and
  *     {@link MaterialStatus} / {@link MaterialStatusOrdinal}.
- *  3. `expectedCatalogVersion` exists on Material and NOWHERE ELSE — and it is
- *     NOT called `rowVersion`. The frontend used to send `rowVersion` on every
- *     material update, which the backend answers with 400
- *     `REQUEST_VALIDATION_FAILED`. See the Materials section.
+ *  3. Material writes use `expectedCatalogVersion`; conversion writes use
+ *     `expectedRowVersion` from the reviewed conversion snapshot. These tokens
+ *     are not interchangeable; no other catalog record is versioned.
  *  4. Every create answers HTTP 200 with `{ id }` (`ResourceIdResponse`),
  *     never 201; every update / status / delete answers 200 with
  *     `"data": null`. Declaring `Promise<Material>` for a create or an update
@@ -62,6 +61,7 @@ import type {
   MaterialStatus,
   MaterialUnitConversion,
   MaterialUnitConversionPage,
+  MaterialUnitConversionStatus,
   NamedReference,
   TrackingType,
   UnitOfMeasure,
@@ -78,6 +78,7 @@ export type {
   MaterialStatus,
   MaterialUnitConversion,
   MaterialUnitConversionPage,
+  MaterialUnitConversionStatus,
   NamedReference,
   TrackingType,
   UnitOfMeasure,
@@ -401,6 +402,8 @@ export interface UpdateMaterialRequest {
  */
 export interface SetMaterialStatusRequest {
   readonly status: MaterialStatusOrdinal
+  /** Positive revision copied from the material snapshot the user reviewed. */
+  readonly expectedCatalogVersion: number
 }
 
 export type MaterialPage = ApiPage<Material>
@@ -409,8 +412,7 @@ export type MaterialPage = ApiPage<Material>
 // Material Unit Conversions
 // ---------------------------------------------------------------------------
 
-/** `POST /catalog/materials/{materialId}/unit-conversions` body — all three
- *  members `[JsonRequired]`. `toBaseUnitId` is the material's own base unit. */
+/** `POST /catalog/materials/{materialId}/unit-conversions` add body. */
 export interface CreateMaterialUnitConversionRequest {
   readonly fromUnitId: Uuid
   readonly toBaseUnitId: Uuid
@@ -418,12 +420,23 @@ export interface CreateMaterialUnitConversionRequest {
 }
 
 /**
- * `PUT /catalog/materials/{materialId}/unit-conversions/{conversionId}` body
- * — `factor` ONLY. Correcting a factor does not re-point the units: changing
- * `fromUnitId`/`toBaseUnitId` means remove-and-add, not update. Not versioned.
+ * `PUT /catalog/materials/{materialId}/unit-conversions/{conversionId}` body.
+ * Echo the rowVersion on the row the user reviewed; never refresh-and-retry.
  */
 export interface UpdateMaterialUnitConversionRequest {
   readonly factor: number
+  readonly expectedRowVersion: number
+}
+
+/** `POST .../{conversionId}/archive` archives without creating a replacement. */
+export interface ArchiveMaterialUnitConversionRequest {
+  readonly expectedRowVersion: number
+}
+
+/** `POST .../{conversionId}/replace` atomically archives and creates a successor. */
+export interface ReplaceMaterialUnitConversionRequest {
+  readonly factor: number
+  readonly expectedRowVersion: number
 }
 
 // ---------------------------------------------------------------------------

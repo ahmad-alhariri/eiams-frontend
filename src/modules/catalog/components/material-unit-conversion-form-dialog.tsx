@@ -30,7 +30,10 @@ const EMPTY_VALUES: MaterialUnitConversionFormValues = { fromUnitId: '', factor:
 type MaterialUnitConversionFormDialogProps = {
   material: Material
   conversion: MaterialUnitConversion | null
+  mode?: 'create' | 'update' | 'replace'
   activeUnitIds: ReadonlySet<string>
+  isActiveConversionsLoading?: boolean
+  isActiveConversionsError?: boolean
   units: readonly UnitOfMeasure[]
   isUnitsLoading: boolean
   isUnitsError: boolean
@@ -51,10 +54,8 @@ type MaterialUnitConversionFormDialogProps = {
  * unit is offering a request that cannot succeed — and the failure arrived as a
  * generic toast with nothing pointing at the cause.
  *
- * There is NO status field: a conversion is not a suspendable master record,
- * its lifecycle ends in DELETE, and the update route binds `factor` ONLY. So an
- * existing conversion shows its unit read-only — re-pointing the units means
- * remove-and-add rather than an edit.
+ * Status is read-only lifecycle metadata. Archived rows cannot be opened for
+ * edit; the update/replace form changes only the factor and preserves the unit.
  */
 /** A unit may arrive without its type: compare what is there instead of dying on it. */
 const normalizeUnitType = (unitType: string | null | undefined): string =>
@@ -63,7 +64,10 @@ const normalizeUnitType = (unitType: string | null | undefined): string =>
 export function MaterialUnitConversionFormDialog({
   material,
   conversion,
+  mode = conversion === null ? 'create' : 'update',
   activeUnitIds,
+  isActiveConversionsLoading = false,
+  isActiveConversionsError = false,
   units,
   isUnitsLoading,
   isUnitsError,
@@ -72,6 +76,8 @@ export function MaterialUnitConversionFormDialog({
   onOpenChange,
   onSubmit,
 }: MaterialUnitConversionFormDialogProps) {
+  const isCreate = mode === 'create'
+  const isReplace = mode === 'replace'
   const baseUnit = useMemo(
     () => units.find((unit) => unit.id === material.baseUnitId),
     [material.baseUnitId, units],
@@ -84,10 +90,19 @@ export function MaterialUnitConversionFormDialog({
         (unit) =>
           unit.status === 'Active' &&
           unit.id !== material.baseUnitId &&
+          (!isCreate || (!isActiveConversionsLoading && !isActiveConversionsError)) &&
           !activeUnitIds.has(unit.id) &&
           normalizeUnitType(unit.unitType) === baseUnitType,
       ),
-    [activeUnitIds, baseUnitType, material.baseUnitId, units],
+    [
+      activeUnitIds,
+      baseUnitType,
+      isActiveConversionsError,
+      isActiveConversionsLoading,
+      isCreate,
+      material.baseUnitId,
+      units,
+    ],
   )
   /**
    * Two distinct "nothing to offer" cases, and they say different things: an
@@ -109,15 +124,23 @@ export function MaterialUnitConversionFormDialog({
       fromUnitId: conversion?.fromUnitId ?? '',
       factor: conversion?.factor ?? 1,
     })
-  }, [conversion, form, open])
+  }, [conversion, form, mode, open])
 
   const submit = (values: MaterialUnitConversionFormValues) => {
-    if (conversion === null && !selectableUnits.some((unit) => unit.id === values.fromUnitId)) {
+    if (
+      isCreate &&
+      (isActiveConversionsLoading ||
+        isActiveConversionsError ||
+        !selectableUnits.some((unit) => unit.id === values.fromUnitId))
+    ) {
       form.setError('fromUnitId', {
-        message:
-          baseUnit === undefined
-            ? 'تعذّر التحقق من نوع وحدة الأساس، أغلق النافذة وحاول مرة أخرى.'
-            : 'اختر وحدة بديلة نشطة من نفس نوع وحدة الأساس وغير مرتبطة بهذه المادة.',
+        message: isActiveConversionsError
+          ? 'تعذّر التحقق من التحويلات النشطة. أغلق النافذة وحاول مرة أخرى.'
+          : isActiveConversionsLoading
+            ? 'انتظر حتى يكتمل تحميل التحويلات النشطة.'
+            : baseUnit === undefined
+              ? 'تعذّر التحقق من نوع وحدة الأساس، أغلق النافذة وحاول مرة أخرى.'
+              : 'اختر وحدة بديلة نشطة من نفس نوع وحدة الأساس وغير مرتبطة بهذه المادة.',
       })
       return
     }
@@ -128,11 +151,19 @@ export function MaterialUnitConversionFormDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="sm" dir="rtl">
         <DialogHeader>
-          <DialogTitle>{conversion ? 'تعديل تحويل وحدة' : 'إضافة وحدة بديلة'}</DialogTitle>
+          <DialogTitle>
+            {isCreate
+              ? 'إضافة وحدة بديلة'
+              : isReplace
+                ? 'استبدال عامل التحويل'
+                : 'تعديل تحويل وحدة'}
+          </DialogTitle>
           <DialogDescription>
-            {conversion
-              ? `يبقى التحويل مرتبطًا بالمادة ووحدة أساسها ${material.baseUnitSymbol} فقط.`
-              : `وحدة أساس المادة هي ${material.baseUnitSymbol}. مثال: وحدة بديلة واحدة = 12 ${material.baseUnitSymbol}. لا يمكن اختيار وحدة من نوع مختلف عن وحدة الأساس.`}
+            {isCreate
+              ? `وحدة أساس المادة هي ${material.baseUnitSymbol}. مثال: وحدة بديلة واحدة = 12 ${material.baseUnitSymbol}. لا يمكن اختيار وحدة من نوع مختلف عن وحدة الأساس.`
+              : isReplace
+                ? 'سيُؤرشف التحويل الحالي وتُنشأ نسخة نشطة بعامل جديد في طلب واحد. يبقى التحويل التاريخي محفوظاً.'
+                : `يبقى التحويل مرتبطًا بالمادة ووحدة أساسها ${material.baseUnitSymbol} فقط.`}
           </DialogDescription>
         </DialogHeader>
         <Form {...form}>
@@ -142,7 +173,7 @@ export function MaterialUnitConversionFormDialog({
             className="grid gap-5"
             onSubmit={form.handleSubmit(submit)}
           >
-            {conversion === null ? (
+            {isCreate ? (
               <FormField
                 control={form.control}
                 name="fromUnitId"
@@ -151,7 +182,13 @@ export function MaterialUnitConversionFormDialog({
                     <FormLabel>الوحدة البديلة</FormLabel>
                     <Select
                       value={field.value}
-                      disabled={isPending || isUnitsLoading}
+                      disabled={
+                        isPending ||
+                        isUnitsLoading ||
+                        isUnitsError ||
+                        isActiveConversionsLoading ||
+                        isActiveConversionsError
+                      }
                       onValueChange={field.onChange}
                     >
                       <FormControl>
@@ -175,6 +212,16 @@ export function MaterialUnitConversionFormDialog({
                         تعذّر تحميل وحدات القياس. أغلق النافذة وحاول مرة أخرى.
                       </p>
                     ) : null}
+                    {isActiveConversionsLoading ? (
+                      <p className="text-sm text-muted-foreground" role="status">
+                        جارٍ التحقق من الوحدات المرتبطة النشطة...
+                      </p>
+                    ) : null}
+                    {isActiveConversionsError ? (
+                      <p className="text-sm text-destructive" role="alert">
+                        تعذّر تحميل التحويلات النشطة. أغلق النافذة وحاول مرة أخرى.
+                      </p>
+                    ) : null}
                     {!isUnitsLoading && !isUnitsError && selectableUnits.length === 0 ? (
                       <p className="text-sm text-muted-foreground">{noCandidatesMessage}</p>
                     ) : null}
@@ -186,8 +233,9 @@ export function MaterialUnitConversionFormDialog({
               <div className="grid gap-1 rounded-lg border border-border bg-muted/30 p-3">
                 <span className="text-sm font-medium text-muted-foreground">الوحدة البديلة</span>
                 <span className="font-semibold text-foreground">
-                  {units.find((unit) => unit.id === conversion.fromUnitId)?.name ??
-                    conversion.fromUnitId}
+                  {units.find((unit) => unit.id === conversion?.fromUnitId)?.name ??
+                    conversion?.fromUnitId ??
+                    ''}
                 </span>
               </div>
             )}
@@ -206,7 +254,7 @@ export function MaterialUnitConversionFormDialog({
                       dir="ltr"
                       aria-describedby="conversion-factor-help"
                       disabled={isPending}
-                      value={field.value}
+                      value={Number.isNaN(field.value) ? '' : field.value}
                       onChange={(event) => field.onChange(event.currentTarget.valueAsNumber)}
                     />
                   </FormControl>
@@ -220,7 +268,7 @@ export function MaterialUnitConversionFormDialog({
 
             <DialogFooter>
               <Button type="submit" loading={isPending}>
-                {conversion ? 'حفظ التعديلات' : 'إضافة التحويل'}
+                {isCreate ? 'إضافة التحويل' : isReplace ? 'استبدال التحويل' : 'حفظ التعديلات'}
               </Button>
               <Button
                 type="button"

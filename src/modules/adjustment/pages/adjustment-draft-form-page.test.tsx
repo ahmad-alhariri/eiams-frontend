@@ -179,28 +179,33 @@ vi.mock('@/shared/scopes/use-scoped-warehouse-selector', () => ({
   }),
 }))
 
-vi.mock('@/shared/scopes/use-scoped-material-selector', () => ({
-  useScopedMaterialSelector: () => ({
-    scopeReady: true,
-    loadOptions: vi.fn().mockImplementation((search: string) =>
-      Promise.resolve(
-        [
-          {
-            value: '723e4567-e89b-42d3-a456-426614174007',
-            label: 'حاسوب مكتبي',
-            payload: { nameAr: 'حاسوب مكتبي' },
-          },
-          {
-            value: '743e4567-e89b-42d3-a456-426614174008',
-            label: 'ورق تصوير A4',
-            payload: { nameAr: 'ورق تصوير A4' },
-          },
-        ]
-          .filter((option) => option.label.includes(search ?? ''))
-          .map((option) => ({ ...option })),
+vi.mock('@/shared/documents/use-creation-material-selection', () => ({
+  useCreationMaterialSelection: (() => {
+    const readyGate = { status: 'ready' as const }
+    return () => ({
+      contextReady: true,
+      gate: readyGate,
+      requestKey: 'test-context',
+      loadOptions: vi.fn().mockImplementation((search: string) =>
+        Promise.resolve(
+          [
+            {
+              value: '723e4567-e89b-42d3-a456-426614174007',
+              label: 'حاسوب مكتبي',
+              payload: { nameAr: 'حاسوب مكتبي' },
+            },
+            {
+              value: '743e4567-e89b-42d3-a456-426614174008',
+              label: 'ورق تصوير A4',
+              payload: { nameAr: 'ورق تصوير A4' },
+            },
+          ]
+            .filter((option) => option.label.includes(search ?? ''))
+            .map((option) => ({ ...option })),
+        ),
       ),
-    ),
-  }),
+    })
+  })(),
 }))
 
 const activeScope = vi.hoisted(() => ({

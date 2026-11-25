@@ -42,8 +42,8 @@ export async function listUnitsOfMeasure(
 }
 
 /**
- * `GET /catalog/materials/{materialId}/unit-conversions` binds NO filter — the
- * material comes from the path and nothing else but pagination applies.
+ * `GET /catalog/materials/{materialId}/unit-conversions` returns active rows by
+ * default; `includeArchived=true` is reserved for the management history view.
  */
 export async function listMaterialUnitConversions(
   materialId: string,
@@ -53,7 +53,10 @@ export async function listMaterialUnitConversions(
   return await apiTransport.requestPage<MaterialUnitConversion>({
     path: pathWithId(MATERIAL_UNIT_CONVERSIONS_PATH, '{materialId}', materialId),
     method: 'GET',
-    query: toWireOneBasedPaginationParams(query),
+    query: {
+      ...toWireOneBasedPaginationParams(query),
+      ...(query.includeArchived === undefined ? {} : { includeArchived: query.includeArchived }),
+    },
     ...withSignal(context),
   })
 }

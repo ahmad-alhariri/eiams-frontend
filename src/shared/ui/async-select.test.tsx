@@ -267,6 +267,28 @@ describe('AsyncSelect', () => {
     expect(screen.getByRole('option', { name: 'مستودع حلب' })).toBeInTheDocument()
   })
 
+  it('hides prior options immediately when the request context changes', async () => {
+    const loadOptions = vi.fn(async () => [{ value: 'old', label: 'مادة من السياق السابق' }])
+    const { rerender } = render(
+      <AsyncSelect<WarehousePayload>
+        loadOptions={loadOptions}
+        onValueChange={vi.fn()}
+        requestKey="warehouse-a"
+      />,
+    )
+    await typeQuery('مادة')
+    expect(screen.getByRole('option', { name: 'مادة من السياق السابق' })).toBeInTheDocument()
+
+    rerender(
+      <AsyncSelect<WarehousePayload>
+        loadOptions={loadOptions}
+        onValueChange={vi.fn()}
+        requestKey="warehouse-b"
+      />,
+    )
+    expect(screen.queryByRole('option', { name: 'مادة من السياق السابق' })).not.toBeInTheDocument()
+  })
+
   it('shows the selected value and blocks interaction in readOnly mode', async () => {
     const loadOptions = vi.fn(async () => warehouseOptions)
     render(

@@ -292,7 +292,7 @@ describe('rtl-copy-audit', () => {
         byRule.set(marker.rule, (byRule.get(marker.rule) ?? 0) + 1)
       }
     }
-    expect(byRule.get('latin-attribute-example')).toBe(4)
+    expect(byRule.get('latin-attribute-example')).toBe(3)
     expect(byRule.get('raw-number-interpolation')).toBe(2)
   })
 

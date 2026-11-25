@@ -122,6 +122,9 @@ describe('CatalogService', () => {
     await expect(service.listMaterialUnitConversions(material.id, {})).resolves.toMatchObject({
       items: [conversion],
     })
+    await expect(
+      service.listMaterialUnitConversions(material.id, { includeArchived: true }),
+    ).resolves.toMatchObject({ items: [conversion] })
 
     expect(requestedUrls).toEqual([
       `${DOMAINS_PATH}?status=Active`,
@@ -133,6 +136,7 @@ describe('CatalogService', () => {
       `${MATERIALS_PATH}?search=${encodeURIComponent('حاسوب')}`,
       `${UNITS_PATH}`,
       `${MATERIALS_PATH}/${material.id}/unit-conversions`,
+      `${MATERIALS_PATH}/${material.id}/unit-conversions?includeArchived=true`,
     ])
   })
 
@@ -186,7 +190,7 @@ describe('CatalogService', () => {
       toBaseUnitId: conversion.toBaseUnitId,
       factor: conversion.factor,
     }
-    const conversionUpdateRequest = { factor: conversion.factor }
+    const conversionUpdateRequest = { factor: conversion.factor, expectedRowVersion: 3 }
 
     const receivedBodies: unknown[] = []
     const requestedPaths: string[] = []
@@ -284,6 +288,72 @@ describe('CatalogService', () => {
       unitUpdateRequest,
       conversionCreateRequest,
       conversionUpdateRequest,
+    ])
+  })
+
+  it('uses rowVersion request contracts for conversion update, archive, replace and removal', async () => {
+    const conversion = wireMaterialUnitConversion()
+    const requests: Array<{ method: string; url: string; body?: unknown }> = []
+    const conversionPath = `${MATERIALS_PATH}/${conversion.materialId}/unit-conversions/${conversion.id}`
+    const captureBody =
+      (method: string) =>
+      async ({ request }: { request: Request }) => {
+        requests.push({ method, url: new URL(request.url).pathname, body: await request.json() })
+        return new HttpResponse(null, { status: 204 })
+      }
+    server.use(
+      http.put(conversionPath, captureBody('PUT')),
+      http.post(`${conversionPath}/archive`, captureBody('POST archive')),
+      http.post(`${conversionPath}/replace`, async ({ request }) => {
+        requests.push({
+          method: 'POST replace',
+          url: new URL(request.url).pathname,
+          body: await request.json(),
+        })
+        return okJson({ id: conversion.id })
+      }),
+      http.delete(`${conversionPath}`, ({ request }) => {
+        requests.push({
+          method: 'DELETE',
+          url: `${new URL(request.url).pathname}?${new URL(request.url).searchParams.toString()}`,
+        })
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+
+    await catalogService.updateMaterialUnitConversion(conversion.materialId, conversion.id, {
+      factor: 15,
+      expectedRowVersion: 6,
+    })
+    await catalogService.archiveMaterialUnitConversion(conversion.materialId, conversion.id, {
+      expectedRowVersion: 6,
+    })
+    await catalogService.replaceMaterialUnitConversion(conversion.materialId, conversion.id, {
+      factor: 15,
+      expectedRowVersion: 6,
+    })
+    await catalogService.removeMaterialUnitConversion(conversion.materialId, conversion.id, 6)
+
+    expect(requests).toEqual([
+      {
+        method: 'PUT',
+        url: conversionPath,
+        body: { factor: 15, expectedRowVersion: 6 },
+      },
+      {
+        method: 'POST archive',
+        url: `${conversionPath}/archive`,
+        body: { expectedRowVersion: 6 },
+      },
+      {
+        method: 'POST replace',
+        url: `${conversionPath}/replace`,
+        body: { factor: 15, expectedRowVersion: 6 },
+      },
+      {
+        method: 'DELETE',
+        url: `${conversionPath}?expectedRowVersion=6`,
+      },
     ])
   })
 

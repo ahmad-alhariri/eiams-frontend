@@ -177,10 +177,19 @@ function usePageHandlers(store: WarehouseDocument[], nextSystemReference: () => 
   const materialSearches: Array<string | null> = []
   server.use(
     http.get(`${API_BASE_URL}/warehouses`, () => okPageJson([warehouse])),
-    http.get(`${API_BASE_URL}/catalog/materials`, ({ request }) => {
+    http.get(`${API_BASE_URL}/warehouse-documents/creation-materials`, ({ request }) => {
       materialSearches.push(new URL(request.url).searchParams.get('search'))
       return okPageJson([material, assetMaterial])
     }),
+    http.post(
+      `${API_BASE_URL}/warehouse-documents/creation-materials/recheck`,
+      async ({ request }) => {
+        const body = (await request.json()) as { materialIds: string[] }
+        return okJson(
+          [material, assetMaterial].filter((item) => body.materialIds.includes(item.id)),
+        )
+      },
+    ),
     http.get(`${API_BASE_URL}/warehouses/:warehouseId/capabilities`, () => okJson([capability])),
     http.get(`${API_BASE_URL}/catalog/materials/:materialId/unit-conversions`, () => okJson([])),
     unitsOfMeasureHandler(),
@@ -357,7 +366,12 @@ describe('ReceivingDocumentFormPage', () => {
         }),
       ),
       http.get(`${API_BASE_URL}/warehouses`, () => okPageJson([warehouse])),
-      http.get(`${API_BASE_URL}/catalog/materials`, () => okPageJson([material])),
+      http.get(`${API_BASE_URL}/warehouse-documents/creation-materials`, () =>
+        okPageJson([material]),
+      ),
+      http.post(`${API_BASE_URL}/warehouse-documents/creation-materials/recheck`, () =>
+        okJson([material]),
+      ),
       http.get(`${API_BASE_URL}/warehouses/:warehouseId/capabilities`, () => okJson([capability])),
       http.get(`${API_BASE_URL}/catalog/materials/:materialId/unit-conversions`, () => okJson([])),
       unitsOfMeasureHandler(),
@@ -372,5 +386,25 @@ describe('ReceivingDocumentFormPage', () => {
 
     expect(await screen.findByText('يجب إضافة بند واحد على الأقل قبل التقديم.')).toBeInTheDocument()
     expect(screen.queryByTestId('detail-stub')).not.toBeInTheDocument()
+  })
+
+  it('keeps the selected line but blocks save when context recheck omits its material', async () => {
+    const store: WarehouseDocument[] = []
+    usePageHandlers(store, () => 'EIAMS-RCV-2024-0008')
+    server.use(
+      http.post(`${API_BASE_URL}/warehouse-documents/creation-materials/recheck`, () => okJson([])),
+    )
+    const user = userEvent.setup()
+    render(<ReceivingDocumentFormPage />, { wrapper: createWrapper() })
+
+    await fillValidForm(user)
+
+    expect(
+      await screen.findByText(
+        'هذه المادة غير مؤهلة في سياق المستند الحالي؛ أزلها أو اختر مادة أخرى.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'حفظ المسودة' })).toBeDisabled()
+    expect(store).toHaveLength(0)
   })
 })

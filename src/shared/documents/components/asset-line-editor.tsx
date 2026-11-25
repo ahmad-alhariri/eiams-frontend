@@ -2,7 +2,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useFieldArray, useFormContext, useWatch } from 'react-hook-form'
 
-import { useScopedMaterialSelector } from '@/shared/scopes/use-scoped-material-selector'
+import {
+  useCreationMaterialSelection,
+  type CreationMaterialGate,
+} from '@/shared/documents/use-creation-material-selection'
 import {
   UNBOUND_CAPABILITY_VALIDATOR,
   type CapabilityValidatorBinding,
@@ -66,6 +69,7 @@ export interface AssetLineEditorProps {
    * warehouse capability lookup or the Opening → Receiving operation mapping.
    */
   onCapabilityGateChange?: (gate: AssetLineCapabilityGate) => void
+  onMaterialGateChange?: (gate: CreationMaterialGate) => void
   /**
    * Optional factory binding the editor to the session's capability validator.
    * The factory is invoked once per render with the document's warehouseId, so a
@@ -125,6 +129,7 @@ interface MaterialSelectorControlProps {
   onValueChange: (value: string | null, option: AsyncSelectOption<Material> | undefined) => void
   scopeReady: boolean
   value: string
+  requestKey: string
 }
 
 /**
@@ -138,12 +143,14 @@ function MaterialSelectorControl({
   onValueChange,
   scopeReady,
   value,
+  requestKey,
 }: MaterialSelectorControlProps) {
   const { error, formDescriptionId, formItemId, formMessageId, required } = useFormField()
   return (
     <AsyncSelect<Material>
       value={value === '' ? null : value}
       loadOptions={loadOptions}
+      requestKey={requestKey}
       onValueChange={onValueChange}
       disabled={disabled || !scopeReady}
       inputProps={{
@@ -302,6 +309,8 @@ interface AssetLineRowProps {
   /** Serials already captured by the other lines of the same document. */
   otherUsedSerials: readonly string[]
   scopeReady: boolean
+  requestKey: string
+  materialGate: CreationMaterialGate
   validates: (
     domainId: string | undefined,
     operation: CapabilityOperation,
@@ -325,6 +334,8 @@ function AssetLineRow({
   operation,
   otherUsedSerials,
   scopeReady,
+  requestKey,
+  materialGate,
   validates,
 }: AssetLineRowProps) {
   const { control, getValues, setValue, setError, clearErrors } =
@@ -439,10 +450,17 @@ function AssetLineRow({
                 handleMaterialChange(nextValue, option, materialField.onChange)
               }
               loadOptions={loadMaterials}
+              requestKey={requestKey}
               scopeReady={scopeReady}
               disabled={disabled}
             />
             <FormMessage />
+            {materialGate.status === 'invalid' &&
+            materialGate.materialIds.includes(line.materialId ?? '') ? (
+              <p role="alert" className="text-sm text-destructive">
+                هذه المادة غير مؤهلة في سياق المستند الحالي؛ أزلها أو اختر مادة أخرى.
+              </p>
+            ) : null}
           </FormItem>
         )}
       />
@@ -544,20 +562,30 @@ export function AssetLineEditor({
   disabled = false,
   namePrefix = 'lines',
   onCapabilityGateChange,
+  onMaterialGateChange,
 }: AssetLineEditorProps) {
   const { control, formState } = useFormContext<AssetLineFieldValues>()
   const { fields, append, remove } = useFieldArray<AssetLineFieldValues, AssetLineFieldName>({
     control,
     name: namePrefix,
   })
-  const materialSelector = useScopedMaterialSelector(true)
-  const { loadOptions: loadAllOptions, scopeReady } = materialSelector
+  const lines = useWatch({ control, name: namePrefix })
+  const materials = useCreationMaterialSelection(
+    warehouseId ? { warehouseId, documentType, creationFlow: 'CompleteDraft' } : undefined,
+    (lines ?? []).map((line) => line?.materialId ?? ''),
+    isAssetMaterial,
+  )
+  const {
+    loadOptions: loadAssetMaterials,
+    contextReady: scopeReady,
+    requestKey,
+    gate: materialGate,
+  } = materials
   const capabilityValidator: CapabilityValidatorBinding =
     capabilityValidation === undefined
       ? UNBOUND_CAPABILITY_VALIDATOR
       : capabilityValidation(warehouseId)
   const operation = capabilityOperationFor(documentType)
-  const lines = useWatch({ control, name: namePrefix })
   const usedSerialsByLine = useMemo(() => {
     const serialsByLine = (lines ?? []).map((line) => serialsOfUnits(line.assetInputs ?? []))
     return serialsByLine.map((_serials, index) => serialsOfOtherLines(serialsByLine, index))
@@ -574,19 +602,10 @@ export function AssetLineEditor({
   )[namePrefix]
   const linesError = linesErrorMessage?.root?.message ?? linesErrorMessage?.message
 
-  const loadAssetMaterials = useMemo<OptionLoader<Material>>(
-    () => async (query) => {
-      const options = await loadAllOptions(query)
-      return options.filter(
-        (option) => option.payload !== undefined && isAssetMaterial(option.payload),
-      )
-    },
-    [loadAllOptions],
-  )
-
   useEffect(() => {
     onCapabilityGateChange?.(capabilityGate)
   }, [capabilityGate, onCapabilityGateChange])
+  useEffect(() => onMaterialGateChange?.(materials.gate), [materials.gate, onMaterialGateChange])
 
   return (
     <div data-slot="asset-line-editor" className="flex flex-col gap-3">
@@ -606,6 +625,8 @@ export function AssetLineEditor({
             operation={operation}
             otherUsedSerials={usedSerialsByLine[index] ?? []}
             scopeReady={scopeReady}
+            requestKey={requestKey}
+            materialGate={materialGate}
             validates={capabilityValidator.validates}
           />
         ))

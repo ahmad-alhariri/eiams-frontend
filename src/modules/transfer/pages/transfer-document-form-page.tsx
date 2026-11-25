@@ -1,5 +1,5 @@
 ﻿import { zodResolver } from '@hookform/resolvers/zod'
-import { useMemo, type FormEvent } from 'react'
+import { useCallback, useMemo, useState, type FormEvent } from 'react'
 import type { DeepPartial, Resolver } from 'react-hook-form'
 import { FormProvider, useForm, useWatch } from 'react-hook-form'
 import { useNavigate } from 'react-router'
@@ -13,6 +13,7 @@ import {
 import { useIssueLineBalances } from '@/modules/issue/hooks/use-issue-line-balances'
 import { ROUTE_METADATA, ROUTE_PATHS } from '@/config/routes'
 import { QuantityLineEditor } from '@/shared/documents/components/quantity-line-editor'
+import type { CreationMaterialGate } from '@/shared/documents/use-creation-material-selection'
 import { useWarehouseCapabilityValidation } from '@/modules/warehouse/hooks/use-warehouse-capability-validation'
 import { BalanceReadError } from '@/shared/documents/components/balance-read-error'
 import {
@@ -98,6 +99,14 @@ export default function TransferDocumentFormPage() {
   const submitErrorMessage =
     createMutation.error === null ? null : documentDraftMutationError(createMutation.error)
   const headerWarehouseId = useWatch({ control: form.control, name: 'header.warehouseId' })
+  const [materialGate, setMaterialGate] = useState<CreationMaterialGate>({
+    status: 'unknown',
+    messageAr: 'جارٍ التحقق من أهلية المواد المختارة في سياق المستند الحالي.',
+  })
+  const onMaterialGateChange = useCallback(
+    (gate: CreationMaterialGate) => setMaterialGate(gate),
+    [],
+  )
   const lines = useWatch({ control: form.control, name: 'lines' }) ?? EMPTY_LINES
 
   const materialIds = useMemo(() => lines.map((line) => line?.materialId ?? ''), [lines])
@@ -136,10 +145,15 @@ export default function TransferDocumentFormPage() {
   // reason shown to the user is the failed read — never a fabricated shortfall
   // (AGENTS.md rule 3, D-LIFE-01: the server owns the balance decision).
   const saveDisabled =
-    isSubmitting || balancesLoading || balancesFailed || overBalanceMessageAr !== null
+    isSubmitting ||
+    balancesLoading ||
+    balancesFailed ||
+    overBalanceMessageAr !== null ||
+    materialGate.status !== 'ready'
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (materialGate.status !== 'ready') return
     form.clearErrors('lines')
     void form.handleSubmit((values) => {
       const request = buildCompleteDraftRequest<'Transfer'>({
@@ -199,6 +213,7 @@ export default function TransferDocumentFormPage() {
             <h2 className="text-sm font-medium text-foreground">بنود التحويل</h2>
             <QuantityLineEditor
               capabilityValidation={useWarehouseCapabilityValidation}
+              onMaterialGateChange={onMaterialGateChange}
               documentType="Transfer"
               warehouseId={headerWarehouseId || undefined}
               disabled={isSubmitting}
@@ -214,6 +229,18 @@ export default function TransferDocumentFormPage() {
           <p className="text-sm text-muted-foreground" aria-live="polite">
             جارٍ التحقق من أرصدة المستودع المصدر للبنود المختارة...
           </p>
+          {materialGate.status !== 'ready' ? (
+            <p
+              role={
+                materialGate.status === 'invalid' || materialGate.status === 'error'
+                  ? 'alert'
+                  : 'status'
+              }
+              className="text-sm text-muted-foreground"
+            >
+              {materialGate.messageAr}
+            </p>
+          ) : null}
           {submitErrorMessage !== null ? (
             <p role="alert" className="text-sm text-destructive">
               {submitErrorMessage}

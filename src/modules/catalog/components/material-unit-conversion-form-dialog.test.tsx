@@ -49,6 +49,8 @@ function makeConversion(overrides: Partial<MaterialUnitConversion> = {}): Materi
     fromUnitId: fixtureUuid(26),
     toBaseUnitId: fixtureUuid(23),
     factor: 12,
+    status: 'Active',
+    rowVersion: 3,
     ...overrides,
   }
 }
@@ -190,6 +192,7 @@ describe('MaterialUnitConversionFormDialog', () => {
 
   it('submits a positive conversion factor as a number', async () => {
     const user = userEvent.setup()
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const material = makeMaterial()
     const conversion = makeConversion({ factor: 1 })
     const submit = vi.fn().mockResolvedValue(undefined)
@@ -211,6 +214,7 @@ describe('MaterialUnitConversionFormDialog', () => {
 
     const factor = screen.getByRole('spinbutton', { name: /عامل التحويل/i })
     await user.clear(factor)
+    expect(consoleError.mock.calls.flat().join(' ')).not.toContain('Received NaN for the')
     await user.type(factor, '12')
     await user.click(screen.getByRole('button', { name: 'حفظ التعديلات' }))
 
@@ -220,9 +224,42 @@ describe('MaterialUnitConversionFormDialog', () => {
         factor: 12,
       }),
     )
+    expect(consoleError.mock.calls.flat().join(' ')).not.toContain('Received NaN for the')
+    consoleError.mockRestore()
   })
 
-  it('offers no status select, because a conversion is deleted rather than deactivated', async () => {
+  it('keeps an empty factor blank without a NaN warning and retains numeric validation', async () => {
+    const user = userEvent.setup()
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+
+    render(
+      <MaterialUnitConversionFormDialog
+        open
+        material={makeMaterial()}
+        conversion={null}
+        activeUnitIds={new Set()}
+        units={[]}
+        isUnitsLoading={false}
+        isUnitsError={false}
+        isPending={false}
+        onOpenChange={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    )
+
+    const factor = screen.getByRole('spinbutton', { name: /عامل التحويل/i })
+    await user.clear(factor)
+
+    expect(factor).toHaveValue(null)
+    expect(consoleError.mock.calls.flat().join(' ')).not.toContain('Received NaN for the')
+    await user.click(screen.getByRole('button', { name: 'إضافة التحويل' }))
+    await waitFor(() => expect(factor).toHaveAttribute('aria-invalid', 'true'))
+    expect(onSubmit).not.toHaveBeenCalled()
+    consoleError.mockRestore()
+  })
+
+  it('keeps status metadata and conversion unit identity out of the factor form', async () => {
     const material = makeMaterial()
     const conversion = makeConversion()
 
@@ -241,8 +278,8 @@ describe('MaterialUnitConversionFormDialog', () => {
       />,
     )
 
-    // The update route binds `factor` ONLY: no status field, and the alternative
-    // unit is shown read-only because re-pointing the units is remove-and-add.
+    // Status is read-only metadata, and the alternative unit is read-only because
+    // these factor forms do not change the conversion's unit identity.
     expect(screen.queryByLabelText('الحالة')).not.toBeInTheDocument()
     expect(screen.getByText('الوحدة البديلة')).toBeInTheDocument()
     expect(screen.getByText('كرتونة')).toBeInTheDocument()

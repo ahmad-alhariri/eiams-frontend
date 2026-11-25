@@ -81,7 +81,12 @@ function useHandlers(balanceQuantity: number | 'fail') {
   postedBody = undefined
   server.use(
     http.get(`${API_BASE_URL}/warehouses`, () => okPageJson([sourceWarehouse])),
-    http.get(`${API_BASE_URL}/catalog/materials`, () => okPageJson([material])),
+    http.get(`${API_BASE_URL}/warehouse-documents/creation-materials`, () =>
+      okPageJson([material]),
+    ),
+    http.post(`${API_BASE_URL}/warehouse-documents/creation-materials/recheck`, () =>
+      okJson([material]),
+    ),
     http.get(`${API_BASE_URL}/assets`, () => okPageJson([])),
     http.get(`${API_BASE_URL}/warehouses/:warehouseId/capabilities`, () =>
       okJson([
@@ -230,9 +235,16 @@ describe('IssueDocumentFormPage', () => {
   it('never leaves the focused field inside an aria-hidden subtree when the material results arrive late', async () => {
     useHandlers(100)
     let materialReads = 0
+    let materialSearchReturned = false
+    let releaseMaterialSearch: (() => void) | undefined
+    const materialSearchRelease = new Promise<void>((resolve) => {
+      releaseMaterialSearch = resolve
+    })
     server.use(
-      http.get(`${API_BASE_URL}/catalog/materials`, () => {
+      http.get(`${API_BASE_URL}/warehouse-documents/creation-materials`, async () => {
         materialReads += 1
+        await materialSearchRelease
+        materialSearchReturned = true
         return okPageJson([material])
       }),
     )
@@ -241,6 +253,7 @@ describe('IssueDocumentFormPage', () => {
     renderPage()
 
     await screen.findByText('سند صرف جديد')
+    await chooseSourceWarehouse(user)
     const materialInput = [...document.querySelectorAll('form input')].find(
       (input) => input instanceof HTMLInputElement && input.placeholder === 'ابحث عن مادة...',
     )
@@ -252,8 +265,14 @@ describe('IssueDocumentFormPage', () => {
     await user.click(reason)
     await waitFor(() => expect(document.activeElement).toBe(reason))
 
-    // The results land now, with the focus sitting in the reason field.
+    // Hold the actual scoped response until the user has moved focus away.
     await waitFor(() => expect(materialReads).toBeGreaterThan(0))
+    await act(async () => {
+      releaseMaterialSearch?.()
+    })
+    // The results land now, with the focus sitting in the reason field.
+    await waitFor(() => expect(materialSearchReturned).toBe(true))
+    expect(materialReads).toBe(1)
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 400))
     })
@@ -261,6 +280,7 @@ describe('IssueDocumentFormPage', () => {
     expect(screen.queryByRole('option')).not.toBeInTheDocument()
     expect(reason.closest('[aria-hidden="true"]')).toBeNull()
     expect(consoleError).not.toHaveBeenCalled()
+    consoleError.mockRestore()
   }, 40000)
 
   // e24-t10 / B3. A failed per-line balance read used to become "no stock held"

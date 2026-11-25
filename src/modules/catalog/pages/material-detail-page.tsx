@@ -36,6 +36,7 @@ import { PageHeader } from '@/shared/layout/page-header'
 import { Button } from '@/shared/ui/button'
 import { ConfirmDialog } from '@/shared/ui/confirm-dialog'
 import { toast } from '@/shared/ui/toast-manager'
+import { isConcurrencyConflict } from '@/shared/services/mutation-safety'
 
 /** The two directions the status command can take, and the only two. */
 type ToggleableMaterialStatus = Exclude<MaterialStatus, 'Archived'>
@@ -163,8 +164,17 @@ function MaterialDetail({ material, onReturn }: { material: Material; onReturn: 
     if (nextStatus === null) return
 
     try {
-      await statusMutation.mutateAsync({ materialId: material.id, status: nextStatus })
-    } catch {
+      await statusMutation.mutateAsync({
+        materialId: material.id,
+        status: nextStatus,
+        expectedCatalogVersion: material.catalogVersion,
+      })
+    } catch (error: unknown) {
+      toast.error({
+        title: isConcurrencyConflict(error)
+          ? 'تغيّرت المادة منذ تحميلها. لم تُعَد المحاولة؛ أعد تحميل القائمة قبل اتخاذ قرار جديد.'
+          : 'تعذّر تغيير حالة المادة. لم تُعَد المحاولة.',
+      })
       return
     }
 
@@ -175,18 +185,27 @@ function MaterialDetail({ material, onReturn }: { material: Material; onReturn: 
           : 'تم تنشيط المادة من جديد.',
     })
     setIsStatusDialogOpen(false)
-  }, [material.id, nextStatus, statusMutation])
+  }, [material.catalogVersion, material.id, nextStatus, statusMutation])
 
   const confirmArchive = useCallback(async () => {
     try {
-      await statusMutation.mutateAsync({ materialId: material.id, status: 'Archived' })
-    } catch {
+      await statusMutation.mutateAsync({
+        materialId: material.id,
+        status: 'Archived',
+        expectedCatalogVersion: material.catalogVersion,
+      })
+    } catch (error: unknown) {
+      toast.error({
+        title: isConcurrencyConflict(error)
+          ? 'تغيّرت المادة منذ تحميلها. لم تُعَد المحاولة؛ أعد تحميل القائمة قبل اتخاذ قرار جديد.'
+          : 'تعذّرت أرشفة المادة. لم تُعَد المحاولة.',
+      })
       return
     }
 
     toast.success({ title: 'تمت أرشفة المادة نهائياً.' })
     setIsArchiveDialogOpen(false)
-  }, [material.id, statusMutation])
+  }, [material.catalogVersion, material.id, statusMutation])
 
   return (
     <div dir="rtl" className="min-w-0">

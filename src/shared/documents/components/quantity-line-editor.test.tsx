@@ -11,7 +11,7 @@ import { z } from 'zod'
 
 import { useWarehouseCapabilityValidation } from '@/modules/warehouse/hooks/use-warehouse-capability-validation'
 import { createQueryClient } from '@/shared/services/query.client'
-import { errJson, okPageJson } from '@/test/msw/envelope'
+import { errJson, okJson, okPageJson } from '@/test/msw/envelope'
 import { createWarehouseCapability, fixtureUuid } from '@/test/msw/factories'
 import {
   wireMaterial,
@@ -128,12 +128,19 @@ async function selectMaterial(name: string, index = 0) {
 }
 
 /** Catalog endpoints the editor touches while a material is selected. */
-function useCatalogHandlers() {
+function useCatalogHandlers(onConversionQuery?: (includeArchived: string | null) => void) {
   server.use(
-    http.get(`${API_BASE_URL}/catalog/materials`, () => okPageJson([DURABLE, ASSET])),
-    http.get(`${API_BASE_URL}/catalog/materials/${DURABLE.id}/unit-conversions`, () =>
-      okPageJson([CARTON_CONVERSION]),
+    http.get(`${API_BASE_URL}/warehouse-documents/creation-materials`, () =>
+      okPageJson([DURABLE, ASSET]),
     ),
+    http.post(`${API_BASE_URL}/warehouse-documents/creation-materials/recheck`, () =>
+      okJson([DURABLE, ASSET]),
+    ),
+    http.get(`${API_BASE_URL}/catalog/materials`, () => okPageJson([DURABLE, ASSET])),
+    http.get(`${API_BASE_URL}/catalog/materials/${DURABLE.id}/unit-conversions`, ({ request }) => {
+      onConversionQuery?.(new URL(request.url).searchParams.get('includeArchived'))
+      return okPageJson([CARTON_CONVERSION])
+    }),
     // The conversion's `fromUnitId` label is resolved from the real
     // units-of-measure list; no `code`, no `nameAr`, no `symbolAr` on it.
     http.get(`${API_BASE_URL}/catalog/units-of-measure`, () =>
@@ -180,7 +187,9 @@ describe('QuantityLineEditor', () => {
   it('shows the empty hint, appends rows and removes them again', async () => {
     const user = userEvent.setup()
     const { host } = createTestHost()
-    render(host(() => <QuantityLineEditor documentType="Receiving" warehouseId={undefined} />))
+    render(
+      host(() => <QuantityLineEditor documentType="Receiving" warehouseId={fixtureUuid(30)} />),
+    )
 
     expect(
       screen.getByText('لم تُضف بنود بعد. أضف مادة وكمية لكل بند ليُتاح حفظ المسودة.'),
@@ -203,7 +212,9 @@ describe('QuantityLineEditor', () => {
   it('renders the per-type optional fields from the feature preset', async () => {
     const user = userEvent.setup()
     const { host } = createTestHost()
-    render(host(() => <QuantityLineEditor documentType="Receiving" warehouseId={undefined} />))
+    render(
+      host(() => <QuantityLineEditor documentType="Receiving" warehouseId={fixtureUuid(30)} />),
+    )
     await user.click(screen.getByRole('button', { name: 'إضافة بند' }))
 
     expect(screen.getByLabelText('المادة')).toBeInTheDocument()
@@ -230,7 +241,7 @@ describe('QuantityLineEditor', () => {
     const user = userEvent.setup()
     const { host } = createTestHost()
     const { rerender } = render(
-      host(() => <QuantityLineEditor documentType="Opening" warehouseId={undefined} />),
+      host(() => <QuantityLineEditor documentType="Opening" warehouseId={fixtureUuid(30)} />),
     )
     await user.click(screen.getByRole('button', { name: 'إضافة بند' }))
 
@@ -243,14 +254,16 @@ describe('QuantityLineEditor', () => {
 
     await waitFor(() => expect(linesValue()[0]?.openingType).toBe('Initial'))
 
-    rerender(host(() => <QuantityLineEditor documentType="Issue" warehouseId={undefined} />))
+    rerender(host(() => <QuantityLineEditor documentType="Issue" warehouseId={fixtureUuid(30)} />))
     expect(screen.queryByText('نوع الافتتاحية')).not.toBeInTheDocument()
   })
 
   it('searches materials server-side, excludes Asset kinds and captures display snapshots', async () => {
     useCatalogHandlers()
     const { host } = createTestHost()
-    render(host(() => <QuantityLineEditor documentType="Receiving" warehouseId={undefined} />))
+    render(
+      host(() => <QuantityLineEditor documentType="Receiving" warehouseId={fixtureUuid(30)} />),
+    )
     await userEvent.click(screen.getByRole('button', { name: 'إضافة بند' }))
 
     const input = screen.getByPlaceholderText('ابحث عن مادة...')
@@ -286,7 +299,7 @@ describe('QuantityLineEditor', () => {
     useCatalogHandlers()
     const { host } = createTestHost()
     const rendered = render(
-      host(() => <QuantityLineEditor documentType="Issue" warehouseId={undefined} />),
+      host(() => <QuantityLineEditor documentType="Issue" warehouseId={fixtureUuid(30)} />),
     )
     await user.click(screen.getByRole('button', { name: 'إضافة بند' }))
     fireEvent.change(screen.getByPlaceholderText('ابحث عن مادة...'), { target: { value: 'قطعة' } })
@@ -297,7 +310,11 @@ describe('QuantityLineEditor', () => {
 
     rendered.rerender(
       host(() => (
-        <QuantityLineEditor documentType="Return" warehouseId={undefined} includeAssetMaterials />
+        <QuantityLineEditor
+          documentType="Return"
+          warehouseId={fixtureUuid(30)}
+          includeAssetMaterials
+        />
       )),
     )
     // A DIFFERENT query: the editor is not remounted, so reseeding the same
@@ -311,9 +328,12 @@ describe('QuantityLineEditor', () => {
 
   it('derives the base-quantity preview and unit ids when an alternative unit is picked', async () => {
     const user = userEvent.setup()
-    useCatalogHandlers()
+    const historyFlags: Array<string | null> = []
+    useCatalogHandlers((flag) => historyFlags.push(flag))
     const { host } = createTestHost()
-    render(host(() => <QuantityLineEditor documentType="Receiving" warehouseId={undefined} />))
+    render(
+      host(() => <QuantityLineEditor documentType="Receiving" warehouseId={fixtureUuid(30)} />),
+    )
     await user.click(screen.getByRole('button', { name: 'إضافة بند' }))
     await selectMaterial('قماش قطني')
 
@@ -334,6 +354,7 @@ describe('QuantityLineEditor', () => {
       expect(line?.conversionId).toBe(CARTON_CONVERSION.id)
       expect(line?.baseQuantity).toBe(50)
     })
+    expect(historyFlags).toContain('false')
     // The trigger itself must show the chosen unit's Arabic label, not the raw
     // conversion id: `getByText` alone would also match the popup option.
     const unitTrigger = screen.getByLabelText('وحدة البند ١')
@@ -393,7 +414,7 @@ describe('QuantityLineEditor', () => {
       host(() => (
         <QuantityLineEditor
           documentType="Receiving"
-          warehouseId={undefined}
+          warehouseId={fixtureUuid(30)}
           onCapabilityGateChange={onCapabilityGateChange}
         />
       )),
@@ -420,7 +441,7 @@ describe('QuantityLineEditor', () => {
     render(
       host((currentForm) => {
         form = currentForm
-        return <QuantityLineEditor documentType="Receiving" warehouseId={undefined} />
+        return <QuantityLineEditor documentType="Receiving" warehouseId={fixtureUuid(30)} />
       }),
     )
 
@@ -444,7 +465,9 @@ describe('QuantityLineEditor', () => {
     const { host } = createTestHost()
     render(
       host(
-        () => <QuantityLineEditor documentType="Receiving" warehouseId={undefined} disabled />,
+        () => (
+          <QuantityLineEditor documentType="Receiving" warehouseId={fixtureUuid(30)} disabled />
+        ),
         [createEmptyQuantityLine()],
       ),
     )
@@ -468,7 +491,9 @@ describe('QuantityLineEditor', () => {
       useCatalogHandlers()
       holdConversions(() => okPageJson([CARTON_CONVERSION]))
       const { host } = createTestHost()
-      render(host(() => <QuantityLineEditor documentType="Receiving" warehouseId={undefined} />))
+      render(
+        host(() => <QuantityLineEditor documentType="Receiving" warehouseId={fixtureUuid(30)} />),
+      )
       await user.click(screen.getByRole('button', { name: 'إضافة بند' }))
       await selectMaterial('قماش قطني')
 
@@ -487,7 +512,9 @@ describe('QuantityLineEditor', () => {
         errJson(403, { code: 'FORBIDDEN', message: 'Scope denied.' }),
       )
       const { host } = createTestHost()
-      render(host(() => <QuantityLineEditor documentType="Receiving" warehouseId={undefined} />))
+      render(
+        host(() => <QuantityLineEditor documentType="Receiving" warehouseId={fixtureUuid(30)} />),
+      )
       await user.click(screen.getByRole('button', { name: 'إضافة بند' }))
       await selectMaterial('قماش قطني')
 
@@ -507,7 +534,9 @@ describe('QuantityLineEditor', () => {
       useCatalogHandlers()
       const release = holdConversions(() => okPageJson([]))
       const { host } = createTestHost()
-      render(host(() => <QuantityLineEditor documentType="Receiving" warehouseId={undefined} />))
+      render(
+        host(() => <QuantityLineEditor documentType="Receiving" warehouseId={fixtureUuid(30)} />),
+      )
       await user.click(screen.getByRole('button', { name: 'إضافة بند' }))
       await selectMaterial('قماش قطني')
 
@@ -530,7 +559,9 @@ describe('QuantityLineEditor', () => {
       useCatalogHandlers()
       const release = holdConversions(() => okPageJson([CARTON_CONVERSION]))
       const { host } = createTestHost()
-      render(host(() => <QuantityLineEditor documentType="Receiving" warehouseId={undefined} />))
+      render(
+        host(() => <QuantityLineEditor documentType="Receiving" warehouseId={fixtureUuid(30)} />),
+      )
       await user.click(screen.getByRole('button', { name: 'إضافة بند' }))
       await selectMaterial('قماش قطني')
 

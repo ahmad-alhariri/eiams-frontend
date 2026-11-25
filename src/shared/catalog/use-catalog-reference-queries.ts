@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 
 import { useActiveScopeContext } from '@/modules/auth/hooks/use-active-scope-context'
 import { listMaterialUnitConversions, listUnitsOfMeasure } from '@/shared/api/catalog-reads'
+import { MAX_WIRE_PAGE_SIZE } from '@/shared/api/pagination'
 import type {
   ListMaterialUnitConversionsQuery,
   ListUnitsOfMeasureQuery,
@@ -9,6 +10,7 @@ import type {
 import { MASTER_DATA_STALE_TIME } from '@/shared/services/query.client'
 import {
   keepPreviousDataInSameScope,
+  keepPreviousDataOnlyForPageChange,
   queryKeys,
   RESOURCES,
   type ScopeCacheKey,
@@ -44,24 +46,64 @@ export function useUnitsOfMeasureQuery(
 export function useMaterialUnitConversionsQuery(
   materialId: string | undefined,
   query: ListMaterialUnitConversionsQuery = {},
-  options: { enabled?: boolean } = {},
+  options: { enabled?: boolean; allPages?: boolean } = {},
 ) {
   const scope = useActiveScopeContext().activeScopeCacheKey
   const cacheKeyScope: ScopeCacheKey = scope ?? { kind: 'enterprise' }
+  const enabled =
+    (options.enabled !== undefined ? options.enabled : scope !== undefined) &&
+    materialId !== undefined
+  const queryKey = queryKeys.scoped(
+    cacheKeyScope,
+    CATALOG_RESOURCE,
+    'materials',
+    materialId,
+    'unitConversions',
+    query,
+    options.allPages === true ? 'allPages' : 'singlePage',
+  )
   return useQuery({
-    placeholderData: keepPreviousDataInSameScope(scope),
-    queryKey: queryKeys.scoped(
-      cacheKeyScope,
-      CATALOG_RESOURCE,
-      'materials',
-      materialId,
-      'unitConversions',
-      query,
+    placeholderData: keepPreviousDataOnlyForPageChange(
+      scope,
+      enabled,
+      queryKey,
+      7,
+      options.allPages !== true,
     ),
-    queryFn: ({ signal }) => listMaterialUnitConversions(materialId ?? '', query, { signal }),
-    enabled:
-      (options.enabled !== undefined ? options.enabled : scope !== undefined) &&
-      materialId !== undefined,
+    queryKey,
+    queryFn: async ({ signal }) => {
+      if (!options.allPages) {
+        return await listMaterialUnitConversions(materialId ?? '', query, { signal })
+      }
+
+      const firstPage = await listMaterialUnitConversions(
+        materialId ?? '',
+        { ...query, page: 1, pageSize: MAX_WIRE_PAGE_SIZE, includeArchived: false },
+        { signal },
+      )
+      const totalPages = firstPage.totalPages ?? 1
+      if (totalPages <= 1) return firstPage
+
+      const remainingPages = await Promise.all(
+        Array.from({ length: totalPages - 1 }, (_, index) =>
+          listMaterialUnitConversions(
+            materialId ?? '',
+            {
+              ...query,
+              page: index + 2,
+              pageSize: MAX_WIRE_PAGE_SIZE,
+              includeArchived: false,
+            },
+            { signal },
+          ),
+        ),
+      )
+      return {
+        ...firstPage,
+        items: [...firstPage.items, ...remainingPages.flatMap((page) => page.items)],
+      }
+    },
+    enabled,
     staleTime: MASTER_DATA_STALE_TIME,
   })
 }

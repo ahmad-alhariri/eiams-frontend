@@ -1,5 +1,5 @@
 ﻿import { zodResolver } from '@hookform/resolvers/zod'
-import type { FormEvent } from 'react'
+import { useCallback, useState, type FormEvent } from 'react'
 import type { DeepPartial, Resolver } from 'react-hook-form'
 import { FormProvider, useForm, useWatch } from 'react-hook-form'
 import { useNavigate } from 'react-router'
@@ -15,6 +15,7 @@ import {
 } from '@/modules/receiving/schemas/receiving-info.schema'
 import { AssetLineEditor } from '@/shared/documents/components/asset-line-editor'
 import { QuantityLineEditor } from '@/shared/documents/components/quantity-line-editor'
+import type { CreationMaterialGate } from '@/shared/documents/use-creation-material-selection'
 import {
   buildCompleteDraftRequest,
   DocumentHeaderSection,
@@ -104,9 +105,30 @@ export default function ReceivingDocumentFormPage() {
   const submitErrorMessage =
     createMutation.error === null ? null : documentDraftMutationError(createMutation.error)
   const headerWarehouseId = useWatch({ control: form.control, name: 'header.warehouseId' })
+  const [quantityMaterialGate, setQuantityMaterialGate] = useState<CreationMaterialGate>({
+    status: 'unknown',
+    messageAr: 'جارٍ التحقق من أهلية المواد المختارة في سياق المستند الحالي.',
+  })
+  const [assetMaterialGate, setAssetMaterialGate] = useState<CreationMaterialGate>({
+    status: 'unknown',
+    messageAr: 'جارٍ التحقق من أهلية المواد المختارة في سياق المستند الحالي.',
+  })
+  const onQuantityMaterialGateChange = useCallback(
+    (gate: CreationMaterialGate) => setQuantityMaterialGate(gate),
+    [],
+  )
+  const onAssetMaterialGateChange = useCallback(
+    (gate: CreationMaterialGate) => setAssetMaterialGate(gate),
+    [],
+  )
+  const materialGate =
+    quantityMaterialGate.status === 'ready' ? assetMaterialGate : quantityMaterialGate
+  const saveDisabled =
+    isSubmitting || quantityMaterialGate.status !== 'ready' || assetMaterialGate.status !== 'ready'
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (saveDisabled) return
     const { lines, assetLines } = form.getValues()
     if (lines.length + assetLines.length === 0) {
       void form.trigger().then(() => {
@@ -172,6 +194,7 @@ export default function ReceivingDocumentFormPage() {
               warehouseId={headerWarehouseId || undefined}
               disabled={isSubmitting}
               capabilityValidation={useWarehouseCapabilityValidation}
+              onMaterialGateChange={onQuantityMaterialGateChange}
             />
             <h3 className="border-t border-border pt-3 text-sm font-medium text-foreground">
               بنود الأصول (أصل ثابت لكل وحدة)
@@ -182,6 +205,7 @@ export default function ReceivingDocumentFormPage() {
               disabled={isSubmitting}
               namePrefix="assetLines"
               capabilityValidation={useWarehouseCapabilityValidation}
+              onMaterialGateChange={onAssetMaterialGateChange}
             />
           </section>
           {submitErrorMessage !== null ? (
@@ -190,7 +214,19 @@ export default function ReceivingDocumentFormPage() {
             </p>
           ) : null}
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="submit" disabled={isSubmitting} className="min-w-36">
+            {materialGate.status !== 'ready' ? (
+              <p
+                role={
+                  materialGate.status === 'invalid' || materialGate.status === 'error'
+                    ? 'alert'
+                    : 'status'
+                }
+                className="text-sm text-muted-foreground"
+              >
+                {materialGate.messageAr}
+              </p>
+            ) : null}
+            <Button type="submit" disabled={saveDisabled} className="min-w-36">
               {isSubmitting ? 'جارٍ الحفظ...' : 'حفظ المسودة'}
             </Button>
             <Button

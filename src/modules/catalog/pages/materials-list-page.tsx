@@ -35,6 +35,8 @@ import type {
   MaterialStatus,
 } from '@/modules/catalog/types/catalog.types'
 import { useServerPagination } from '@/shared/hooks/use-server-pagination'
+import { useDebounce } from '@/shared/hooks/use-debounce'
+import { isConcurrencyConflict } from '@/shared/services/mutation-safety'
 import { useSubmitFeedback } from '@/shared/hooks/use-submit-feedback'
 import { ContentCard } from '@/shared/layout/content-card'
 import { PageHeader } from '@/shared/layout/page-header'
@@ -55,18 +57,16 @@ function isMaterialStatus(value: string | null): value is MaterialStatus {
 /**
  * Scoped catalog material directory.
  *
- * `familyId` and `status` are the two filters `GET /catalog/materials` actually
- * binds (alongside `materialDomainId` and pagination), so both are sent to the
- * server. There is NO server-side `search` and NO server-side `materialKind`
- * filter on that route, so those two controls filter the loaded page
- * client-side — and the copy says so instead of implying the server did it.
+ * Free-text search is server-side. Material-kind remains client-side because
+ * the list endpoint has no such parameter.
  */
 function MaterialsListPage() {
   const { has } = usePermission()
   const canManage = has('catalog.manage')
   const pagination = useServerPagination()
   const { page: currentPage, pageSize, setPage, setPageSize } = pagination
-  const [search, setSearch] = useState('')
+  const [searchInput, setSearchInput] = useState('')
+  const search = useDebounce(searchInput)
   const [familyId, setFamilyId] = useState<string | undefined>()
   const [materialKind, setMaterialKind] = useState<MaterialKind | undefined>()
   const [status, setStatus] = useState<MaterialStatus | undefined>()
@@ -81,10 +81,11 @@ function MaterialsListPage() {
       // wire, which the backend answers with 400 REQUEST_VALIDATION_FAILED.
       page: currentPage,
       pageSize,
+      ...(search.trim() === '' ? {} : { search: search.trim() }),
       ...(familyId === undefined ? {} : { familyId }),
       ...(status === undefined ? {} : { status }),
     }),
-    [currentPage, familyId, pageSize, status],
+    [currentPage, familyId, pageSize, search, status],
   )
   const materialsQuery = useMaterialsQuery(materialsQueryInput)
   // Reference lists are read whole: the page size is the backend's maximum, so a
@@ -146,7 +147,7 @@ function MaterialsListPage() {
   const handleSearchChange = useCallback(
     (nextSearch: string) => {
       setPage(1)
-      setSearch(nextSearch)
+      setSearchInput(nextSearch)
     },
     [setPage],
   )
@@ -186,8 +187,17 @@ function MaterialsListPage() {
       statusTarget.status === 'Active' ? 'Inactive' : 'Active'
 
     try {
-      await statusMutation.mutateAsync({ materialId: statusTarget.id, status: nextStatus })
-    } catch {
+      await statusMutation.mutateAsync({
+        materialId: statusTarget.id,
+        status: nextStatus,
+        expectedCatalogVersion: statusTarget.catalogVersion,
+      })
+    } catch (error: unknown) {
+      toast.error({
+        title: isConcurrencyConflict(error)
+          ? 'تغيّرت المادة منذ تحميلها. لم تُعَد المحاولة؛ أعد تحميل القائمة قبل اتخاذ قرار جديد.'
+          : 'تعذّر تغيير حالة المادة. لم تُعَد المحاولة.',
+      })
       return
     }
 
@@ -207,8 +217,14 @@ function MaterialsListPage() {
       await statusMutation.mutateAsync({
         materialId: archiveTarget.id,
         status: 'Archived',
+        expectedCatalogVersion: archiveTarget.catalogVersion,
       })
-    } catch {
+    } catch (error: unknown) {
+      toast.error({
+        title: isConcurrencyConflict(error)
+          ? 'تغيّرت المادة منذ تحميلها. لم تُعَد المحاولة؛ أعد تحميل القائمة قبل اتخاذ قرار جديد.'
+          : 'تعذّرت أرشفة المادة. لم تُعَد المحاولة.',
+      })
       return
     }
 
@@ -220,24 +236,19 @@ function MaterialsListPage() {
     () => new Map((familiesQuery.data?.items ?? []).map((family) => [family.id, family])),
     [familiesQuery.data],
   )
-  const normalizedSearch = search.trim().toLocaleLowerCase('ar')
   /**
-   * `GET /catalog/materials` binds no free-text filter and no `materialKind`,
-   * so both of those controls filter the SERVER page the user is looking at.
-   * `familyId` and `status` are the only two filters sent to the server, which
-   * is why their selects sit in the toolbar unchanged.
+   * The server handles free-text search and family/status filters. Material kind
+   * stays local because the API has no corresponding filter.
    */
   const rows = useMemo(() => {
+    // The debounced request still represents the previous text for 300ms.
+    // Do not label its rows as results for the newly typed query.
+    if (searchInput.trim() !== search.trim()) return []
     const loaded = materialsQuery.data?.items ?? []
     return loaded.filter(
-      (material) =>
-        (materialKind === undefined || material.materialKind === materialKind) &&
-        (normalizedSearch === '' ||
-          [material.nameAr, material.code].some((value) =>
-            value.toLocaleLowerCase('ar').includes(normalizedSearch),
-          )),
+      (material) => materialKind === undefined || material.materialKind === materialKind,
     )
-  }, [materialKind, materialsQuery.data, normalizedSearch])
+  }, [materialKind, materialsQuery.data, search, searchInput])
 
   const columns = useMemo(
     () =>
@@ -398,7 +409,7 @@ function MaterialsListPage() {
 
       <ContentCard
         title="قائمة الأصناف"
-        description="التصفية بالعائلة والحالة والتنقل بين الصفحات ينفّذها الخادم، أما البحث والتصفية بالنوع فيُطبّقان على الصفحة المعروضة."
+        description="ينفّذ الخادم البحث والتصفية بالعائلة والحالة والتنقل بين الصفحات، وتُطبّق التصفية بالنوع على الصفحة المعروضة."
       >
         <DataTableServer
           columns={columns}
@@ -420,9 +431,9 @@ function MaterialsListPage() {
           totalPages={totalPages}
           onPageChange={setPage}
           onPageSizeChange={setPageSize}
-          searchQuery={search}
+          searchQuery={searchInput}
           onSearchChange={handleSearchChange}
-          searchPlaceholder="ابحث في الصفحة الحالية بالاسم أو الرمز..."
+          searchPlaceholder="ابحث بالاسم أو الرمز..."
         />
       </ContentCard>
       <MaterialFormDialog

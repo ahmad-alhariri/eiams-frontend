@@ -1,4 +1,4 @@
-﻿import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { FormProvider, useForm } from 'react-hook-form'
@@ -11,9 +11,11 @@ import {
   type AdjustmentLineValues,
 } from '@/modules/adjustment/schemas/adjustment-form.schemas'
 
-vi.mock('@/shared/scopes/use-scoped-material-selector', () => ({
-  useScopedMaterialSelector: () => ({
-    scopeReady: true,
+vi.mock('@/shared/documents/use-creation-material-selection', () => ({
+  useCreationMaterialSelection: () => ({
+    contextReady: true,
+    gate: { status: 'ready' },
+    requestKey: 'test-context',
     loadOptions: vi.fn().mockResolvedValue([]),
   }),
 }))
@@ -60,7 +62,7 @@ function EditorHarness({
   })
   return (
     <FormProvider {...form}>
-      <AdjustmentLineEditor purpose={purpose} />
+      <AdjustmentLineEditor purpose={purpose} warehouseId="warehouse-1" />
     </FormProvider>
   )
 }
@@ -128,7 +130,7 @@ describe('AdjustmentLineEditor (e21-t05)', () => {
       })
       return (
         <FormProvider {...form}>
-          <AdjustmentLineEditor purpose="CountVariance" />
+          <AdjustmentLineEditor purpose="CountVariance" warehouseId="warehouse-1" />
           <button
             type="button"
             onClick={() =>

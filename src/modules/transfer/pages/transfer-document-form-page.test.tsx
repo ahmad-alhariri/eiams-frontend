@@ -87,7 +87,12 @@ function useHandlers(balanceQuantity = 100) {
     http.get(`${API_BASE_URL}/warehouses`, () =>
       okPageJson([sourceWarehouse, destinationWarehouse]),
     ),
-    http.get(`${API_BASE_URL}/catalog/materials`, () => okPageJson([material])),
+    http.get(`${API_BASE_URL}/warehouse-documents/creation-materials`, () =>
+      okPageJson([material]),
+    ),
+    http.post(`${API_BASE_URL}/warehouse-documents/creation-materials/recheck`, () =>
+      okJson([material]),
+    ),
     http.get(`${API_BASE_URL}/warehouses/:warehouseId/capabilities`, () =>
       okJson([
         createWarehouseCapability({

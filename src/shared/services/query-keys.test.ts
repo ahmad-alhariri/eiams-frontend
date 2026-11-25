@@ -5,6 +5,7 @@ import {
   clearScopedQueries,
   invalidateScopedQueries,
   keepPreviousDataInSameScope,
+  keepPreviousDataOnlyForPageChange,
   queryKeys,
   removeScopedQueries,
 } from '@/shared/services/query-keys'
@@ -98,5 +99,182 @@ describe('query-key conventions', () => {
     ).toBeUndefined()
     expect(keepWithinSite(previousRows, undefined)).toBeUndefined()
     expect(keepPreviousDataInSameScope(undefined)(previousRows, undefined)).toBeUndefined()
+  })
+
+  it('keeps page rows only when every query identity field except page is equal', () => {
+    const site = { kind: 'site', id: 'site-1' } as const
+    const otherSite = { kind: 'site', id: 'site-2' } as const
+    const rows = ['row from page 1']
+    const currentKey = queryKeys.scoped(site, 'catalog', 'materials', {
+      page: 2,
+      pageSize: 20,
+      search: 'laptop',
+      status: 'Active',
+      includeArchived: false,
+    })
+    const keepPage = keepPreviousDataOnlyForPageChange(site, true, currentKey, 5)
+    const priorKey = queryKeys.scoped(site, 'catalog', 'materials', {
+      page: 1,
+      pageSize: 20,
+      search: 'laptop',
+      status: 'Active',
+      includeArchived: false,
+    })
+
+    expect(keepPage(rows, { queryKey: priorKey })).toBe(rows)
+    expect(
+      keepPage(rows, {
+        queryKey: queryKeys.scoped(site, 'catalog', 'materials', {
+          page: 1,
+          pageSize: 20,
+          search: 'laptop',
+          status: 'Active',
+          includeArchived: true,
+        }),
+      }),
+    ).toBeUndefined()
+    expect(
+      keepPage(rows, {
+        queryKey: queryKeys.scoped(site, 'catalog', 'materials', {
+          page: 1,
+          pageSize: 50,
+          search: 'laptop',
+          status: 'Active',
+          includeArchived: false,
+        }),
+      }),
+    ).toBeUndefined()
+    expect(
+      keepPage(rows, {
+        queryKey: queryKeys.scoped(site, 'catalog', 'materials', {
+          page: 1,
+          pageSize: 20,
+          search: 'desktop',
+          status: 'Active',
+          includeArchived: false,
+        }),
+      }),
+    ).toBeUndefined()
+    expect(
+      keepPage(rows, {
+        queryKey: queryKeys.scoped(otherSite, 'catalog', 'materials', {
+          page: 1,
+          pageSize: 20,
+          search: 'laptop',
+          status: 'Active',
+          includeArchived: false,
+        }),
+      }),
+    ).toBeUndefined()
+    expect(
+      keepPage(rows, {
+        queryKey: queryKeys.scoped(site, 'inventory', 'materials', {
+          page: 1,
+          pageSize: 20,
+          search: 'laptop',
+          status: 'Active',
+          includeArchived: false,
+        }),
+      }),
+    ).toBeUndefined()
+
+    const conversionKey = queryKeys.scoped(
+      site,
+      'catalog',
+      'materials',
+      'material-2',
+      'unitConversions',
+      { page: 3, pageSize: 20, includeArchived: false },
+      'singlePage',
+    )
+    const keepConversions = keepPreviousDataOnlyForPageChange(site, true, conversionKey, 7)
+    expect(
+      keepConversions(rows, {
+        queryKey: queryKeys.scoped(
+          site,
+          'catalog',
+          'materials',
+          'material-2',
+          'unitConversions',
+          { page: 2, pageSize: 20, includeArchived: false },
+          'singlePage',
+        ),
+      }),
+    ).toBe(rows)
+    expect(
+      keepConversions(rows, {
+        queryKey: queryKeys.scoped(
+          site,
+          'catalog',
+          'materials',
+          'material-1',
+          'unitConversions',
+          { page: 2, pageSize: 20, includeArchived: false },
+          'singlePage',
+        ),
+      }),
+    ).toBeUndefined()
+    expect(
+      keepConversions(rows, {
+        queryKey: queryKeys.scoped(
+          site,
+          'catalog',
+          'materials',
+          'material-2',
+          'unitConversions',
+          { page: 2, pageSize: 20, includeArchived: true },
+          'singlePage',
+        ),
+      }),
+    ).toBeUndefined()
+    expect(
+      keepConversions(rows, {
+        queryKey: queryKeys.scoped(
+          site,
+          'catalog',
+          'materials',
+          'material-2',
+          'unitConversions',
+          { page: 2, pageSize: 20, includeArchived: false },
+          'allPages',
+        ),
+      }),
+    ).toBeUndefined()
+    expect(
+      keepPreviousDataOnlyForPageChange(
+        undefined,
+        true,
+        currentKey,
+        5,
+      )(rows, {
+        queryKey: priorKey,
+      }),
+    ).toBeUndefined()
+    expect(
+      keepPreviousDataOnlyForPageChange(
+        site,
+        false,
+        currentKey,
+        5,
+      )(rows, {
+        queryKey: priorKey,
+      }),
+    ).toBeUndefined()
+    expect(
+      keepPreviousDataOnlyForPageChange(
+        site,
+        true,
+        currentKey,
+        5,
+        false,
+      )(rows, {
+        queryKey: priorKey,
+      }),
+    ).toBeUndefined()
+    expect(
+      keepPage(rows, {
+        queryKey: queryKeys.scoped(site, 'catalog', 'materials', { page: 1 }),
+      }),
+    ).toBeUndefined()
   })
 })

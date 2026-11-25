@@ -1,5 +1,5 @@
 ﻿import { zodResolver } from '@hookform/resolvers/zod'
-import { useMemo, type FormEvent } from 'react'
+import { useCallback, useMemo, useState, type FormEvent } from 'react'
 import type { DeepPartial, Resolver } from 'react-hook-form'
 import { FormProvider, useForm, useWatch } from 'react-hook-form'
 import { useNavigate } from 'react-router'
@@ -16,6 +16,7 @@ import { IssueResponsibilityPreview } from '@/modules/issue/components/issue-res
 import { useIssueLineBalances } from '@/modules/issue/hooks/use-issue-line-balances'
 import { toIssueInfo } from '@/modules/issue/schemas/issue-info.schema'
 import { QuantityLineEditor } from '@/shared/documents/components/quantity-line-editor'
+import type { CreationMaterialGate } from '@/shared/documents/use-creation-material-selection'
 import { BalanceReadError } from '@/shared/documents/components/balance-read-error'
 import {
   buildCompleteDraftRequest,
@@ -107,6 +108,14 @@ export default function IssueDocumentFormPage() {
   const submitErrorMessage =
     createMutation.error === null ? null : documentDraftMutationError(createMutation.error)
   const headerWarehouseId = useWatch({ control: form.control, name: 'header.warehouseId' })
+  const [materialGate, setMaterialGate] = useState<CreationMaterialGate>({
+    status: 'unknown',
+    messageAr: 'جارٍ التحقق من أهلية المواد المختارة في سياق المستند الحالي.',
+  })
+  const onMaterialGateChange = useCallback(
+    (gate: CreationMaterialGate) => setMaterialGate(gate),
+    [],
+  )
   const lines = useWatch({ control: form.control, name: 'lines' }) ?? EMPTY_LINES
 
   const materialIds = useMemo(() => lines.map((line) => line?.materialId ?? ''), [lines])
@@ -162,10 +171,12 @@ export default function IssueDocumentFormPage() {
     balancesLoading ||
     balancesFailed ||
     overBalanceMessageAr !== null ||
-    assetCountMismatchMessageAr !== null
+    assetCountMismatchMessageAr !== null ||
+    materialGate.status !== 'ready'
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (materialGate.status !== 'ready') return
     form.clearErrors('lines')
     void form.handleSubmit((values) => {
       const request = buildCompleteDraftRequest<'Issue'>({
@@ -223,6 +234,7 @@ export default function IssueDocumentFormPage() {
               warehouseId={headerWarehouseId || undefined}
               disabled={isSubmitting}
               capabilityValidation={useWarehouseCapabilityValidation}
+              onMaterialGateChange={onMaterialGateChange}
               balanceForLine={(index) => balanceByMaterialId.get(materialIds[index] ?? '')}
               assetSlotForLine={(index) => (
                 <IssueLineAssetSelector
@@ -246,6 +258,18 @@ export default function IssueDocumentFormPage() {
           {balancesLoading ? (
             <p className="text-sm text-muted-foreground" aria-live="polite">
               جارٍ التحقق من أرصدة المستودع للبنود المختارة...
+            </p>
+          ) : null}
+          {materialGate.status !== 'ready' ? (
+            <p
+              role={
+                materialGate.status === 'invalid' || materialGate.status === 'error'
+                  ? 'alert'
+                  : 'status'
+              }
+              className="text-sm text-muted-foreground"
+            >
+              {materialGate.messageAr}
             </p>
           ) : null}
           {submitErrorMessage !== null ? (
