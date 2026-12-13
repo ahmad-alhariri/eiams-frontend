@@ -1,5 +1,5 @@
 ﻿import { zodResolver } from '@hookform/resolvers/zod'
-import { useCallback, useState, type FormEvent } from 'react'
+import { useCallback, useRef, useState, type FormEvent } from 'react'
 import {
   FormProvider,
   useForm,
@@ -7,7 +7,7 @@ import {
   type DefaultValues,
   type Resolver,
 } from 'react-hook-form'
-import { useNavigate } from 'react-router'
+import { useBlocker, useNavigate } from 'react-router'
 import { z } from 'zod'
 
 import { useDisposalEligibleAssetSelector } from '@/modules/adjustment/hooks/use-disposal-eligible-asset-selector'
@@ -23,10 +23,12 @@ import { ContentCard } from '@/shared/layout/content-card'
 import { PageHeader } from '@/shared/layout/page-header'
 import { AsyncSelect } from '@/shared/ui/async-select'
 import { Button } from '@/shared/ui/button'
+import { ConfirmDialog } from '@/shared/ui/confirm-dialog'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
 import { Textarea } from '@/shared/ui/textarea'
 import { normalizeApiError } from '@/shared/services/api-error'
+import { toLatinDigits } from '@/shared/utils/arabic-numbers'
 
 /**
  * Disposal adjustment form (e21-t08). D-ADJ-01 terminal flow:
@@ -62,6 +64,12 @@ const DISPOSAL_REASON_MAX = 200
  * Matches the un-exported constant in `document-header-form.tsx`.
  */
 const PAPER_DOCUMENT_NUMBER_MAX_LENGTH = 15
+
+const DISCARD_CHANGES_TITLE_AR = 'إلغاء التغييرات غير المحفوظة'
+const DISCARD_CHANGES_MESSAGE_AR =
+  'لديك تغييرات غير محفوظة في هذا السند. سيؤدي الإلغاء إلى فقدان جميع البيانات التي أدخلتها. هل تريد المتابعة؟'
+const CONFIRM_DISCARD_LABEL_AR = 'تأكيد الإلغاء'
+const KEEP_EDITING_LABEL_AR = 'متابعة التحرير'
 
 /**
  * The paper pair, taken from the SHARED document schema — the same Arabic
@@ -134,6 +142,15 @@ function AssetDisposalFormInner({
     mode: 'onChange',
   })
   const isSubmitting = form.formState.isSubmitting || createMutation.isPending
+  // Same unsaved-changes guard as the receiving/issue draft forms: every
+  // in-app exit is intercepted while the disposal draft is dirty, and a
+  // successful save releases the guard before navigating to the list.
+  const isDirty = form.formState.isDirty
+  const skipBlockRef = useRef(false)
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      !skipBlockRef.current && isDirty && currentLocation.pathname !== nextLocation.pathname,
+  )
 
   const onSubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
@@ -159,6 +176,9 @@ function AssetDisposalFormInner({
           },
           {
             onSuccess: () => {
+              // The save owns this navigation; release the guard so the list
+              // route is not held back by the unsaved-changes confirmation.
+              skipBlockRef.current = true
               void navigate(ROUTE_PATHS.adjustments)
             },
           },
@@ -230,14 +250,22 @@ function AssetDisposalFormInner({
 
             <div className="flex flex-col gap-2">
               <Label htmlFor="disposal-paper-number">رقم المستند الورقي</Label>
-              <Input
-                id="disposal-paper-number"
-                dir="ltr"
-                maxLength={PAPER_DOCUMENT_NUMBER_MAX_LENGTH}
-                placeholder="مثال: 2024/000123"
-                {...form.register('paperDocumentNumber')}
-                disabled={isSubmitting}
-                aria-invalid={form.formState.errors.paperDocumentNumber ? true : undefined}
+              <Controller
+                control={form.control}
+                name="paperDocumentNumber"
+                render={({ field }) => (
+                  <Input
+                    id="disposal-paper-number"
+                    dir="ltr"
+                    maxLength={PAPER_DOCUMENT_NUMBER_MAX_LENGTH}
+                    placeholder="مثال: 2024/000123"
+                    value={field.value ?? ''}
+                    onChange={(event) => field.onChange(toLatinDigits(event.target.value))}
+                    onBlur={field.onBlur}
+                    disabled={isSubmitting}
+                    aria-invalid={form.formState.errors.paperDocumentNumber ? true : undefined}
+                  />
+                )}
               />
               {form.formState.errors.paperDocumentNumber ? (
                 <p role="alert" className="text-sm text-destructive">
@@ -260,7 +288,11 @@ function AssetDisposalFormInner({
                     placeholder="مثال: 2026"
                     value={field.value === undefined ? '' : String(field.value)}
                     onChange={(event) => {
-                      const digits = event.target.value.replace(/\D/g, '').slice(0, 4)
+                      // Normalise Arabic-Indic digits before stripping, so
+                      // typing ٢٠٢٦ keeps the input instead of erasing it.
+                      const digits = toLatinDigits(event.target.value)
+                        .replace(/\D/g, '')
+                        .slice(0, 4)
                       field.onChange(digits === '' ? undefined : Number(digits))
                     }}
                     disabled={isSubmitting}
@@ -333,6 +365,19 @@ function AssetDisposalFormInner({
           </Button>
         </div>
       </form>
+      <ConfirmDialog
+        open={blocker.state === 'blocked'}
+        title={DISCARD_CHANGES_TITLE_AR}
+        message={DISCARD_CHANGES_MESSAGE_AR}
+        confirmLabel={CONFIRM_DISCARD_LABEL_AR}
+        cancelLabel={KEEP_EDITING_LABEL_AR}
+        onOpenChange={(open) => {
+          if (!open && blocker.state === 'blocked') blocker.reset()
+        }}
+        onConfirm={() => {
+          if (blocker.state === 'blocked') blocker.proceed()
+        }}
+      />
     </FormProvider>
   )
 }

@@ -1,6 +1,13 @@
-import type { ComponentProps, ReactNode } from 'react'
+import { useId, type ComponentProps, type ReactNode } from 'react'
 
-import { CardAction, CardDescription, CardFooter, CardHeader, CardTitle } from '@/shared/ui/card'
+import {
+  CardAction,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+  type CardTitleProps,
+} from '@/shared/ui/card'
 import { cn } from '@/shared/utils/class-names'
 
 type ContentCardProps = ComponentProps<'section'> & {
@@ -8,6 +15,10 @@ type ContentCardProps = ComponentProps<'section'> & {
   description?: ReactNode
   footer?: ReactNode
   title?: ReactNode
+  /** Render the title as a real heading. Defaults to `div` (legacy markup). */
+  titleAs?: CardTitleProps['as']
+  /** Id for the generated title element; defaults to an internal React id. */
+  titleId?: string
 }
 
 function ContentCard({
@@ -17,13 +28,21 @@ function ContentCard({
   description,
   footer,
   title,
+  titleAs = 'div',
+  titleId,
   ...props
 }: ContentCardProps) {
   const hasHeader = Boolean(title || description || action)
+  const generatedTitleId = useId()
+  const resolvedTitleId = titleId ?? generatedTitleId
+  const labelledBy =
+    props['aria-labelledby'] ??
+    (Boolean(title) && titleAs !== 'div' && !props['aria-label'] ? resolvedTitleId : undefined)
 
   return (
     <section
       {...props}
+      aria-labelledby={labelledBy}
       data-slot="content-card"
       className={cn(
         'mb-6 flex min-w-0 flex-col rounded-xl border border-border bg-popover p-6 text-card-foreground shadow-card [--card-spacing:--spacing(6)]',
@@ -32,7 +51,11 @@ function ContentCard({
     >
       {hasHeader ? (
         <CardHeader className="p-0">
-          {title ? <CardTitle>{title}</CardTitle> : null}
+          {title ? (
+            <CardTitle as={titleAs} id={resolvedTitleId}>
+              {title}
+            </CardTitle>
+          ) : null}
           {description ? <CardDescription>{description}</CardDescription> : null}
           {action ? <CardAction>{action}</CardAction> : null}
         </CardHeader>

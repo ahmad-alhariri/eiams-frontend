@@ -8,7 +8,7 @@ export const loginSchema = z.object({
   password: z
     .string()
     .min(8, 'يجب أن تتكون كلمة المرور من 8 محارف على الأقل.')
-    .max(200, 'يجب ألا تتجاوز كلمة المرور 200 محرف.'),
+    .max(128, 'يجب ألا تتجاوز كلمة المرور 128 محرف.'),
 })
 
 export type LoginFormValues = z.infer<typeof loginSchema>

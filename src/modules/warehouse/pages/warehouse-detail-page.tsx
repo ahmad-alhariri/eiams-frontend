@@ -5,6 +5,7 @@ import { useNavigate, useParams } from 'react-router'
 import { ROUTE_PATHS } from '@/config/routes'
 import { usePermission } from '@/modules/auth/hooks/use-permission'
 import { useSitesQuery } from '@/modules/organization/hooks/use-organization-queries'
+import { MAX_WIRE_PAGE_SIZE } from '@/shared/api/pagination'
 import { WarehouseCapabilitiesOverview } from '@/modules/warehouse/components/warehouse-capabilities-overview'
 import { WarehouseMaterialSettingsOverview } from '@/modules/warehouse/components/warehouse-material-settings-overview'
 import { WarehouseFormDialog } from '@/modules/warehouse/components/warehouse-form-dialog'
@@ -21,6 +22,7 @@ import {
 } from '@/modules/warehouse/schemas/warehouse.schemas'
 import { ErrorState } from '@/shared/feedback/error-state'
 import { LoadingSpinner } from '@/shared/feedback/loading-spinner'
+import { ReferenceLimitNote } from '@/shared/feedback/reference-limit-note'
 import { StatusBadge } from '@/shared/feedback/status-badge'
 import { useSubmitFeedback } from '@/shared/hooks/use-submit-feedback'
 import { ContentCard } from '@/shared/layout/content-card'
@@ -35,7 +37,7 @@ function WarehouseDetailPage() {
   const { has } = usePermission()
   const warehouseQuery = useWarehouseQuery(warehouseId)
   // One-based: org.service clamps a page below 1, and 1 is the honest value.
-  const sitesQuery = useSitesQuery({ page: 1, pageSize: 200 })
+  const sitesQuery = useSitesQuery({ page: 1, pageSize: MAX_WIRE_PAGE_SIZE })
   const initializationQuery = useWarehouseInitializationStateQuery(warehouseId)
   const updateMutation = useUpdateWarehouseMutation()
   const submitFeedback = useSubmitFeedback()
@@ -150,6 +152,11 @@ function WarehouseDetailPage() {
             <StatusBadge entity="record" status={warehouse.status} />
           </DetailField>
         </dl>
+        <ReferenceLimitNote
+          loadedCount={sitesQuery.data?.items.length}
+          totalCount={sitesQuery.data?.totalItems}
+          hint="يُعرض اسم الموقع من أول مئة موقع فقط."
+        />
       </ContentCard>
       <ContentCard
         title="حالة تهيئة الرصيد الافتتاحي"

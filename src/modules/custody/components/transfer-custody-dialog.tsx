@@ -14,6 +14,7 @@ import type {
   CustodyKind,
   TransferCustodyRequest,
 } from '@/modules/custody/types/custody.types'
+import { HOLDER_TYPE_LABELS_AR } from '@/modules/custody/utils/custody-holder-display'
 import type { CounterpartType } from '@/modules/organization/types/counterpart-lookup.types'
 import { normalizeApiError } from '@/shared/services/api-error'
 import { Button } from '@/shared/ui/button'
@@ -58,14 +59,6 @@ const HOLDER_TYPES: readonly CounterpartType[] = [
   'Site',
   'External',
 ]
-
-/** Arabic labels of the holder kinds (the issue recipient wording). */
-const HOLDER_TYPE_LABELS_AR: Readonly<Record<CounterpartType, string>> = {
-  Employee: 'موظف',
-  OrganizationalUnit: 'وحدة تنظيمية',
-  Site: 'موقع',
-  External: 'جهة خارجية',
-}
 
 /** The id of the holder-type select, bound by its `<label>`. */
 const HOLDER_TYPE_FIELD_ID = 'transfer-custody-holder-type'

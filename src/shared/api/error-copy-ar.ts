@@ -622,7 +622,7 @@ const DOMAIN: Readonly<Record<string, ArabicErrorCopy>> = {
     detailAr: 'حاول مجدداً بعد قليل.',
   },
   DOCUMENT_ATTACHMENTS_NOT_EDITABLE: {
-    titleAr: 'لا يمكن إرفاح أو حذف المرفقات إلا في حالة المسودة.',
+    titleAr: 'لا يمكن إرفاق أو حذف المرفقات إلا في حالة المسودة.',
     detailAr: null,
   },
   DOCUMENT_ATTACHMENTS_STORAGE_FAILURE: {

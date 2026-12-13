@@ -51,6 +51,8 @@ export type ReceivingPetalFormValues = z.infer<typeof receivingPetalFormSchema>
 
 /** Shared schema.md length; the invoice input enforces it while typing. */
 const SUPPLIER_INVOICE_REF_MAX_LENGTH = 100
+/** Shared schema.md / backend `supplier_ref` VARCHAR(200); the combobox enforces it while typing. */
+const SUPPLIER_REF_MAX_LENGTH = 200
 
 export interface ReceivingPetalFormProps {
   /** Disables every editable control; the controls stay registered. */
@@ -74,9 +76,14 @@ interface SupplierSelectorControlProps {
  * and aria attributes itself, so the control wires them from `useFormField()`
  * instead of going through FormControl's cloneElement.
  *
- * Tab commits either the highlighted suggestion or the typed name, and blur
- * commits the typed name when nothing was selected yet, so the keeper can submit
- * a supplier the suggestion list does not carry without pressing Tab first.
+ * The picker browses on open (`minQueryLength=0`): the endpoint treats an
+ * empty search as unfiltered and returns the first page of distinct names, so
+ * the keeper can pick a known supplier without typing anything. Tab and Enter
+ * commit either the highlighted suggestion or the typed name, so the keeper
+ * can submit a supplier the suggestion list does not carry. Blur commits the
+ * visible text whenever it differs from the field value, so editing or
+ * clearing the combobox after a selection cannot leave a stale supplier name
+ * in the submitted payload.
  */
 function SupplierSelectorControl({
   loadOptions,
@@ -92,21 +99,25 @@ function SupplierSelectorControl({
       loadOptions={loadOptions}
       onValueChange={(nextValue) => onValueChange(nextValue ?? '')}
       disabled={disabled || !scopeReady}
+      minQueryLength={0}
       commitOnTab
       allowFreeText
+      commitOnEnter
       inputProps={{
         id: formItemId,
+        maxLength: SUPPLIER_REF_MAX_LENGTH,
         'aria-invalid': error ? true : undefined,
         'aria-required': required || undefined,
         'aria-describedby':
           [formDescriptionId, error ? formMessageId : ''].filter(Boolean).join(' ') || undefined,
-        // Free text otherwise binds only on a suggestion click or a Tab commit;
-        // committing the typed name on blur keeps Save from reporting "supplier
-        // required" while the typed name is still visible in the combobox. A
-        // clicked suggestion still wins: it writes the field after the blur.
+        // Bind whatever is visible on blur, not just on a suggestion click or a
+        // Tab commit: a keeper may pick a suggestion and then edit or clear its
+        // text, and the field must follow. A no-op blur is left alone, and a
+        // clicked suggestion still wins because its onValueChange runs after
+        // the input blur.
         onBlur: (event) => {
           const typed = event.currentTarget.value.trim()
-          if (value === '' && typed !== '') {
+          if (typed !== value) {
             onValueChange(typed)
           }
         },

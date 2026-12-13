@@ -18,7 +18,6 @@ import { custodyQueryKeys, useCustodiesQuery } from '@/modules/custody/hooks/use
 import { documentQueryKeys, useDocumentDetailQuery } from '@/shared/documents/use-document-queries'
 import { RouteSuspense } from '@/shared/layout/route-suspense'
 import type { ScopeCacheKey } from '@/shared/services/query-keys'
-import { toArabicDigits } from '@/shared/utils/format'
 import type {
   Asset,
   AssetCustodyTimelineRow,
@@ -166,14 +165,15 @@ describe('issue custody and return chain', () => {
     expect(screen.getByText('مديرية المعلوماتية')).toBeInTheDocument()
     expect(screen.getByText('تسليم حاسوب للعمل الميداني')).toBeInTheDocument()
     expect(screen.getByText('سند-صرف-موقّع.pdf')).toBeInTheDocument()
-    for (const assetId of issue.lines[0]?.issuedAssetIds ?? []) {
-      // The issued assets travel on the wire line's `selectedAssets`, and the
-      // lines table renders each id in the app-wide Arabic-Indic digits.
-      expect(screen.getByRole('link', { name: toArabicDigits(assetId) })).toHaveAttribute(
-        'href',
+    // The issued assets travel on the wire line's `selectedAssets`; the link
+    // carries a stable Arabic caption, and the raw id survives only in the href.
+    const assetLinks = screen.getAllByRole('link', { name: 'فتح بطاقة الأصل' })
+    expect(assetLinks).toHaveLength(issue.lines[0]?.issuedAssetIds?.length ?? 0)
+    expect(assetLinks.map((link) => link.getAttribute('href'))).toEqual(
+      (issue.lines[0]?.issuedAssetIds ?? []).map((assetId) =>
         ROUTE_PATHS.assetDetail.replace(':assetId', assetId),
-      )
-    }
+      ),
+    )
     expect(screen.queryByRole('button', { name: /ترحيل|عكس|رفض/ })).not.toBeInTheDocument()
 
     // The pending queue is WAREHOUSE-scoped on the server: the live endpoint
@@ -188,11 +188,9 @@ describe('issue custody and return chain', () => {
     const pendingRow = screen.getByText(pendingAsset.assetNumber).closest('tr')
     expect(pendingRow).not.toBeNull()
     // The live pending row carries the holder TYPE and ID — no display name.
-    expect(
-      within(pendingRow as HTMLElement).getByText(
-        `${pendingCustody.holderType}:${pendingCustody.holderId}`,
-      ),
-    ).toBeInTheDocument()
+    // The shared presenter renders the Arabic type with a shortened id, with
+    // the full GUID confined to the cell's `title`.
+    expect(within(pendingRow as HTMLElement).getByText(/وحدة تنظيمية/)).toBeInTheDocument()
     expect(
       within(pendingRow as HTMLElement).getByRole('button', { name: 'تكليف موظف' }),
     ).toBeEnabled()
@@ -236,9 +234,7 @@ describe('issue custody and return chain', () => {
     expect(
       screen.getByRole('link', { name: new RegExp(issue.systemReferenceNumber) }),
     ).toHaveAttribute('href', issueDetailPath())
-    expect(
-      screen.getAllByRole('link', { name: toArabicDigits(returnedAsset.id) }).length,
-    ).toBeGreaterThan(0)
+    expect(screen.getAllByRole('link', { name: 'فتح بطاقة الأصل' }).length).toBeGreaterThan(0)
     expect(screen.queryByRole('button', { name: /ترحيل|عكس|رفض/ })).not.toBeInTheDocument()
 
     await navigate(router, custodyHistoryPath())
@@ -247,10 +243,9 @@ describe('issue custody and return chain', () => {
       await screen.findByRole('heading', { name: 'سجل العهدة غير القابل للتعديل' }),
     ).toBeInTheDocument()
     // The live timeline wire carries holderType + holderId only (no display
-    // name), rendered by the history page as a wire-value cell.
-    const custodyRow = screen
-      .getByText(`${returnedTimelineRow.holderType}:${returnedTimelineRow.holderId}`)
-      .closest('tr')
+    // name); the history page renders the Arabic holder type through the
+    // shared presenter.
+    const custodyRow = screen.getByText(/وحدة تنظيمية/).closest('tr')
     expect(custodyRow).not.toBeNull()
     expect(within(custodyRow as HTMLElement).getByText('حفظ تشغيلي')).toBeInTheDocument()
     expect(within(custodyRow as HTMLElement).getByText('مغلقة')).toBeInTheDocument()
@@ -333,7 +328,7 @@ describe('issue custody and return chain', () => {
     await waitFor(() => {
       expect(result.current.document).toEqual(issueWire)
       expect(result.current.asset).toEqual(returnedAsset)
-      expect(result.current.custodyTimeline).toEqual([returnedTimelineRow])
+      expect(result.current.custodyTimeline?.items).toEqual([returnedTimelineRow])
       expect(result.current.custodyList?.items).toEqual([pendingCustody])
     })
     expect(requestCounts).toEqual({ asset: 1, custodyList: 1, custodyTimeline: 1, document: 1 })
@@ -345,7 +340,7 @@ describe('issue custody and return chain', () => {
     await waitFor(() => {
       expect(result.current.document).toEqual(warehouseIssueWire)
       expect(result.current.asset).toEqual(warehouseAsset)
-      expect(result.current.custodyTimeline).toEqual([warehouseCustody])
+      expect(result.current.custodyTimeline?.items).toEqual([warehouseCustody])
       expect(result.current.custodyList?.items).toEqual([warehousePending])
     })
     expect(requestCounts).toEqual({ asset: 2, custodyList: 2, custodyTimeline: 2, document: 2 })
@@ -361,12 +356,15 @@ describe('issue custody and return chain', () => {
     expect(client.getQueryData(assetQueryKeys.asset(warehouseScope, returnedAsset.id))).toEqual(
       warehouseAsset,
     )
-    expect(client.getQueryData(assetQueryKeys.custody(enterpriseScope, returnedAsset.id))).toEqual([
-      returnedTimelineRow,
-    ])
-    expect(client.getQueryData(assetQueryKeys.custody(warehouseScope, returnedAsset.id))).toEqual([
-      warehouseCustody,
-    ])
+    // The timeline read resolves to the paged `AssetCustodyTimelineResult`
+    // envelope (asset.service.ts), not a bare row array — the hook-level
+    // assertions above already read `.items`, so the cache reads do the same.
+    expect(
+      client.getQueryData(assetQueryKeys.custody(enterpriseScope, returnedAsset.id)),
+    ).toMatchObject({ items: [returnedTimelineRow] })
+    expect(
+      client.getQueryData(assetQueryKeys.custody(warehouseScope, returnedAsset.id)),
+    ).toMatchObject({ items: [warehouseCustody] })
     expect(
       client.getQueryData(custodyQueryKeys.custodies(enterpriseScope, pendingFilters)),
     ).toMatchObject({ items: [pendingCustody] })

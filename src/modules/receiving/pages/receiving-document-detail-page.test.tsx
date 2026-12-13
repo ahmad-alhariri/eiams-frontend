@@ -89,7 +89,7 @@ afterEach(() => {
 })
 
 describe('ReceivingDocumentDetailPage', () => {
-  it('renders the receiving petal (type, supplier, invoice) from the server document', async () => {
+  it('renders the receiving petal (supplier, invoice) from the server document without the supplier-only receiving type', async () => {
     const document = createWarehouseDocument({
       documentId: DOCUMENT_ID,
       documentStatus: 'Posted',
@@ -103,12 +103,14 @@ describe('ReceivingDocumentDetailPage', () => {
 
     render(<ReceivingDocumentDetailPage />, { wrapper: createWrapper() })
 
-    expect(await screen.findByText('توريد من مورد')).toBeInTheDocument()
-    expect(screen.getByText('الشركة العامة للتجهيز')).toBeInTheDocument()
+    expect(await screen.findByText('الشركة العامة للتجهيز')).toBeInTheDocument()
     expect(screen.getByText('INV-2026/0841')).toBeInTheDocument()
+    // v1 is supplier-only, so the constant «نوع الاستلام» row stays hidden.
+    expect(screen.queryByText('نوع الاستلام')).not.toBeInTheDocument()
+    expect(screen.queryByText('توريد من مورد')).not.toBeInTheDocument()
   })
 
-  it('falls back to the raw receivingType for values outside the PRD trio', async () => {
+  it('hides the receiving type row even for values outside the PRD trio (supplier-only v1)', async () => {
     const document = createWarehouseDocument({
       documentId: DOCUMENT_ID,
       documentStatus: 'Posted',
@@ -122,7 +124,12 @@ describe('ReceivingDocumentDetailPage', () => {
 
     render(<ReceivingDocumentDetailPage />, { wrapper: createWrapper() })
 
-    expect(await screen.findByText('Purchase')).toBeInTheDocument()
+    expect(await screen.findByText('SUP-001')).toBeInTheDocument()
+    // The type row is omitted entirely, so neither the raw wire value nor its
+    // neutral Arabic fallback may leak into the detail surface.
+    expect(screen.queryByText('نوع الاستلام')).not.toBeInTheDocument()
+    expect(screen.queryByText('Purchase')).not.toBeInTheDocument()
+    expect(screen.queryByText('غير محدد')).not.toBeInTheDocument()
     expect(screen.queryByText('رقم فاتورة المورد')).not.toBeInTheDocument()
   })
 
@@ -157,6 +164,7 @@ describe('ReceivingDocumentDetailPage', () => {
 
     expect(await screen.findByRole('button', { name: 'ترحيل' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'رفض' })).toBeInTheDocument()
-    expect(screen.getByText('توريد من مورد')).toBeInTheDocument()
+    expect(screen.getByText('الشركة العامة للتجهيز')).toBeInTheDocument()
+    expect(screen.queryByText('نوع الاستلام')).not.toBeInTheDocument()
   })
 })

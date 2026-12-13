@@ -1,9 +1,10 @@
 import { IconArrowRight } from '@tabler/icons-react'
 import { useCallback } from 'react'
-import { useNavigate, useParams } from 'react-router'
+import { Link, useNavigate, useParams } from 'react-router'
 
 import { ROUTE_PATHS } from '@/config/routes'
 import { stockMovementTypeLabelAr } from '@/modules/inventory/components/stock-movement-labels'
+import type { StockMovement } from '@/modules/inventory/types/inventory.api-types'
 import { useStockMovementQuery } from '@/modules/inventory/hooks/use-inventory-queries'
 import { arabicCopyForCode } from '@/shared/api/error-copy-ar'
 import { ErrorState } from '@/shared/feedback/error-state'
@@ -22,15 +23,44 @@ function formatSignedDelta(quantityDelta: number): string {
 }
 
 /**
+ * Existing warehouse-document detail route for a movement, resolved from its
+ * `movementType` (the contract carries no document type of its own): both
+ * transfer legs belong to the one transfer document and both adjustment
+ * legs to the one adjustment document. A movement type with no resolvable
+ * document route yields `null` so the caller can omit the link instead of
+ * printing a raw document id.
+ */
+function documentPathForMovement(movement: StockMovement): string | null {
+  switch (movement.movementType) {
+    case 'Receipt':
+      return ROUTE_PATHS.documentReceivingDetail.replace(':documentId', movement.documentId)
+    case 'Issue':
+      return ROUTE_PATHS.documentIssueDetail.replace(':documentId', movement.documentId)
+    case 'TransferIn':
+    case 'TransferOut':
+      return ROUTE_PATHS.documentTransferDetail.replace(':documentId', movement.documentId)
+    case 'Opening':
+      return ROUTE_PATHS.documentOpeningDetail.replace(':documentId', movement.documentId)
+    case 'AdjustmentIn':
+    case 'AdjustmentOut':
+      return ROUTE_PATHS.adjustmentDetail.replace(':adjustmentId', movement.documentId)
+    default:
+      return null
+  }
+}
+
+/**
  * Scope-authorized immutable stock-movement provenance. The movement contract
- * deliberately exposes document IDs and a reference only; document type and
- * type-specific document links are not inferred by this read-only page.
+ * exposes a document reference and id only; the id is used solely as the
+ * target of the existing document detail route above and is never printed,
+ * and the raw line id is not displayed at all.
  */
 function StockMovementDetailPage() {
   const { movementId } = useParams<{ movementId: string }>()
   const navigate = useNavigate()
   const movementQuery = useStockMovementQuery(movementId)
   const movement = movementQuery.data
+  const documentPath = movement === undefined ? null : documentPathForMovement(movement)
   const returnToMovements = useCallback(() => navigate(ROUTE_PATHS.inventoryMovements), [navigate])
 
   if (movementId === undefined || movementId === '') {
@@ -134,19 +164,25 @@ function StockMovementDetailPage() {
             </span>
           </DetailField>
           <DetailField label="تاريخ الترحيل">{formatDateTime(movement.postedAtUtc)}</DetailField>
-          <DetailField label="رُحّلت بواسطة">{movement.postedBy}</DetailField>
+          {/* No "رُحّلت بواسطة" row: `postedBy` is a bare user GUID and the
+              movement projection carries no display name to resolve it to,
+              so the field is omitted rather than printing a raw GUID. */}
           <DetailField label="مرجع المستند" ltr>
             <span className="break-all">{movement.documentReferenceNumber ?? '—'}</span>
           </DetailField>
-          <DetailField label="معرّف المستند" ltr>
-            <span className="break-all">{movement.documentId}</span>
-          </DetailField>
-          <DetailField label="معرّف سطر المستند" ltr>
-            <span className="break-all">{movement.lineId}</span>
-          </DetailField>
-          <DetailField label="معرّف الحركة" ltr>
-            <span className="break-all">{movement.id}</span>
-          </DetailField>
+          {documentPath !== null ? (
+            <DetailField label="المستند">
+              <Link
+                to={documentPath}
+                className="font-medium text-primary underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                عرض المستند
+              </Link>
+            </DetailField>
+          ) : null}
+          {/* No movement-id row: this card is a business-provenance grid, not
+              a technical-identifiers block, so the bare movement GUID is
+              omitted instead of printed. */}
         </dl>
       </ContentCard>
     </div>

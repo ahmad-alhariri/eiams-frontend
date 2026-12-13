@@ -41,7 +41,7 @@ function wireSite(overrides: Partial<Site> = {}): Site {
     name: 'المقر الرئيسي',
     code: 'DAM-HQ',
     location: 'دمشق',
-    governorateCode: 'DIM',
+    governorateCode: 'DAM',
     status: 'Active',
     ...overrides,
   }
@@ -141,11 +141,11 @@ describe('OrganizationService', () => {
     ])
   })
 
-  it('scopes the employee list by orgUnitId and never by siteId', async () => {
-    // `GET /employees` binds `orgUnitId` and no site parameter at all
-    // (`GetEmployeesController.cs:23`), so a `siteId` key is discarded by
-    // ASP.NET and filters nothing. `GET /organizational-units` is the opposite:
-    // it binds `siteId` (`GetOrganizationalUnitsController.cs:23`).
+  it('forwards every bound employee filter, including siteId and the sort allowlist', async () => {
+    // `GET /employees` now binds `orgUnitId`, `siteId`, `search`, `status`,
+    // `sortBy` and `sortDirection`. `siteId` is enforced through the employee's
+    // org unit intersected with the caller's scope, so it is no longer a key
+    // ASP.NET silently discards. Sort keys stay off the wire when undefined.
     const service = setupService()
     const employee = wireEmployee()
     const requestedUrls: string[] = []
@@ -158,9 +158,21 @@ describe('OrganizationService', () => {
       }),
     )
 
-    await service.listEmployees({ orgUnitId: ORG_UNIT_ID, siteId: SITE_ID })
+    await service.listEmployees({
+      orgUnitId: ORG_UNIT_ID,
+      siteId: SITE_ID,
+      search: 'أحمد',
+      status: 'Active',
+      sortBy: 'FullName',
+      sortDirection: 'Descending',
+    })
 
-    expect(requestedUrls).toEqual([`${API_BASE_URL}/employees?orgUnitId=${ORG_UNIT_ID}`])
+    expect(requestedUrls).toEqual([
+      `${API_BASE_URL}/employees?orgUnitId=${ORG_UNIT_ID}` +
+        '&search=%D8%A3%D8%AD%D9%85%D8%AF' +
+        `&siteId=${SITE_ID}` +
+        '&sortBy=FullName&sortDirection=Descending&status=Active',
+    ])
   })
 
   it('reads each aggregate through the flat wire shape: id/name, no nameAr and no rowVersion', async () => {

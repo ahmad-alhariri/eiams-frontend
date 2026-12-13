@@ -1,27 +1,22 @@
 /**
- * Export report mutation hook (e23-t10).
+ * Export report mutation hook.
  *
- * Wraps `reportsExportService.exportReport` in a TanStack Query mutation.
- * Handles both sync (200) and async (202) export flows, polls for async
- * jobs, and triggers browser download via the Blob URL pattern.
+ * Wraps `reportsExportService.exportReport` in a TanStack Query mutation:
+ * one synchronous CSV request, then a browser download triggered via a
+ * temporary object URL. The backend export endpoints answer the file
+ * directly — there is no asynchronous job to poll and no second fetch.
  *
- * Per D-RPT-03 §3: the server writes the audit log; the client cannot
- * forge export records. The hook does not write to any audit log.
+ * Per the backend contract the server writes the export audit records; the
+ * client cannot forge them and this hook writes none.
  */
 
 import { useMutation } from '@tanstack/react-query'
 
 import {
-  type ExportFilters,
-  type ExportFormat,
-  type ExportJobStatusReady,
+  type ReportExportFilters,
   type ReportExportType,
   reportsExportService,
 } from '@/modules/reports/services/reports-export.service'
-import { apiTransport } from '@/shared/api/transport'
-import { normalizeApiError, reportApiError } from '@/shared/services/api-error'
-import { normalizeWireErrorCode } from '@/shared/api/envelope'
-import { arabicCopyForCode } from '@/shared/api/error-copy-ar'
 
 // ---------------------------------------------------------------------------
 // Download trigger
@@ -29,15 +24,13 @@ import { arabicCopyForCode } from '@/shared/api/error-copy-ar'
 
 /**
  * Creates a temporary Blob URL, triggers a browser download, then revokes
- * the URL. The filename comes from the Content-Disposition header or falls
- * back to the provided default.
+ * the URL.
  */
 function triggerDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
   link.download = filename
-  // Persian/Arabic numeral filename is fine; the server sends the name
   document.body.appendChild(link)
   link.click()
   document.body.removeChild(link)
@@ -45,32 +38,35 @@ function triggerDownload(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
 
-// ---------------------------------------------------------------------------
-// Service instance
-// ---------------------------------------------------------------------------
+function pad2(value: number): string {
+  return String(value).padStart(2, '0')
+}
 
-// The export service is contract-only over the shared transport, so this hook
-// uses the service's singleton rather than building a second one over the raw
-// Axios client. (The download-URL fetch below is presentation-side: it turns a
-// server-named file into a browser download, and the service deliberately does
-// not construct download URLs.)
-const exportService = reportsExportService
+/**
+ * Deterministic ASCII filename: `EIAMS-{reportType}-{yyyyMMdd-HHmm}.csv`
+ * (local time of the export).
+ */
+export function buildExportFilename(reportType: ReportExportType, now: Date): string {
+  const date =
+    `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}` +
+    `-${pad2(now.getHours())}${pad2(now.getMinutes())}`
+  return `EIAMS-${reportType}-${date}.csv`
+}
 
 // ---------------------------------------------------------------------------
 // Hook
 // ---------------------------------------------------------------------------
 
 export interface UseExportReportOptions {
-  /** Which report to export (maps to D-RPT-03 §3.1 path) */
+  /** Which report to export (maps to its `.../export` path) */
   reportType: ReportExportType
-  /** Export format */
-  format: ExportFormat
   /**
-   * Filter/scope params forwarded to the export endpoint.
-   * These MUST match the filters applied to the on-screen report.
-   * The server enforces scope — the client cannot widen or bypass it.
+   * Filter/scope params forwarded to the export endpoint, using backend
+   * parameter names (`fromUtc`/`toUtc`, `status`, …). These MUST match the
+   * filters applied to the on-screen report. The server enforces scope —
+   * the client cannot widen or bypass it.
    */
-  filters?: ExportFilters
+  filters?: ReportExportFilters
 }
 
 export interface UseExportReportResult {
@@ -79,8 +75,6 @@ export interface UseExportReportResult {
    *
    * On success: browser download triggered automatically.
    * On error: error is set on the mutation; caller handles display.
-   *
-   * Loading state: `isPending === true` while exporting or polling.
    */
   exportReport: () => void
   isPending: boolean
@@ -88,74 +82,25 @@ export interface UseExportReportResult {
   error: unknown
 }
 
-const MAX_POLL_ATTEMPTS = 150
-const POLL_INTERVAL_MS = 2_000
-
 /**
- * Export report mutation.
+ * Export report mutation (CSV only — the only format the server supports).
  *
  * Usage:
  * ```
  * const { exportReport, isPending } = useExportReport({
- *   reportType: 'inventory',
- *   format: 'pdf',
- *   filters: { dateFrom: '2026-01-01', dateTo: '2026-09-25' },
+ *   reportType: 'count-adjustments',
+ *   filters: { warehouseId, fromUtc: '2026-01-01T00:00:00.000Z' },
  * })
  * ```
  */
 export function useExportReport(options: UseExportReportOptions) {
-  const { reportType, format, filters } = options
+  const { reportType, filters } = options
 
   const mutation = useMutation({
     mutationFn: async () => {
-      const result = await exportService.exportReport(reportType, format, filters)
-
-      if (result.type === 'sync') {
-        // Small report — download immediately
-        triggerDownload(result.blob, result.filename)
-        return result
-      }
-
-      // Async job — poll until ready
-      let status = await exportService.pollExportJob(result.jobId)
-      let pollCount = 0
-
-      while (status.status === 'processing' && pollCount < MAX_POLL_ATTEMPTS) {
-        await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS))
-        status = await exportService.pollExportJob(result.jobId)
-        pollCount++
-      }
-
-      if (status.status === 'failed') {
-        const errCopy = arabicCopyForCode(
-          status.error ? normalizeWireErrorCode(status.error) : null,
-        ) ?? { titleAr: 'فشل تصدير التقرير.', detailAr: null }
-        throw new Error(errCopy.titleAr)
-      }
-
-      if (status.status !== 'ready') {
-        throw new Error('انتهى وقت تصدير التقرير.')
-      }
-
-      // Fetch the actual file from the download URL through the shared transport
-      let blob: Blob
-      try {
-        blob = await apiTransport.requestBlob({ path: status.downloadUrl, method: 'GET' })
-      } catch (e) {
-        const normalized = normalizeApiError(e)
-        reportApiError(e)
-        throw new Error(normalized.titleAr ?? 'فشل تحميل ملف التقرير.', { cause: e })
-      }
-
-      if (!blob || blob.size === 0) {
-        throw new Error('لم يتم إرجاع ملف من عنوان التحميل.')
-      }
-
-      const readyStatus = status as ExportJobStatusReady
-      const filename = `EIAMS_${reportType}_${filters?.dateFrom ?? 'start'}_${filters?.dateTo ?? 'end'}.${format}`
-      void readyStatus.recordCount
-      triggerDownload(blob, filename)
-      return { type: 'async', jobId: result.jobId, downloadUrl: status.downloadUrl }
+      const blob = await reportsExportService.exportReport(reportType, filters)
+      triggerDownload(blob, buildExportFilename(reportType, new Date()))
+      return blob
     },
   })
 

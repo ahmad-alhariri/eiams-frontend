@@ -88,6 +88,26 @@ describe('DataTableServer', () => {
       'placeholder',
       'ابحث عن مستودع...',
     )
+    expect(screen.getByRole('searchbox', { name: 'بحث' })).toHaveAttribute('autocomplete', 'off')
+  })
+
+  it('does not claim row selection in its screen-reader caption', () => {
+    render(
+      <DataTableServer
+        columns={columns}
+        data={warehouseRows}
+        page={1}
+        pageSize={10}
+        totalCount={2}
+        totalPages={1}
+        onPageChange={vi.fn()}
+        onPageSizeChange={vi.fn()}
+      />,
+    )
+
+    const caption = screen.getByRole('table').querySelector('caption')
+    expect(caption?.textContent).toContain('جدول بيانات قابل للفرز والبحث.')
+    expect(caption?.textContent).not.toContain('اختيار الصفوف')
   })
 
   it('debounces typing before firing onSearchChange with the settled query', () => {

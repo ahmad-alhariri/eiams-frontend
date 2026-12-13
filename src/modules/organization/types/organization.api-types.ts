@@ -83,6 +83,17 @@ export interface Organization {
   readonly status: RecordStatus
 }
 
+/**
+ * PUBLIC minimal projection served by `GET /organization-brand` to anonymous
+ * visitors (ADR-0004 rule 3 / RESOLUTION-076). It carries ONLY the display name
+ * from the organization record — no id, code, status or scope. Keeping it a
+ * distinct type from {@link Organization} prevents brand consumers from
+ * depending on fields the protected directory route alone exposes.
+ */
+export interface OrganizationBrand {
+  readonly name: string
+}
+
 /** `POST /organizations` body. */
 export interface CreateOrganizationRequest {
   readonly name: string
@@ -249,6 +260,15 @@ export interface SetEmployeeStatusRequest {
 
 export type EmployeePage = ApiPage<Employee>
 
+/**
+ * `GET /employees` sort vocabulary. Both values are the exact contract member
+ * names the backend binds case-sensitively; an unknown field/direction is a 400,
+ * not a silent fallback. `FullName` is the ONLY allowed sort field, so the UI
+ * offers a direction choice and keeps the field constant.
+ */
+export type EmployeeSortField = 'FullName'
+export type SortDirection = 'Ascending' | 'Descending'
+
 // ---------------------------------------------------------------------------
 // External Parties
 // ---------------------------------------------------------------------------
@@ -362,15 +382,14 @@ export interface ListOrganizationsQuery {
   readonly status?: RecordStatus
 }
 
-/** `GET /sites` filters: `organizationId?`, `status?`.
+/** `GET /sites` filters: `organizationId?`, `search?`, `status?`.
  *
  *  `status` filters are STRING values even though `Set*Status` bodies are
  *  integers — query binding and body binding are separate paths.
  *
- *  `search` is NOT one of them: `GET /sites` binds no free-text filter. It is
- *  still declared because the sites screen offers a search box, and removing
- *  that control (or making it work) is a separate decision from the pagination
- *  contract. Until then it is forwarded and ignored by the server. */
+ *  `search` IS bound by this endpoint: `GetSitesQuery` carries it and the
+ *  handler applies it inside the caller's scope before paging, so the sites
+ *  screen's search box filters server-side rather than being ignored. */
 export interface ListSitesQuery {
   readonly page?: number
   readonly pageSize?: number
@@ -379,13 +398,15 @@ export interface ListSitesQuery {
   readonly status?: RecordStatus
 }
 
-/** `GET /organizational-units` filters: `siteId?`, `parentId?`, `status?`.
+/** `GET /organizational-units` filters: `siteId?`, `parentId?`, `search?`, `status?`.
  *
  *  Omitting `parentId` means NO parent filter — it does NOT mean "roots only".
  *  A caller that wants roots has to filter the returned rows itself, which is
  *  what `organizational-unit-tree.model.ts` does.
  *
- *  `search` is NOT bound by this endpoint (see {@link ListSitesQuery}). */
+ *  `search` IS bound by this endpoint: `GetOrganizationalUnitsQuery` carries
+ *  it and the handler applies it inside the caller's scope (see
+ *  {@link ListSitesQuery}). */
 export interface ListOrganizationalUnitsQuery {
   readonly page?: number
   readonly pageSize?: number
@@ -395,14 +416,16 @@ export interface ListOrganizationalUnitsQuery {
   readonly status?: RecordStatus
 }
 
-/** `GET /employees` filters: `orgUnitId?`, `status?`.
+/** `GET /employees` filters: `orgUnitId?`, `siteId?`, `search?`, `status?`,
+ *  `sortBy?`, `sortDirection?`.
  *
- *  There is no `siteId`: an employee is reached through its organizational
- *  unit, and `GET /employees` binds no site parameter at all. `siteId` remains
- *  declared for the employee screen's site filter, which the server therefore
- *  ignores (see {@link ListSitesQuery}).
+ *  `siteId` IS bound by this endpoint: the backend intersects the employee's
+ *  `OrgUnit.SiteId` with the caller's allowed organizational-unit scope, so a
+ *  Site/Warehouse session cannot widen its view by naming another site.
  *
- *  `search` is NOT bound by this endpoint either. */
+ *  `sortBy` accepts only `FullName` and `sortDirection` only
+ *  `Ascending`/`Descending` (default `Ascending`); the service forwards them
+ *  verbatim and an unknown member is rejected by the server. */
 export interface ListEmployeesQuery {
   readonly page?: number
   readonly pageSize?: number
@@ -410,10 +433,12 @@ export interface ListEmployeesQuery {
   readonly orgUnitId?: Uuid
   readonly siteId?: Uuid
   readonly status?: RecordStatus
+  readonly sortBy?: EmployeeSortField
+  readonly sortDirection?: SortDirection
 }
 
-/** `GET /external-parties` filters: `search?`, `status?` — the one collection
- *  in this module whose list endpoint really does bind free text. */
+/** `GET /external-parties` filters: `search?`, `status?` — like sites and
+ *  organizational units, this list endpoint binds and applies `search`. */
 export interface ListExternalPartiesQuery {
   readonly page?: number
   readonly pageSize?: number

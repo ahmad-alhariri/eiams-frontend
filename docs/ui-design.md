@@ -962,5 +962,5 @@ export function ReceivingForm() {
 ---
 
 _Designed for EIAMS — Enterprise Inventory & Asset Management System v1_
-_الهيئة العامة للرقابة والتفتيش — Syrian Government Oversight Authority_
+_الهيئة المركزية للرقابة والتفتيش — Syrian Government Oversight Authority_
 _Last updated: July 2026_

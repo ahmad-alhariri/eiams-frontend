@@ -45,10 +45,30 @@ export interface AsyncSelectProps<T> {
    * suggestion is highlighted (free-text entry). Default: false.
    */
   allowFreeText?: boolean
+  /**
+   * When true together with `allowFreeText`, pressing Enter commits the
+   * trimmed typed text when no suggestion is highlighted. A highlighted
+   * suggestion keeps Base UI's native Enter selection. Default: false
+   * (Enter without a highlight falls through to the browser, e.g. a
+   * wrapping form's implicit submission).
+   */
+  commitOnEnter?: boolean
   /** Empty results message. Default: "لا توجد نتائج". */
   emptyMessage?: string
   /** Error message inside the panel. Default: "تعذر البحث في الخيارات". */
   errorMessage?: string
+  /**
+   * Loading message shown inside the panel while the loader runs for the
+   * current query. When omitted, no loading text is rendered (the legacy
+   * behavior every existing caller keeps).
+   */
+  loadingMessage?: string
+  /**
+   * When provided, the error panel shows a retry button with this label;
+   * clicking it re-runs `loadOptions` for the current query. When omitted,
+   * no retry button is rendered.
+   */
+  retryErrorLabel?: string
   /** When provided, a trailing "create" row is shown and called with the trimmed query. */
   onCreate?: (query: string) => void
   /** Label factory for the create row. Default: (q) => `إضافة جديد: ${q}`. */
@@ -131,8 +151,11 @@ function AsyncSelect<T>({
   readOnly = false,
   commitOnTab = false,
   allowFreeText = false,
+  commitOnEnter = false,
   emptyMessage = 'لا توجد نتائج',
   errorMessage = 'تعذر البحث في الخيارات',
+  loadingMessage,
+  retryErrorLabel,
   onCreate,
   createLabel = defaultCreateLabel,
   renderOption,
@@ -151,6 +174,9 @@ function AsyncSelect<T>({
   const [open, setOpen] = useState(false)
   const [lastControlledValue, setLastControlledValue] = useState(value ?? null)
   const [createRowFocused, setCreateRowFocused] = useState(false)
+  // Bumped by the error panel's retry button to re-run the loader for the
+  // current query without requiring the user to retype it.
+  const [loadRetryNonce, setLoadRetryNonce] = useState(0)
 
   const requestIdRef = useRef(0)
   const loadOptionsRef = useRef(loadOptions)
@@ -293,7 +319,7 @@ function AsyncSelect<T>({
           onOpenChangeProp?.(true)
         }
       })
-  }, [trimmedQuery, queryReady, maxResults, disabled, readOnly, onOpenChangeProp])
+  }, [trimmedQuery, queryReady, maxResults, disabled, readOnly, onOpenChangeProp, loadRetryNonce])
 
   function handleInputValueChange(next: string, eventDetails: Combobox.Root.ChangeEventDetails) {
     if (disabled || readOnly) {
@@ -432,6 +458,20 @@ function AsyncSelect<T>({
                 onOpenChangeProp?.(false)
                 setCreateRowFocused(false)
                 e.preventDefault()
+              } else if (commitOnEnter && allowFreeText && !disabled && !readOnly) {
+                // Free-text commit mirror of the Tab branch: with nothing
+                // highlighted there is no Base UI Enter selection to preserve,
+                // so the typed text binds as the value and the keystroke must
+                // not fall through to a wrapping form's implicit submission.
+                // A highlighted suggestion is left to Base UI's own Enter
+                // handling, exactly as when this prop is off.
+                const trimmed = inputText.trim()
+                const highlighted = openRef.current ? highlightedOptionRef.current : null
+                if (trimmed !== '' && highlighted == null) {
+                  setCreateRowFocused(false)
+                  handleRootValueChange({ value: trimmed, label: trimmed })
+                  e.preventDefault()
+                }
               }
             }
             if (e.key === 'Tab') {
@@ -461,6 +501,25 @@ function AsyncSelect<T>({
                 {status === 'error' ? (
                   <div role="alert" className="px-3 py-2 text-sm text-destructive">
                     {errorMessage}
+                    {retryErrorLabel !== undefined ? (
+                      <button
+                        type="button"
+                        data-slot="async-select-retry"
+                        onClick={() => {
+                          // Drop the error result so the panel reports the
+                          // retry as loading, then re-run the loader.
+                          setResult(null)
+                          setLoadRetryNonce((nonce) => nonce + 1)
+                        }}
+                        className="ms-3 font-medium underline underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                      >
+                        {retryErrorLabel}
+                      </button>
+                    ) : null}
+                  </div>
+                ) : status === 'loading' && loadingMessage !== undefined ? (
+                  <div role="status" className="px-3 py-2 text-sm text-muted-foreground">
+                    {loadingMessage}
                   </div>
                 ) : null}
               </Combobox.Status>

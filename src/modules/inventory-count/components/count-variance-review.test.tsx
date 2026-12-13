@@ -363,13 +363,13 @@ describe('CountVarianceReview (e20-t07)', () => {
     expect(screen.queryByRole('button', { name: 'إكمال الجلسة' })).not.toBeInTheDocument()
   }, 20000)
 
-  it('surfaces asset lines with serial badge and asset number (e20-t10)', async () => {
+  it('surfaces asset lines with serial badge without the raw asset id (e20-t10)', async () => {
     useHandlers([assetLineMissing])
     renderReview({ permissions: ['count.complete'], canComplete: true, onComplete: vi.fn() })
 
     expect(await screen.findByText('حاسوب محمول')).toBeInTheDocument()
-    expect(screen.getByText(/أصل مسسلسيل/)).toBeInTheDocument()
-    expect(screen.getByText(/aa000000-0000-4000-8000-0000000000aa/)).toBeInTheDocument()
+    expect(screen.getByText(/أصل مسلسل/)).toBeInTheDocument()
+    expect(screen.queryByText(/aa000000-0000-4000-8000-0000000000aa/)).not.toBeInTheDocument()
     expect(screen.getByText(/مفقود أثناء النقل/)).toBeInTheDocument()
   }, 20000)
 

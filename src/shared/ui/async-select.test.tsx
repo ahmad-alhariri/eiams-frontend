@@ -178,6 +178,49 @@ describe('AsyncSelect', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('تعذر البحث في الخيارات')
   })
 
+  it('shows the loading message while the loader runs and retries the current query from the error panel', async () => {
+    const pending = deferred<Option[]>()
+    let attempts = 0
+    const loadOptions = vi.fn(async () => {
+      attempts += 1
+      if (attempts === 1) {
+        throw new Error('network')
+      }
+      return pending.promise
+    })
+    render(
+      <AsyncSelect<WarehousePayload>
+        loadOptions={loadOptions}
+        onValueChange={vi.fn()}
+        errorMessage="تعذّر تحميل الموظفين"
+        loadingMessage="جارٍ تحميل الموظفين…"
+        retryErrorLabel="إعادة المحاولة"
+      />,
+    )
+
+    await typeQuery('مستودع')
+
+    expect(screen.getByRole('alert')).toHaveTextContent('تعذّر تحميل الموظفين')
+    // Base UI's status wrapper appends U+2060 to the retry button's accessible
+    // name, so match by prefix rather than exact string.
+    fireEvent.click(screen.getByRole('button', { name: /إعادة المحاولة/ }))
+
+    // The retry re-runs the loader for the same typed query, showing the
+    // loading copy until it resolves. Its text carries the same word joiner.
+    // Assert synchronously: fireEvent flushes the retry's render/effects, and
+    // findBy* would poll on timers that vi.useFakeTimers has frozen.
+    const stripWordJoiner = (text: string) => text.replaceAll('\u2060', '')
+    expect(
+      screen.getByText('جارٍ تحميل الموظفين…', { normalizer: stripWordJoiner }),
+    ).toBeInTheDocument()
+    expect(loadOptions).toHaveBeenLastCalledWith('مستودع')
+
+    await act(async () => {
+      pending.resolve(warehouseOptions)
+    })
+    expect(screen.getByRole('option', { name: 'مستودع دمشق' })).toBeInTheDocument()
+  })
+
   it('renders the create row and calls onCreate with the trimmed query', async () => {
     const onCreate = vi.fn()
     render(
@@ -406,6 +449,68 @@ describe('AsyncSelect', () => {
 
     expect(onValueChange).not.toHaveBeenCalled()
     expect(screen.queryByRole('option')).not.toBeInTheDocument()
+  })
+
+  it('commits the typed text on Enter when commitOnEnter and allowFreeText are on and nothing is highlighted', async () => {
+    const onValueChange = vi.fn()
+    render(
+      <AsyncSelect<WarehousePayload>
+        loadOptions={vi.fn(async () => [])}
+        onValueChange={onValueChange}
+        commitOnEnter
+        allowFreeText
+      />,
+    )
+
+    await typeQuery('  مورد جديد  ')
+    pressKey('Enter')
+
+    expect(onValueChange).toHaveBeenCalledExactlyOnceWith('مورد جديد', {
+      value: 'مورد جديد',
+      label: 'مورد جديد',
+    })
+    expect(input()).toHaveValue('مورد جديد')
+    expect(screen.queryByRole('option')).not.toBeInTheDocument()
+  })
+
+  it('keeps native Enter selection of the highlighted suggestion when commitOnEnter is on', async () => {
+    const onValueChange = vi.fn()
+    render(
+      <AsyncSelect<WarehousePayload>
+        loadOptions={vi.fn(async () => warehouseOptions)}
+        onValueChange={onValueChange}
+        commitOnEnter
+        allowFreeText
+      />,
+    )
+
+    await typeQuery('مستودع')
+    pressKey('ArrowDown')
+    pressKey('Enter')
+
+    // The highlighted suggestion wins over the free-text fallback, through
+    // Base UI's own Enter handling.
+    expect(onValueChange).toHaveBeenCalledExactlyOnceWith(
+      'wh-damascus',
+      expect.objectContaining({ value: 'wh-damascus', label: 'مستودع دمشق' }),
+    )
+    expect(input()).toHaveValue('مستودع دمشق')
+  })
+
+  it('leaves Enter alone when commitOnEnter is off', async () => {
+    const onValueChange = vi.fn()
+    render(
+      <AsyncSelect<WarehousePayload>
+        loadOptions={vi.fn(async () => [])}
+        onValueChange={onValueChange}
+        allowFreeText
+      />,
+    )
+
+    await typeQuery('مورد جديد')
+    pressKey('Enter')
+
+    expect(onValueChange).not.toHaveBeenCalled()
   })
 
   it('renders a custom renderOption result', async () => {

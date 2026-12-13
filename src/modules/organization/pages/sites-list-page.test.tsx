@@ -67,8 +67,9 @@ describe('SitesListPage', () => {
     expect(screen.getByRole('columnheader', { name: 'الحالة' })).toBeInTheDocument()
     expect(screen.getByRole('columnheader', { name: 'العنوان' })).toBeInTheDocument()
     expect(screen.getByRole('columnheader', { name: 'المحافظة' })).toBeInTheDocument()
-    expect(screen.getByText(site.location ?? '')).toBeInTheDocument()
-    expect(screen.getByText(site.governorateCode ?? '')).toBeInTheDocument()
+    // A known governorate code renders as its Arabic label; this fixture's
+    // location is دمشق too, so both cells legitimately carry that label.
+    expect(screen.getAllByText('دمشق')).toHaveLength(2)
     expect(screen.getByText('نشط')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'إضافة موقع' })).not.toBeInTheDocument()
     // One-based on both sides of the boundary: the table control's page IS the
@@ -88,6 +89,17 @@ describe('SitesListPage', () => {
     expect(await screen.findByText(site.name)).toBeInTheDocument()
     // Two cells — العنوان and المحافظة — and neither renders an empty string.
     expect(screen.getAllByText('—')).toHaveLength(2)
+  })
+
+  it('falls back to the raw code for an unknown governorate', async () => {
+    const site = createSite({ governorateCode: 'LEGACY' })
+
+    server.use(http.get(`${API_BASE_URL}/sites`, () => okPageJson([site])))
+
+    render(<SitesListPage />, { wrapper: createWrapper() })
+
+    expect(await screen.findByText(site.name)).toBeInTheDocument()
+    expect(screen.getByText('LEGACY')).toBeInTheDocument()
   })
 
   it('retries a failed list request through the Arabic error state', async () => {
@@ -253,6 +265,85 @@ describe('SitesListPage', () => {
       name: 'المقر المحدّث',
       location: site.location,
       governorateCode: site.governorateCode,
+    })
+  })
+
+  it('submits the ASCII code when an Arabic governorate label is selected', async () => {
+    permissions.canManage = true
+    const user = userEvent.setup()
+    const site = createSite()
+    const organization = createOrganization()
+    let receivedBody: unknown = null
+
+    server.use(
+      http.get(`${API_BASE_URL}/sites`, () => okPageJson([site])),
+      http.get(`${API_BASE_URL}/organizations`, () => okPageJson([organization])),
+      http.post(`${API_BASE_URL}/sites`, async ({ request }) => {
+        receivedBody = await request.json()
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+
+    render(<SitesListPage />, { wrapper: createWrapper() })
+
+    await screen.findByText(site.name)
+    await user.click(screen.getByRole('button', { name: 'إضافة موقع' }))
+    const dialog = screen.getByRole('dialog')
+    await waitFor(() => expect(within(dialog).getByLabelText('الجهة المالكة')).toBeEnabled())
+    await user.click(within(dialog).getByLabelText('الجهة المالكة'))
+    await user.click(
+      await screen.findByRole('option', { name: `${organization.name} ${organization.code}` }),
+    )
+    await user.type(within(dialog).getByLabelText('اسم الموقع'), 'موقع حلب')
+    await user.type(within(dialog).getByLabelText('رمز الموقع'), 'ALP-01')
+    await user.click(within(dialog).getByRole('combobox', { name: 'المحافظة' }))
+    await user.click(await screen.findByRole('option', { name: 'حلب' }))
+
+    expect(within(dialog).getByRole('combobox', { name: 'المحافظة' })).toHaveTextContent('حلب')
+    await user.click(within(dialog).getByRole('button', { name: 'إضافة الموقع' }))
+
+    await waitFor(() => expect(receivedBody).not.toBeNull())
+    expect(receivedBody).toEqual({
+      organizationId: organization.id,
+      code: 'ALP-01',
+      name: 'موقع حلب',
+      governorateCode: 'ALP',
+      location: null,
+    })
+  })
+
+  it('clears the governorate back to blank through the Select clear item', async () => {
+    permissions.canManage = true
+    const user = userEvent.setup()
+    const site = createSite()
+    const organization = createOrganization()
+    let receivedBody: unknown = null
+
+    server.use(
+      http.get(`${API_BASE_URL}/sites`, () => okPageJson([site])),
+      http.get(`${API_BASE_URL}/organizations`, () => okPageJson([organization])),
+      http.put(`${API_BASE_URL}/sites/${site.id}`, async ({ request }) => {
+        receivedBody = await request.json()
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+
+    render(<SitesListPage />, { wrapper: createWrapper() })
+
+    await screen.findByText(site.name)
+    await user.click(screen.getByRole('button', { name: `تعديل ${site.name}` }))
+    const dialog = screen.getByRole('dialog')
+    const governorate = within(dialog).getByRole('combobox', { name: 'المحافظة' })
+    expect(governorate).toHaveTextContent('دمشق')
+    await user.click(governorate)
+    await user.click(await screen.findByRole('option', { name: 'بدون محافظة' }))
+    await user.click(within(dialog).getByRole('button', { name: 'حفظ التعديلات' }))
+
+    await waitFor(() => expect(receivedBody).not.toBeNull())
+    expect(receivedBody).toEqual({
+      name: site.name,
+      location: site.location,
+      governorateCode: null,
     })
   })
 })

@@ -23,6 +23,24 @@ export function toArabicDigits(value: string | number) {
   return String(value).replace(/[0-9]/g, (digit) => ARABIC_DIGITS[Number(digit)] ?? digit)
 }
 
+/**
+ * Inverse of {@link toArabicDigits}: maps both the Arabic-Indic (٠-٩) and the
+ * Extended Arabic-Indic / Persian (۰-۹) digit ranges to Western digits, leaving
+ * every other character untouched.
+ *
+ * Needed at INPUT boundaries (paper number / paper year): JS `\d` and `\D` are
+ * ASCII-only, so a value typed in Arabic-Indic digits would either fail the
+ * paper-number pattern or be erased by a `replace(/\D/g, '')` strip. The wire
+ * carries Latin digits, so form values must be Latin before validation and
+ * submission.
+ */
+export function toLatinDigits(value: string): string {
+  return value.replace(/[٠-٩۰-۹]/g, (digit) => {
+    const code = digit.charCodeAt(0)
+    return String(code - (code <= 0x0669 ? 0x0660 : 0x06f0))
+  })
+}
+
 export interface FormatNumberOptions {
   /** Numerals to render. Defaults to the app-wide Arabic-Indic digits. */
   digits?: 'arabic' | 'latin'

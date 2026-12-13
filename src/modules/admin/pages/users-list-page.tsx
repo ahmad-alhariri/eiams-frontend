@@ -1,7 +1,9 @@
 import { IconBan, IconCircleCheck, IconEdit, IconPlus } from '@tabler/icons-react'
 import { createColumnHelper } from '@tanstack/react-table'
 import { useCallback, useMemo, useState } from 'react'
+import { generatePath, useNavigate } from 'react-router'
 
+import { ROUTE_PATHS } from '@/config/routes'
 import { usePermission } from '@/modules/auth/hooks/use-permission'
 import { UserFormDialog } from '@/modules/admin/components/user-form-dialog'
 import {
@@ -16,7 +18,11 @@ import {
 } from '@/modules/admin/schemas/user.schemas'
 import { useRolesQuery, useUsersQuery } from '@/modules/admin/hooks/use-admin-queries'
 import type { ListUsersQuery } from '@/modules/admin/types/admin.types'
-import { userDisplayName, type UserDirectoryRow } from '@/modules/admin/types/user.types'
+import {
+  userDisplayName,
+  type UserAccountStatus,
+  type UserDirectoryRow,
+} from '@/modules/admin/types/user.types'
 import { buildRoleLabelMap, resolveRoleLabelAr } from '@/modules/admin/utils/role-labels'
 import { ErrorState } from '@/shared/feedback/error-state'
 import { StatusBadge } from '@/shared/feedback/status-badge'
@@ -26,8 +32,10 @@ import { useConfirm } from '@/shared/hooks/use-confirm'
 import { ContentCard } from '@/shared/layout/content-card'
 import { PageHeader } from '@/shared/layout/page-header'
 import { Button } from '@/shared/ui/button'
+import { Checkbox } from '@/shared/ui/checkbox'
 import { dataTableFeatures } from '@/shared/ui/data-table'
 import { DataTableServer } from '@/shared/ui/data-table-server'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { toast } from '@/shared/ui/toast-manager'
 import { pageRows } from '@/shared/utils/table-data'
 
@@ -44,11 +52,14 @@ const userColumnHelper = createColumnHelper<typeof dataTableFeatures, UserDirect
  * read-only directory.
  */
 function UsersListPage() {
+  const navigate = useNavigate()
   const { has } = usePermission()
   const canManage = has('admin.user.manage')
   const pagination = useServerPagination()
   const { page: currentPage, pageSize, setPage, setPageSize } = pagination
   const [search, setSearch] = useState('')
+  const [status, setStatus] = useState<UserAccountStatus | undefined>()
+  const [noAssignment, setNoAssignment] = useState(false)
   const [dialogUser, setDialogUser] = useState<UserDirectoryRow | null | undefined>(undefined)
 
   const usersQueryInput = useMemo<ListUsersQuery>(
@@ -59,8 +70,13 @@ function UsersListPage() {
       page: currentPage,
       pageSize,
       ...(search === '' ? {} : { search }),
+      // Both filters are already bound by the server (`GetUsersController`) and
+      // forwarded by the service. An unset filter is OMITTED, not sent as
+      // `undefined`, which axios would serialize as the literal string "undefined".
+      ...(status === undefined ? {} : { status }),
+      ...(noAssignment ? { hasRoleScope: false } : {}),
     }),
-    [currentPage, pageSize, search],
+    [currentPage, pageSize, search, status, noAssignment],
   )
   const usersQuery = useUsersQuery(usersQueryInput)
   // The role catalogue is the ONLY source of the Arabic label, and reading it needs
@@ -97,8 +113,31 @@ function UsersListPage() {
     [setPage],
   )
 
+  const handleStatusChange = useCallback(
+    (value: string | null) => {
+      setPage(1)
+      setStatus(value === 'Active' || value === 'Suspended' ? value : undefined)
+    },
+    [setPage],
+  )
+
+  const handleNoAssignmentChange = useCallback(
+    (checked: boolean) => {
+      setPage(1)
+      setNoAssignment(checked)
+    },
+    [setPage],
+  )
+
   const openCreate = useCallback(() => setDialogUser(null), [])
   const openEdit = useCallback((user: UserDirectoryRow) => setDialogUser(user), [])
+  // The detail path comes from the route registry, so a row cannot drift onto a
+  // second, hand-written URL shape if the declared route ever changes.
+  const openDetail = useCallback(
+    (user: UserDirectoryRow) =>
+      navigate(generatePath(ROUTE_PATHS.adminUserDetail, { userId: user.id })),
+    [navigate],
+  )
   const closeDialog = useCallback((open: boolean) => {
     if (!open) setDialogUser(undefined)
   }, [])
@@ -107,8 +146,13 @@ function UsersListPage() {
       const user = dialogUser ?? null
       await submitFeedback(async () => {
         if (user === null) {
-          await createMutation.mutateAsync(toCreateUserRequest(values))
+          const created = await createMutation.mutateAsync(toCreateUserRequest(values))
           toast.success({ title: 'تمت إضافة المستخدم.' })
+          // Land on the account just created: its id is authoritative from the
+          // create response, so the operator can assign an employee or review the
+          // stored assignment without re-searching the directory. Editing never
+          // navigates — it stays on the list.
+          navigate(generatePath(ROUTE_PATHS.adminUserDetail, { userId: created.id }))
         } else {
           await updateMutation.mutateAsync({
             userId: user.id,
@@ -119,7 +163,7 @@ function UsersListPage() {
         setDialogUser(undefined)
       })
     },
-    [createMutation, dialogUser, submitFeedback, updateMutation],
+    [createMutation, dialogUser, navigate, submitFeedback, updateMutation],
   )
 
   const handleToggleStatus = useCallback(
@@ -199,7 +243,15 @@ function UsersListPage() {
                   const name = userDisplayName(user)
                   const isSuspending = user.status === 'Active'
                   return (
-                    <div className="flex items-center gap-1">
+                    <div
+                      className="flex items-center gap-1"
+                      // The row is clickable and keyboard-activatable. Both the
+                      // click and the Enter/Space keydown of these action
+                      // buttons bubble to the row, so stop them here: an edit
+                      // or status action must open its own UI, not the detail.
+                      onClick={(event) => event.stopPropagation()}
+                      onKeyDown={(event) => event.stopPropagation()}
+                    >
                       <Button
                         type="button"
                         variant="ghost"
@@ -236,12 +288,42 @@ function UsersListPage() {
         title="المستخدمون"
         subtitle="إدارة حسابات المستخدمين على نطاق المؤسسة بالكامل."
         toolbar={
-          canManage ? (
-            <Button type="button" onClick={openCreate} disabled={rolesUnavailable}>
-              <IconPlus aria-hidden data-icon="inline-start" />
-              مستخدم جديد
-            </Button>
-          ) : null
+          <div className="grid w-full gap-3 sm:w-auto sm:grid-cols-3">
+            <div className="flex min-w-36 flex-col gap-2">
+              <span className="text-sm font-medium text-foreground">الحالة</span>
+              <Select value={status ?? 'all'} onValueChange={handleStatusChange}>
+                <SelectTrigger aria-label="تصفية حسب حالة المستخدم">
+                  <SelectValue>
+                    {status === undefined ? 'الكل' : status === 'Active' ? 'نشط' : 'موقوف'}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">الكل</SelectItem>
+                  <SelectItem value="Active">نشط</SelectItem>
+                  <SelectItem value="Suspended">موقوف</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex min-w-44 flex-col gap-2">
+              <span className="text-sm font-medium text-foreground">الإسناد</span>
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  checked={noAssignment}
+                  onCheckedChange={handleNoAssignmentChange}
+                  aria-label="بدون إسناد دور"
+                />
+                <span className="text-sm text-foreground">بدون إسناد دور</span>
+              </div>
+            </div>
+            {canManage ? (
+              <div className="flex items-end">
+                <Button type="button" onClick={openCreate} disabled={rolesUnavailable}>
+                  <IconPlus aria-hidden data-icon="inline-start" />
+                  مستخدم جديد
+                </Button>
+              </div>
+            ) : null}
+          </div>
         }
       />
 
@@ -266,6 +348,7 @@ function UsersListPage() {
           isLoading={usersQuery.isLoading}
           isFetching={usersQuery.isFetching}
           isError={usersQuery.isError}
+          onRowClick={openDetail}
           onRetry={() => void usersQuery.refetch()}
           errorTitle="تعذّر تحميل المستخدمين"
           errorMessage="تعذّر جلب قائمة المستخدمين. حاول مرة أخرى."

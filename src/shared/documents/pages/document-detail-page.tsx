@@ -7,7 +7,6 @@ import { ROUTE_METADATA, ROUTE_PATHS, type RouteKey } from '@/config/routes'
 import { arabicCopyForCode } from '@/shared/api/error-copy-ar'
 import { normalizeApiError } from '@/shared/services/api-error'
 import {
-  DOCUMENT_TYPE_LABELS_AR,
   DocumentHeaderSection,
   type DocumentHeaderContainer,
 } from '@/shared/documents/document-header-form'
@@ -412,10 +411,10 @@ function DocumentLineRow({
                         : ` | الرقم التسلسلي: ${selected.serialNumber}`}
                     </span>
                     <Link
-                      className="break-all font-mono text-foreground underline-offset-4 hover:underline"
+                      className="text-foreground underline-offset-4 hover:underline"
                       to={ROUTE_PATHS.assetDetail.replace(':assetId', selected.assetId)}
                     >
-                      <span>{toArabicDigits(selected.assetId)}</span>
+                      <span>فتح بطاقة الأصل</span>
                     </Link>
                   </li>
                 ))}
@@ -651,27 +650,11 @@ export function DocumentDetailBody({
 
       <ContentCard
         title="تفاصيل السند"
+        titleAs="h2"
         description="الحالة المعتمدة للمستند ومعلومات جلده الأساسية كما سُجلت على الخادم."
       >
-        <div className="flex flex-wrap items-center gap-2">
-          <StatusBadge entity="document" status={document.documentStatus} />
-          <Badge variant="outline" data-slot="document-meta-row-version">
-            الإصدار: {toArabicDigits(document.rowVersion)}
-          </Badge>
-        </div>
+        <StatusBadge entity="document" status={document.documentStatus} />
         <dl className="grid gap-x-8 gap-y-4 sm:grid-cols-2">
-          <DetailField label="نوع المستند">
-            {DOCUMENT_TYPE_LABELS_AR[document.documentType]}
-          </DetailField>
-          {document.postedBy !== null ? (
-            // The detail read carries the poster as a user id, not a display
-            // reference; the id is shown rather than a name the server never sent.
-            <DetailField label="رصدها">
-              <span dir="ltr" className="break-all font-mono text-xs">
-                {document.postedBy}
-              </span>
-            </DetailField>
-          ) : null}
           {document.postedAtUtc !== null ? (
             <DetailField label="تاريخ الرصد">{formatDateTime(document.postedAtUtc)}</DetailField>
           ) : null}
@@ -680,7 +663,9 @@ export function DocumentDetailBody({
             // represents is independent of the posting timestamp; surface
             // it next to the posting date so reports do not conflate the
             // physical inventory measurement with the system posting time.
-            <DetailField label="تاريخ الرصيد الافتتاحي">{document.openingAsOfDate}</DetailField>
+            <DetailField label="تاريخ الرصيد الافتتاحي">
+              {formatDate(document.openingAsOfDate)}
+            </DetailField>
           ) : null}
           {document.documentType === 'Opening' && document.openingIsZeroStock ? (
             <DetailField label="نوع التهيئة">
@@ -692,6 +677,7 @@ export function DocumentDetailBody({
 
       <ContentCard
         title="بيانات المستند"
+        titleAs="h2"
         description={
           paperReferenceIsEditable
             ? 'رأس السند المشترك؛ رقم المستند الورقي وسنته قابلة للتحرير لأن السند مسوّدة.'
@@ -716,6 +702,7 @@ export function DocumentDetailBody({
 
       <ContentCard
         title="بنود السند"
+        titleAs="h2"
         description="بنود المستند كما سُجلت عند إنشائه — قراءة فقط من بيانات الخادم."
       >
         {linesSlot ?? (
@@ -725,6 +712,7 @@ export function DocumentDetailBody({
 
       <ContentCard
         title="المرفقات"
+        titleAs="h2"
         description="نسخة المستند الموقعة والملفات الداعمة وفق سياسة الخادم (D-ATT-01)."
       >
         <AttachmentPanel
@@ -744,6 +732,7 @@ export function DocumentDetailBody({
 
       <ContentCard
         title="دورة حياة السند"
+        titleAs="h2"
         description="إجراءات الدورة المتاحة وفق تقييم السياسة الصادر من الخادم، مع المعرقلات والتنبيهات."
       >
         <PreflightSummary preflight={preflight} />

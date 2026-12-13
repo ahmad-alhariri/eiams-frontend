@@ -13,7 +13,7 @@
 > **Doc-ownership rule (verified):** The system repo `docs/` (`C:\EIAMS-SYSTEM\docs`) is the CANONICAL text for product requirements, the route/permission/scope matrix, the business domain model, and the single-role/single-scope decision. `eiams-frontend/docs/` holds the FRONTEND's own decision records. Where a decision exists in both, the frontend copy carries the same Decision ID (e.g., D-RBAC-01, D-SRS-01) but has drifted — the four pairs (PRD.md, route-permission-scope-matrix.md, business-domain-model-v1.md, single-role-single-scope-assignment-decision.md) are different lengths and not byte-identical to the system originals; ADRs 0004–0006 remain byte-identical, which is fine. Copying text between repos is exactly what let the two drift apart; the frontend record cites by Decision ID rather than embedding the full system text.
 
 **Enterprise Inventory & Asset Management System**
-الهيئة العامة للرقابة والتفتيش — Syrian General Authority for Oversight and Inspection
+الهيئة المركزية للرقابة والتفتيش — Syrian General Authority for Oversight and Inspection
 
 ---
 

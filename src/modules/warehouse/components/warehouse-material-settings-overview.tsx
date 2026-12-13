@@ -11,6 +11,7 @@ import type {
 } from '@/modules/warehouse/types/warehouse.api-types'
 import { StatusBadge } from '@/shared/feedback/status-badge'
 import { useServerPagination } from '@/shared/hooks/use-server-pagination'
+import { formatNumber } from '@/shared/utils/arabic-numbers'
 import { ContentCard } from '@/shared/layout/content-card'
 import { dataTableFeatures } from '@/shared/ui/data-table'
 import { DataTableServer } from '@/shared/ui/data-table-server'
@@ -79,12 +80,12 @@ export function WarehouseMaterialSettingsOverview({
         settingColumnHelper.accessor('minQuantity', {
           id: 'minQuantity',
           header: 'الحد الأدنى',
-          cell: ({ getValue }) => <span dir="ltr">{getValue()}</span>,
+          cell: ({ getValue }) => formatNumber(getValue(), { maxFractionDigits: 3 }),
         }),
         settingColumnHelper.accessor('maxQuantity', {
           id: 'maxQuantity',
           header: 'الحد الأعلى',
-          cell: ({ getValue }) => <span dir="ltr">{getValue()}</span>,
+          cell: ({ getValue }) => formatNumber(getValue(), { maxFractionDigits: 3 }),
         }),
         settingColumnHelper.accessor('status', {
           header: 'الحالة',

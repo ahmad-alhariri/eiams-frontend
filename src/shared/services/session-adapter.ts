@@ -21,6 +21,8 @@ export interface AuthorizationHeaderTarget {
 export interface SessionAdapter {
   applyAuthorizationHeader: (headers: AuthorizationHeaderTarget) => void
   installTokenResponse: (response: AuthTokenResponse) => SessionResponse
+  /** True while this runtime holds a session credential (login or restore). */
+  hasAccessToken: () => boolean
   clearAccessToken: () => void
   refreshSession: () => Promise<SessionResponse>
   subscribe: (listener: SessionAdapterListener) => () => void
@@ -88,6 +90,7 @@ export function createSessionAdapter(refreshRequest: RefreshSessionRequest): Ses
       }
     },
     installTokenResponse,
+    hasAccessToken: () => accessToken !== null,
     clearAccessToken: () => {
       accessToken = null
     },

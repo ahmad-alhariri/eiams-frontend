@@ -123,13 +123,19 @@ describe('createAssetService (transport seam)', () => {
   })
 
   it('requests the custody timeline at the server maximum page size', async () => {
-    mockedRequest.mockResolvedValue(envelope([]))
+    // The live read is a paged envelope (`requestPage`), walked by the
+    // service into one `AssetCustodyTimelineResult`.
+    mockedRequest.mockResolvedValue(pagedEnvelope([{ custodyId: 'c1' }]))
 
     const service = createAssetService(testTransport)
     const result = await service.getAssetCustodyTimeline('asset-1')
 
-    expect(Array.isArray(result)).toBe(true)
-    expect(result).toEqual([])
+    expect(result).toEqual({
+      items: [{ custodyId: 'c1' }],
+      totalItems: 1,
+      totalPages: 1,
+      isTruncated: false,
+    })
     expect(sentConfig()).toMatchObject({
       url: '/assets/asset-1/custody-timeline',
       method: 'GET',

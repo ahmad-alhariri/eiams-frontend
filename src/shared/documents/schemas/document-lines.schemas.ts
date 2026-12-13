@@ -47,6 +47,15 @@ export const OPENING_TYPE_LABELS: Readonly<Record<OpeningType, string>> = {
   Correction: 'افتتاحية تصحيحية',
 }
 
+/**
+ * Opening types a NEW line may choose. D-OPEN-02 supersedes Correction: the
+ * domain rejects it at submit and post (`OpeningDocumentErrors.
+ * CorrectionRequiresAdjustment`), so offering it only produces a draft that can
+ * never leave Draft. Historical Correction lines still render their Arabic
+ * label read-only through {@link OPENING_TYPE_LABELS}.
+ */
+export const NEW_OPENING_TYPES: readonly OpeningType[] = ['Initial']
+
 const NON_NEGATIVE_PRICE = z.coerce
   .number('يجب إدخال سعر صحيح.')
   .min(0, 'يجب ألا يقل السعر عن صفر.')
@@ -245,19 +254,25 @@ function optionalDateField(messageAr: string) {
 }
 
 /**
- * One captured asset unit, mirroring the `AssetInput` request contract. The
- * draft may hold empty rows: the contract allocates a missing institutional
- * asset number when the document is posted ("assetNumber may be supplied by
- * an authorized user or allocated by the server during posting; every
- * resulting Asset has a non-null institutional asset number").
- * `serialNumber` stays an optional manufacturer identifier; both dates follow
- * the contract's `Format: date` (YYYY-MM-DD).
+ * One captured asset unit. The live `AssetInput` request contract carries only
+ * `assetNumber` and `serialNumber`; the draft may hold empty rows because the
+ * server allocates a missing institutional asset number at posting
+ * ("assetNumber may be supplied by an authorized user or allocated by the
+ * server during posting; every resulting Asset has a non-null institutional
+ * asset number"). `serialNumber` stays an optional manufacturer identifier.
  */
 export const assetInputSchema = z.object({
   /** Optional in draft (VARCHAR(100) per ERD); server-allocated on posting. */
   assetNumber: z.string().trim().max(100, 'يجب ألا يتجاوز رقم الأصل 100 محرفاً.').optional(),
   /** Optional manufacturer identifier; never a substitute for the asset number. */
   serialNumber: z.string().trim().max(200, 'يجب ألا يتجاوز الرقم التسلسلي 200 محرفاً.').optional(),
+  /**
+   * CONTRACT GAP — NOT PERSISTED. `AssetInput` has no slot for these dates, so
+   * the editor hides their inputs and the mapper never sends them; the server
+   * derives them when it creates the Asset. Kept in the draft schema only so
+   * removing them does not ripple the focused validation tests.
+   * حقلان غير محفوظين: عقد AssetInput لا يحملهما، لذا تُخفى حقولهما ولا يُرسلان.
+   */
   acquisitionDate: optionalDateField('تاريخ حصول غير صالح؛ استخدم صيغة YYYY-MM-DD.'),
   warrantyExpiry: optionalDateField('تاريخ انتهاء ضمان غير صالح؛ استخدم صيغة YYYY-MM-DD.'),
 })
@@ -335,11 +350,11 @@ export type AssetLinesValues = z.infer<typeof assetLinesSchema>
  * `assetNumber` is a recorded decision meaning "allocate one at post", while a
  * supplied one is an institutional number the server must find unique.
  *
- * `acquisitionDate` and `warrantyExpiry` are the two fields the form still
- * captures that the wire `AssetInput` has no slot for. They stay display-only,
- * exactly as `conversionId` and `baseQuantity` do on the quantity mapper: the
- * server derives them when it creates the Asset, and sending them would be a
- * 400 rather than a saved field.
+ * `acquisitionDate` and `warrantyExpiry` have no slot on the wire `AssetInput`:
+ * their inputs are hidden in the editor and never sent here. The server derives
+ * them when it creates the Asset (sending them would be a 400 rather than a
+ * saved field). The draft schema keeps them only so removal does not ripple the
+ * focused validation tests; see the CONTRACT GAP note on `assetInputSchema`.
  */
 export function toCompleteDraftAssetLines(lines: readonly AssetLineValues[]): CompleteDraftLine[] {
   return lines.map((line) => ({

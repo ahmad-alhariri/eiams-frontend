@@ -11,6 +11,7 @@ import {
 } from '@/modules/organization/hooks/use-site-mutations'
 import { useSitesQuery } from '@/modules/organization/hooks/use-organization-queries'
 import {
+  governorateLabelAr,
   toCreateSiteRequest,
   toUpdateSiteRequest,
   type SiteFormValues,
@@ -161,7 +162,9 @@ function SitesListPage() {
         siteColumnHelper.accessor('governorateCode', {
           id: 'governorateCode',
           header: 'المحافظة',
-          cell: (info) => info.getValue() ?? '—',
+          // Known codes read as Arabic; unknown/legacy codes stay visible as
+          // their raw code rather than being hidden behind a dash.
+          cell: (info) => governorateLabelAr(info.getValue()) ?? '—',
         }),
         siteColumnHelper.accessor('location', {
           id: 'location',

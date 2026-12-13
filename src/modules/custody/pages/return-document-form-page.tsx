@@ -100,7 +100,7 @@ export default function ReturnDocumentFormPage() {
     defaultValues: DEFAULT_VALUES,
     mode: 'onChange',
   })
-  const isSubmitting = form.formState.isSubmitting
+  const isSubmitting = form.formState.isSubmitting || createMutation.isPending
   const warehouseSelector = useScopedWarehouseSelector()
   const submitErrorMessage =
     createMutation.error === null ? null : documentDraftMutationError(createMutation.error)
@@ -301,6 +301,7 @@ export default function ReturnDocumentFormPage() {
     // programmatic `form.submit()` bypasses the button. Block the mutation
     // in this handler so no path can leak the save through.
     if (
+      createMutation.isPending ||
       eligibleItemsFailed ||
       wrongWarehouseMessageAr !== null ||
       assetLinesMessageAr !== null ||
@@ -308,7 +309,7 @@ export default function ReturnDocumentFormPage() {
     ) {
       return
     }
-    void form.handleSubmit((values) => {
+    void form.handleSubmit(async (values) => {
       const request = buildCompleteDraftRequest<'Return'>({
         documentType: 'Return',
         header: values.header,
@@ -324,20 +325,30 @@ export default function ReturnDocumentFormPage() {
           },
         },
       })
-      createMutation.mutate(
-        {
-          request,
-          paperReference: {
-            paperDocumentNumber: values.header.paperDocumentNumber,
-            paperDocumentYear: values.header.paperDocumentYear,
+      try {
+        // `mutate` would be fire-and-forget: `handleSubmit` would settle — and
+        // `isSubmitting` would turn false, re-enabling Save — before the create
+        // request finishes, so a rapid second click could send a second create.
+        // Awaiting `mutateAsync` keeps the guard active until the mutation
+        // settles. The rejection is consumed here to avoid an unhandled promise
+        // rejection; the mutation's error state still drives the banner below.
+        await createMutation.mutateAsync(
+          {
+            request,
+            paperReference: {
+              paperDocumentNumber: values.header.paperDocumentNumber,
+              paperDocumentYear: values.header.paperDocumentYear,
+            },
           },
-        },
-        {
-          onSuccess: (document) => {
-            navigate(ROUTE_PATHS.documentReturnDetail.replace(':documentId', document.id))
+          {
+            onSuccess: (document) => {
+              navigate(ROUTE_PATHS.documentReturnDetail.replace(':documentId', document.id))
+            },
           },
-        },
-      )
+        )
+      } catch {
+        // Error feedback is rendered from `createMutation.error`.
+      }
     })(event)
   }
 

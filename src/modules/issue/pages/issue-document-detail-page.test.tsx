@@ -72,4 +72,33 @@ describe('IssueDocumentDetailPage', () => {
     expect(screen.getByText('وحدة تنظيمية')).toBeInTheDocument()
     expect(screen.getByText('تجهيز مديرية المعلوماتية')).toBeInTheDocument()
   })
+
+  it('renders a stable Arabic fallback when the recipient name is unresolved', async () => {
+    const unresolvedRecipientId = '22222222-2222-4222-8222-222222222222'
+    const issueDocument = createWarehouseDocument({
+      documentId: DOCUMENT_ID,
+      documentType: 'Issue',
+      documentStatus: 'Draft',
+      issueTo: {
+        recipientType: 'OrganizationalUnit',
+        recipientId: unresolvedRecipientId,
+        // The test fixture model types the display name as a plain string; the
+        // wire contract allows `null` (unresolved). The detail handler passes
+        // `?? null` through, so a null here reaches the page as wire `null`.
+        recipientDisplayName: null as unknown as string,
+        issueReason: 'تجهيز مديرية المعلوماتية',
+      },
+      policy: createDocumentPolicy({ documentId: DOCUMENT_ID }),
+    })
+    server.use(
+      ...createWarehouseDocumentDetailHandler(issueDocument),
+      ...createWarehouseDocumentHistoryHandler(deriveLifecycleEvents(issueDocument)),
+      ...createWarehouseDocumentPolicyHandler(issueDocument),
+    )
+
+    renderPage()
+
+    await waitFor(() => expect(screen.getByText('لم يُحلَّ اسم الجهة')).toBeInTheDocument())
+    expect(screen.queryByText(unresolvedRecipientId)).not.toBeInTheDocument()
+  })
 })

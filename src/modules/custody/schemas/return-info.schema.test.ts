@@ -15,8 +15,13 @@ const VALID_ISSUE_UUID = '00000000-0000-4000-8000-000000000155'
  * reads the sibling checkout and fails loudly when the file is absent or the
  * two caps drift apart — the whole point is catching drift, never skipping.
  */
-const frontendRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../..')
+// This test lives at <repo>/eiams-frontend/src/modules/custody/schemas/.
+// Four levels up is the frontend root; its parent is the checkout root that
+// holds the sibling backend. Going up five levels landed at the drive root and
+// probed a nonexistent C:\eiams-backend instead of <repo>/eiams-backend.
+const frontendRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..')
 const frontendParent = dirname(frontendRoot)
+const BACKEND_AUTHORITY = 'src/Domain/ReturnInfos/ReturnInfo.cs'
 
 /**
  * The backend checkout must sit beside the frontend one. A plain checkout is
@@ -29,13 +34,16 @@ function resolveBackendRoot(): string {
     ? readdirSync(frontendParent, { withFileTypes: true })
         .filter((entry) => entry.isDirectory() && entry.name.startsWith('eiams-backend'))
         .map((entry) => entry.name)
+        // Only accept a sibling that actually holds the authority file, so a
+        // stale checkout or worktree cannot send the read to a dead path.
+        .filter((name) => existsSync(resolve(frontendParent, name, BACKEND_AUTHORITY)))
     : []
   const exact = candidates.find((name) => name === 'eiams-backend')
   const chosen = exact ?? candidates.sort()[0]
   return chosen ? resolve(frontendParent, chosen) : resolve(frontendParent, 'eiams-backend')
 }
 
-const backendReturnInfoPath = resolve(resolveBackendRoot(), 'src/Domain/ReturnInfos/ReturnInfo.cs')
+const backendReturnInfoPath = resolve(resolveBackendRoot(), BACKEND_AUTHORITY)
 
 describe('return-info schema (FIX-R1 / FIX-R4 / FIX-R5)', () => {
   it('locks the frontend reason cap to the backend domain cap of 200', () => {

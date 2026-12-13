@@ -380,9 +380,13 @@ async function expectMovementDetail(
   expect(screen.getByText(movementTypeLabel)).toBeInTheDocument()
   expect(screen.getByText(formattedDelta)).toBeInTheDocument()
   expect(screen.getByText(movement.documentReferenceNumber)).toBeInTheDocument()
-  expect(screen.getByText(movement.documentId)).toBeInTheDocument()
-  expect(screen.getByText(movement.lineId)).toBeInTheDocument()
-  expect(screen.getByText(movement.id)).toBeInTheDocument()
+  // The detail card is a business-provenance grid: it deliberately omits bare
+  // technical GUIDs (document / line / movement ids). The provenance link is
+  // what carries the document id, so assert that instead.
+  expect(screen.getByRole('link', { name: 'عرض المستند' })).toHaveAttribute(
+    'href',
+    expect.stringContaining(movement.documentId),
+  )
 }
 
 async function expectBalanceDetail(balance: InventoryBalance, formattedQuantity: string) {

@@ -146,10 +146,9 @@ describe('AssetReportTable', () => {
     expect(requests.at(-1)).not.toHaveProperty('warehouseId')
   })
 
-  it('renders no export action even with the export permission granted', async () => {
-    // The live API serves no export route (bead eiams-frontend-5ds2), so the
-    // shared action is hidden at the component: nothing the user sees offers a
-    // download the server cannot fulfil.
+  it('renders the CSV export action when the permission is granted', async () => {
+    // The backend serves `GET /reports/assets/export` (CSV), so the shared
+    // action is offered to a user holding the required permission.
     permissionMode = 'granted'
 
     server.use(
@@ -166,22 +165,42 @@ describe('AssetReportTable', () => {
     render(<AssetReportTable />, { wrapper: createWrapper() })
 
     await screen.findByText('Main Store')
-    expect(screen.queryByText('تصدير تقرير الأصول والتكليف')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'تصدير تقرير الأصول والتكليف' })).toBeInTheDocument()
+  })
+
+  it('renders no export action without the export permission', async () => {
+    permissionMode = 'denied'
+
+    server.use(
+      http.get(`${API_BASE_URL}/reports/assets`, () =>
+        okPageJson([createAssetsReportRow()], {
+          page: 1,
+          pageSize: 10,
+          totalCount: 1,
+          totalPages: 1,
+        }),
+      ),
+    )
+
+    render(<AssetReportTable />, { wrapper: createWrapper() })
+
+    await screen.findByText('Main Store')
     expect(screen.queryByRole('button', { name: /تصدير/ })).not.toBeInTheDocument()
   })
 
-  it('renders the shared export button as null regardless of permission', () => {
-    // Direct pin on the hidden component: with permission granted, a live UI
-    // would offer the download, so the null render is what hides it.
+  it('renders the shared export button only with the permission', () => {
+    // Direct pin on the component: denied renders nothing, granted renders
+    // the button.
     permissionMode = 'denied'
     const { container: denied } = render(
       <ExportButton reportType="assets" requiredPermission="asset.view" />,
+      { wrapper: createWrapper() },
     )
     permissionMode = 'granted'
-    const { container: allowed } = render(
-      <ExportButton reportType="assets" requiredPermission="asset.view" />,
-    )
+    render(<ExportButton reportType="assets" requiredPermission="asset.view" />, {
+      wrapper: createWrapper(),
+    })
     expect(denied).toBeEmptyDOMElement()
-    expect(allowed).toBeEmptyDOMElement()
+    expect(screen.getByRole('button', { name: 'تصدير CSV' })).toBeInTheDocument()
   })
 })

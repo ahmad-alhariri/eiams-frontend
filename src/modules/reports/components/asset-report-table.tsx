@@ -164,7 +164,10 @@ function AssetReportTableImpl() {
               <ExportButton
                 reportType="assets"
                 requiredPermission="asset.view"
-                filters={warehouseId !== undefined ? { warehouseId } : undefined}
+                filters={{
+                  ...(warehouseId === undefined ? {} : { warehouseId }),
+                  ...(status === undefined ? {} : { status }),
+                }}
                 label="تصدير تقرير الأصول والتكليف"
               />
             </div>

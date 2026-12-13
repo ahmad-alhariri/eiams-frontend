@@ -593,7 +593,9 @@ describe('count adjustment and disposal chain', () => {
       await waitFor(() =>
         expect(projections.result.current.asset.data).toEqual(toAssetDetails(disposedAsset)),
       )
-      await waitFor(() => expect(projections.result.current.custody.data).toEqual(closedCustodies))
+      await waitFor(() =>
+        expect(projections.result.current.custody.data?.items).toEqual(closedCustodies),
+      )
       await waitFor(() => expect(projections.result.current.pending.data?.items).toEqual([]))
       await waitFor(() =>
         expect(projections.result.current.history.data?.items).toEqual([
@@ -628,7 +630,9 @@ describe('count adjustment and disposal chain', () => {
       })
       expect(await screen.findByText('مستبعد')).toBeInTheDocument()
       expect(await screen.findByText(disposal.systemReferenceNumber)).toBeInTheDocument()
-      expect(screen.getByText(receiptLineId)).toBeInTheDocument()
+      // The raw receipt line id is not printed on the asset detail page; the
+      // receipt reference row is the meaningful identifier there.
+      expect(screen.queryByText(receiptLineId)).not.toBeInTheDocument()
       expect(screen.getAllByText(originalAsset.assetNumber).length).toBeGreaterThan(0)
       expect(screen.queryByRole('button', { name: /تعديل|حذف|عكس/ })).not.toBeInTheDocument()
     },

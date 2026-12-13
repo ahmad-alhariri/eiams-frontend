@@ -1,71 +1,86 @@
 /**
- * Export button (e23-t10, D-RPT-03 §3).
+ * Export button.
  *
- * Rendered structure while the backend export endpoints are pending: this
- * component now returns null after the permission gate.
+ * Renders a CSV export action for a report table. The backend serves five
+ * synchronous CSV export endpoints (see `reports-export.service.ts`); CSV is
+ * the only supported format, so no other format is offered.
  *
- * Why: the live backend serves no `/reports/something/export` or
- * `/reports/exports/jobId` paths today (verified against
- * `http://localhost:5000/swagger/v1/swagger.json` on 2026-10-20 — the only
- * GET routes under `/reports/something` are
- * `/reports/assets`, `/reports/count-adjustments`, `/reports/dashboard`,
- * `/reports/documents` and `/reports/inventory`, and no path name mentions
- * the word export). Hiding the action at every callsite means the UI never
- * offers a download the server cannot fulfil. The client code in
- * `reports-export.service.ts` and `use-export-report.ts` is left in place so
- * it can be wired back in once the backend ships the five export endpoints.
- *
- * Removing the `ExportButton` import (and the icon set + `useState` from
- * this file) would touch every report table, which is out of scope here; the
- * gates below keep the component a no-op without dragging a re-render of the
- * export hook into every page render.
+ * The button is permission-gated by `requiredPermission`: without it nothing
+ * renders. When clicked it forwards the caller's `filters` — the same filters
+ * the on-screen table is showing, under backend parameter names — to the
+ * export endpoint and downloads the returned CSV. A failed export is shown
+ * inline, in Arabic, next to the button.
  */
 
+import { IconDownload } from '@tabler/icons-react'
+
 import { usePermission } from '@/modules/auth/hooks/use-permission'
-import type { UseExportReportOptions } from '@/modules/reports/hooks/use-export-report'
+import { useExportReport } from '@/modules/reports/hooks/use-export-report'
+import type {
+  ReportExportFilters,
+  ReportExportType,
+} from '@/modules/reports/services/reports-export.service'
 import type { PermissionCode } from '@/config/permissions'
+import { Button } from '@/shared/ui/button'
+import { normalizeApiError } from '@/shared/services/api-error'
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-export type ExportFormat = 'pdf' | 'csv'
-
 interface ExportButtonProps {
   /** The report type for the export service */
-  reportType: UseExportReportOptions['reportType']
+  reportType: ReportExportType
   /** Permission code required to export this report */
   requiredPermission: PermissionCode
   /**
-   * Filters forwarded to the export endpoint. MUST match the filters applied
-   * to the on-screen report (D-RPT-03 §2.1).
+   * Filters forwarded to the export endpoint, using backend parameter names.
+   * MUST match the filters applied to the on-screen report.
    */
-  filters?: UseExportReportOptions['filters']
+  filters?: ReportExportFilters
   /** Button label; defaults to Arabic */
   label?: string
-  /** Additional CSS classes for the primary button */
+  /** Additional CSS classes for the button */
   className?: string
 }
 
-const DEFAULT_LABEL = 'تصدير التقرير'
+const DEFAULT_LABEL = 'تصدير CSV'
+const PENDING_LABEL = 'جارٍ التصدير...'
 
-/**
- * Hidden while the backend export feature request is open. See file header.
- *
- * Kept as a real component (instead of deleting the file) so the report
- * tables' `<ExportButton ... />` calls still type-check and so the same
- * permission gate (`requiredPermission`) survives the eventual un-hide.
- * Removing the callsite now would touch five report components for no reason.
- */
-export function ExportButton(props: ExportButtonProps) {
-  // Suppress unused-parameter lint without breaking the existing call sites.
-  void props
-  void DEFAULT_LABEL
-
+export function ExportButton({
+  reportType,
+  requiredPermission,
+  filters,
+  label,
+  className,
+}: ExportButtonProps) {
   const { has } = usePermission()
+  const { exportReport, isPending, isError, error } = useExportReport({
+    reportType,
+    ...(filters === undefined ? {} : { filters }),
+  })
 
-  if (!has(props.requiredPermission)) {
+  if (!has(requiredPermission)) {
     return null
   }
-  return null
+
+  return (
+    <span className="inline-flex flex-col gap-1">
+      <Button
+        type="button"
+        variant="outline"
+        disabled={isPending}
+        onClick={() => exportReport()}
+        className={className}
+      >
+        <IconDownload aria-hidden />
+        {isPending ? PENDING_LABEL : (label ?? DEFAULT_LABEL)}
+      </Button>
+      {isError ? (
+        <span role="alert" className="text-sm text-destructive">
+          {normalizeApiError(error).titleAr}
+        </span>
+      ) : null}
+    </span>
+  )
 }

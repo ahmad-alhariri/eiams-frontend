@@ -77,11 +77,11 @@ describe('AdjustmentLineEditor (e21-t05)', () => {
       <EditorHarness purpose="DirectCorrection" lines={[{ ...varianceSeed()[0]!, reason: '' }]} />,
     )
 
-    expect(screen.getByLabelText('مادة البند 1')).toBeInTheDocument()
+    expect(screen.getByLabelText('مادة البند ١')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'إضافة بند' }))
-    expect(screen.getByLabelText('مادة البند 2')).toBeInTheDocument()
+    expect(screen.getByLabelText('مادة البند ٢')).toBeInTheDocument()
     await user.click(screen.getAllByRole('button', { name: /إزالة البند/ })[1]!)
-    expect(screen.queryByLabelText('مادة البند 2')).toBeNull()
+    expect(screen.queryByLabelText('مادة البند ٢')).toBeNull()
   })
 
   it('CountVariance: renders seeded rows read-only with reasons editable', () => {
@@ -90,7 +90,7 @@ describe('AdjustmentLineEditor (e21-t05)', () => {
     // Materials render as text (read-only projection), not inputs.
     expect(screen.getByText('حاسوب مكتبي')).toBeInTheDocument()
     expect(screen.getByText('طابعة ليزر')).toBeInTheDocument()
-    expect(screen.queryByLabelText('مادة البند 1')).toBeNull()
+    expect(screen.queryByLabelText('مادة البند ١')).toBeNull()
 
     // Signed deltas render as text.
     expect(screen.getByText('-2')).toBeInTheDocument()

@@ -93,6 +93,19 @@ describe('DataTable', () => {
     expect(screen.getByRole('columnheader', { name: 'الحالة' })).toHaveAttribute('scope', 'col')
   })
 
+  it('announces row selection only when a selection model is wired', () => {
+    const { unmount } = render(<DataTable columns={columns} data={warehouseRows} />)
+    const plainCaption = screen.getByRole('table').querySelector('caption')
+    expect(plainCaption?.textContent).toContain('جدول بيانات قابل للفرز والبحث.')
+    expect(plainCaption?.textContent).not.toContain('اختيار الصفوف')
+    unmount()
+
+    render(<SelectionHarness />)
+    expect(screen.getByRole('table').querySelector('caption')?.textContent).toContain(
+      'مع إمكانية اختيار الصفوف',
+    )
+  })
+
   it('renders row cells from custom accessor renderers', () => {
     const { container } = render(<DataTable columns={columns} data={warehouseRows} />)
 

@@ -114,9 +114,10 @@ describe('DocumentListPage', () => {
     ).toBeInTheDocument()
     expect(await screen.findByText(document.systemReferenceNumber)).toBeInTheDocument()
     expect(screen.getByText(document.paperDocumentNumber)).toBeInTheDocument()
-    // The list projection carries `warehouseId` and no display reference, so the
-    // row shows the id the server sent rather than a label it never sent.
-    expect(screen.getByText(document.warehouse.id)).toBeInTheDocument()
+    // The list projection carries `warehouseId` and no display reference; the
+    // shared list shows an Arabic placeholder when its label map has no entry.
+    expect(screen.getByText('غير معروف')).toBeInTheDocument()
+    expect(screen.queryByText(document.warehouse.id)).not.toBeInTheDocument()
     expect(screen.getByText('مرحّل')).toBeInTheDocument()
     // No creator column exists: `WarehouseDocumentSummary` carries no user
     // reference, so the creator name the snapshot had is asserted nowhere.
@@ -129,6 +130,145 @@ describe('DocumentListPage', () => {
       page: '1',
       pageSize: '10',
     })
+  })
+
+  it('renders the warehouse display name when a seam supplies a label map', async () => {
+    const warehouse = createWarehouse()
+    const document = createWarehouseDocument({
+      warehouse: { id: warehouse.id, displayName: warehouse.name },
+    })
+
+    server.use(
+      http.get(`${API_BASE_URL}/warehouse-documents`, () =>
+        okPageJson([wireDocumentSummary(document)]),
+      ),
+      http.get(`${API_BASE_URL}/warehouses`, () => okPageJson([warehouse])),
+    )
+
+    render(<DocumentListPage warehouseDisplayNameById={{ [warehouse.id]: warehouse.name }} />, {
+      wrapper: createWrapper('/documents/receiving'),
+    })
+
+    expect(await screen.findByText(document.systemReferenceNumber)).toBeInTheDocument()
+    expect(screen.getByText(warehouse.name)).toBeInTheDocument()
+    expect(screen.queryByText(warehouse.id)).not.toBeInTheDocument()
+  })
+
+  it('falls back to the Arabic unknown label when the label map has no entry', async () => {
+    const document = createWarehouseDocument()
+
+    server.use(
+      http.get(`${API_BASE_URL}/warehouse-documents`, () =>
+        okPageJson([wireDocumentSummary(document)]),
+      ),
+      http.get(`${API_BASE_URL}/warehouses`, () => okPageJson([])),
+    )
+
+    render(<DocumentListPage warehouseDisplayNameById={{}} />, {
+      wrapper: createWrapper('/documents/receiving'),
+    })
+
+    expect(await screen.findByText(document.systemReferenceNumber)).toBeInTheDocument()
+    expect(screen.getByText('غير معروف')).toBeInTheDocument()
+    expect(screen.queryByText(document.warehouse.id)).not.toBeInTheDocument()
+  })
+
+  it('sends an independent paper-document-number filter alongside the system-reference search', async () => {
+    const user = userEvent.setup()
+    const received: Array<{
+      page: string | null
+      systemReferenceNumber: string | null
+      paperDocumentNumber: string | null
+    }> = []
+
+    server.use(
+      http.get(`${API_BASE_URL}/warehouse-documents`, ({ request }) => {
+        const params = new URL(request.url).searchParams
+        received.push({
+          page: params.get('page'),
+          systemReferenceNumber: params.get('systemReferenceNumber'),
+          paperDocumentNumber: params.get('paperDocumentNumber'),
+        })
+        return okPageJson([wireDocumentSummary(createWarehouseDocument())])
+      }),
+      http.get(`${API_BASE_URL}/warehouses`, () => okPageJson([])),
+    )
+
+    render(<DocumentListPage />, { wrapper: createWrapper('/documents/receiving') })
+    await screen.findByText('EIAMS-DOC-2024-0001')
+
+    await user.type(screen.getByRole('searchbox', { name: 'البحث برقم السند الورقي' }), '  سند-٧  ')
+    await waitFor(() =>
+      expect(received.some((query) => query.paperDocumentNumber === 'سند-٧')).toBe(true),
+    )
+    expect(received.some((query) => query.systemReferenceNumber !== null)).toBe(false)
+
+    // Both boxes are independent `Contains` filters, sent together so the
+    // backend's AND semantics are preserved on a single request.
+    await user.type(screen.getByRole('searchbox', { name: 'بحث' }), 'EIAMS')
+    await waitFor(() =>
+      expect(
+        received.some(
+          (query) =>
+            query.systemReferenceNumber === 'EIAMS' && query.paperDocumentNumber === 'سند-٧',
+        ),
+      ).toBe(true),
+    )
+  })
+
+  it('resets to page 1 when the paper-document-number filter changes', async () => {
+    const user = userEvent.setup()
+    const pages: string[] = []
+
+    server.use(
+      http.get(`${API_BASE_URL}/warehouse-documents`, ({ request }) => {
+        pages.push(new URL(request.url).searchParams.get('page') ?? '')
+        return okPageJson([wireDocumentSummary(createWarehouseDocument())], {
+          page: 1,
+          pageSize: 10,
+          totalCount: 11,
+          totalPages: 2,
+        })
+      }),
+      http.get(`${API_BASE_URL}/warehouses`, () => okPageJson([])),
+    )
+
+    render(<DocumentListPage />, { wrapper: createWrapper('/documents/receiving') })
+    await screen.findByText('EIAMS-DOC-2024-0001')
+
+    await user.click(screen.getByRole('button', { name: 'الصفحة التالية' }))
+    await waitFor(() => expect(pages).toContain('2'))
+    pages.length = 0
+
+    await user.type(screen.getByRole('searchbox', { name: 'البحث برقم السند الورقي' }), '٧')
+    await waitFor(() => expect(pages).toContain('1'))
+    expect(pages).not.toContain('2')
+  })
+
+  it('loads warehouse options from the first character in the warehouse filter', async () => {
+    const user = userEvent.setup()
+    const warehouse = createWarehouse({ name: 'مستودع مركزي' })
+    const warehouseSearches: Array<string | null> = []
+
+    server.use(
+      http.get(`${API_BASE_URL}/warehouse-documents`, () => okPageJson([])),
+      http.get(`${API_BASE_URL}/warehouses`, ({ request }) => {
+        warehouseSearches.push(new URL(request.url).searchParams.get('search'))
+        return okPageJson([warehouse])
+      }),
+    )
+
+    render(<WarehouseBoundDocumentListPage />, {
+      wrapper: createWrapper('/documents/receiving'),
+    })
+    await screen.findByRole('heading', { level: 1, name: 'سندات الاستلام' })
+
+    const warehouseInput = screen.getByRole('combobox', { name: 'تصفية حسب المستودع' })
+    await user.click(warehouseInput)
+    fireEvent.change(warehouseInput, { target: { value: 'م' } })
+
+    await waitFor(() => expect(warehouseSearches).toContain('م'))
+    expect(await screen.findByRole('option', { name: warehouse.name })).toBeInTheDocument()
   })
 
   it('sends the status and warehouse filters to the server', async () => {

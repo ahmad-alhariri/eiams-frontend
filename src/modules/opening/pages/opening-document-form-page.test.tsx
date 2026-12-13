@@ -3,7 +3,7 @@ import dayjs from 'dayjs'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http } from 'msw'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { apiJson, errJson, okJson, okPageJson } from '@/test/msw/envelope'
@@ -104,19 +104,21 @@ function createWrapper() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
+  // `useBlocker` (the dirty-exit guard) requires a data router; a plain
+  // MemoryRouter throws. The list stub lets the Cancel navigation be asserted.
+  const router = createMemoryRouter(
+    [
+      { path: ROUTE_PATHS.documentOpeningNew, element: <OpeningDocumentFormPage /> },
+      { path: ROUTE_PATHS.documentOpeningDetail, element: <div data-testid="detail-stub" /> },
+      { path: ROUTE_PATHS.documentOpening, element: <div data-testid="list-stub" /> },
+    ],
+    { initialEntries: [ROUTE_PATHS.documentOpeningNew] },
+  )
 
   return function QueryWrapper() {
     return (
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={[ROUTE_PATHS.documentOpeningNew]}>
-          <Routes>
-            <Route path={ROUTE_PATHS.documentOpeningNew} element={<OpeningDocumentFormPage />} />
-            <Route
-              path={ROUTE_PATHS.documentOpeningDetail}
-              element={<div data-testid="detail-stub" />}
-            />
-          </Routes>
-        </MemoryRouter>
+        <RouterProvider router={router} />
       </QueryClientProvider>
     )
   }
@@ -213,7 +215,7 @@ async function fillValidForm(user: ReturnType<typeof userEvent.setup>) {
   const materialCombo = screen.getByRole('combobox', { name: 'المادة' })
   await user.click(materialCombo)
   await user.type(materialCombo, 'pc')
-  await user.click(await screen.findByRole('option', { name: material.nameAr }))
+  await user.click(await screen.findByRole('option', { name: new RegExp('^' + material.nameAr) }))
   await user.type(screen.getByLabelText('الكمية'), '10')
 
   await user.click(screen.getByLabelText('نوع الافتتاحية للبند ١'))
@@ -245,11 +247,14 @@ async function fillAssetLine(user: ReturnType<typeof userEvent.setup>) {
   const assetCombo = screen.getByRole('combobox', { name: 'المادة (أصل)' })
   await user.click(assetCombo)
   await user.type(assetCombo, 'طاب')
-  await user.click(await screen.findByRole('option', { name: assetMaterial.nameAr }))
+  await user.click(
+    await screen.findByRole('option', { name: new RegExp('^' + assetMaterial.nameAr) }),
+  )
 
   await user.type(screen.getByLabelText('رقم الأصل (اختياري)'), 'AST-2024-001')
   await user.type(screen.getByLabelText('الرقم التسلسلي (اختياري)'), 'SN-77')
-  await user.type(screen.getByLabelText('تاريخ الحصول (اختياري)'), '2024-01-15')
+  // Acquisition date / warranty expiry inputs are intentionally absent: the
+  // live AssetInput wire carries only the number and serial.
 }
 
 function openingForm(): HTMLFormElement {
@@ -299,6 +304,16 @@ describe('OpeningDocumentFormPage', () => {
     render(<OpeningDocumentFormPage />, { wrapper: createWrapper() })
 
     expect(screen.getByLabelText('نوع الافتتاحية للبند ١')).toHaveTextContent('افتتاحية أولية')
+  })
+
+  it('offers only Initial for a new line, because the domain rejects Correction', async () => {
+    const user = userEvent.setup()
+    render(<OpeningDocumentFormPage />, { wrapper: createWrapper() })
+
+    await user.click(screen.getByLabelText('نوع الافتتاحية للبند ١'))
+
+    expect(await screen.findByRole('option', { name: 'افتتاحية أولية' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'افتتاحية تصحيحية' })).not.toBeInTheDocument()
   })
 
   it('refuses to save when a line carries no openingType', async () => {
@@ -355,6 +370,45 @@ describe('OpeningDocumentFormPage', () => {
     expect(store[0]).toMatchObject({ paperDocumentNumber: '2024/151', paperDocumentYear: 2024 })
   }, 10_000)
 
+  it('keeps a created draft recoverable when the paper reference write fails, then retries it', async () => {
+    const store: WarehouseDocument[] = []
+    usePageHandlers(store, () => 'EIAMS-OPN-2024-0011')
+    // First write fails after the draft already exists: the page must not claim
+    // nothing was saved — it shows the draft and retries only the paper pair.
+    server.use(
+      // The retry re-reads the created draft before writing the paper pair, so
+      // the detail GET needs a handler too — the default page handlers only
+      // cover the create and the guarded paper-reference write.
+      http.get(`${API_BASE_URL}/warehouse-documents/:documentId`, ({ params }) => {
+        const created = store.find((item) => item.documentId === String(params['documentId']))
+        return created === undefined
+          ? errJson(404, { code: 'WAREHOUSE_DOCUMENTS_NOT_FOUND' })
+          : okJson(wireDocumentDetails(created))
+      }),
+      http.put(`${API_BASE_URL}/warehouse-documents/:documentId/paper-reference`, () =>
+        errJson(500, { code: 'INTERNAL_ERROR' }),
+      ),
+    )
+
+    const user = userEvent.setup()
+    render(<OpeningDocumentFormPage />, { wrapper: createWrapper() })
+
+    await fillValidForm(user)
+    await user.click(screen.getByRole('button', { name: 'حفظ المسودة' }))
+
+    expect(
+      await screen.findByText('أُنشئت المسودة، لكن تعذّر حفظ الرقم الورقي.'),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/رقم المسودة:/)).toBeInTheDocument()
+    expect(screen.queryByTestId('detail-stub')).not.toBeInTheDocument()
+    expect(store).toHaveLength(1)
+
+    server.use(paperReferenceHandler(store))
+    await user.click(screen.getByRole('button', { name: 'إعادة حفظ الرقم الورقي' }))
+
+    await waitFor(() => expect(screen.getByTestId('detail-stub')).toBeInTheDocument())
+  }, 10_000)
+
   // D-OPEN-02 (PRD §6.4): the cut-off date must leave the form on the
   // `complete-draft` payload itself — the CREATE request carries
   // `opening_as_of_date`, and there is no endpoint that can repair an Opening
@@ -400,7 +454,7 @@ describe('OpeningDocumentFormPage', () => {
     const user = userEvent.setup()
     render(<OpeningDocumentFormPage />, { wrapper: createWrapper() })
 
-    await user.click(screen.getByRole('button', { name: 'حذف البند ١' }))
+    await user.click(screen.getByRole('button', { name: 'إزالة البند ١' }))
     await fillHeader(user)
     await fillAssetLine(user)
     await user.click(screen.getByRole('button', { name: 'إضافة وحدة/أصل إلى البند ١' }))
@@ -489,7 +543,7 @@ describe('OpeningDocumentFormPage', () => {
     const user = userEvent.setup()
     render(<OpeningDocumentFormPage />, { wrapper: createWrapper() })
 
-    await user.click(screen.getByRole('button', { name: 'حذف البند ١' }))
+    await user.click(screen.getByRole('button', { name: 'إزالة البند ١' }))
     await fillHeader(user)
     await fillAssetLine(user)
 
@@ -555,7 +609,7 @@ describe('OpeningDocumentFormPage', () => {
     const user = userEvent.setup()
     render(<OpeningDocumentFormPage />, { wrapper: createWrapper() })
 
-    await user.click(screen.getByRole('button', { name: 'حذف البند ١' }))
+    await user.click(screen.getByRole('button', { name: 'إزالة البند ١' }))
     await fillHeader(user)
     await fillAssetLine(user)
 
@@ -589,6 +643,21 @@ describe('OpeningDocumentFormPage', () => {
       http.get(`${API_BASE_URL}/warehouses/:warehouseId/capabilities`, () => okJson([capability])),
       http.get(`${API_BASE_URL}/catalog/materials/:materialId/unit-conversions`, () => okJson([])),
       unitsOfMeasureHandler(),
+      // The form fails closed while the initialization state is unknown, so the
+      // server's authoritative 409 can only be exercised once that read succeeds.
+      http.get(`${API_BASE_URL}/warehouses/:warehouseId/initialization`, () =>
+        okJson({
+          warehouseId: WAREHOUSE_ID,
+          status: 'NotInitialized',
+          sourceDocumentId: null,
+          asOfDate: null,
+          isZeroStock: false,
+          initializedAtUtc: null,
+          initializedBy: null,
+          reversedAtUtc: null,
+          reversedBy: null,
+        }),
+      ),
     )
 
     const user = userEvent.setup()
@@ -672,7 +741,7 @@ describe('OpeningDocumentFormPage', () => {
     const materialCombo = screen.getByRole('combobox', { name: 'المادة' })
     await user.click(materialCombo)
     await user.type(materialCombo, 'pc')
-    await user.click(await screen.findByRole('option', { name: material.nameAr }))
+    await user.click(await screen.findByRole('option', { name: new RegExp('^' + material.nameAr) }))
 
     const quantityInput = screen.getByLabelText('الكمية')
     await user.clear(quantityInput)
@@ -699,7 +768,7 @@ describe('OpeningDocumentFormPage', () => {
     const materialCombo = screen.getByRole('combobox', { name: 'المادة' })
     await user.click(materialCombo)
     await user.type(materialCombo, 'pc')
-    await user.click(await screen.findByRole('option', { name: material.nameAr }))
+    await user.click(await screen.findByRole('option', { name: new RegExp('^' + material.nameAr) }))
 
     const quantityInput = screen.getByLabelText('الكمية')
     await user.clear(quantityInput)
@@ -841,10 +910,9 @@ describe('OpeningDocumentFormPage', () => {
       await waitFor(() => expect(screen.getByRole('button', { name: 'حفظ المسودة' })).toBeEnabled())
     })
 
-    it('leaves the form usable when the initialization read cannot be answered', async () => {
-      // Decision 3: the read is advisory. A 404 must not be invented into
-      // "not initialized", and it must not block the form either — the server
-      // remains the authority on the one-time rule and will refuse the write.
+    it('fails closed when the initialization read cannot be answered, and offers a retry', async () => {
+      // Fail closed: an unknown initialization state must not reach the create
+      // endpoint, because the server would refuse a second Opening anyway.
       const store: WarehouseDocument[] = []
       usePageHandlers(store, () => 'EIAMS-OPN-2024-0001')
       server.use(
@@ -857,8 +925,79 @@ describe('OpeningDocumentFormPage', () => {
       render(<OpeningDocumentFormPage />, { wrapper: createWrapper() })
 
       await fillValidForm(user)
-      await waitFor(() => expect(screen.getByRole('button', { name: 'حفظ المسودة' })).toBeEnabled())
+
+      expect(await screen.findByText('تعذّر التحقق من حالة التهيئة.')).toBeInTheDocument()
+      const save = screen.getByRole('button', { name: 'حفظ المسودة' })
+      await waitFor(() => expect(save).toBeDisabled())
+      expect(store).toHaveLength(0)
       expect(screen.queryByText(/سبق تهيئة هذا المستودع/)).toBeNull()
+
+      server.use(
+        http.get(`${API_BASE_URL}/warehouses/:warehouseId/initialization`, () =>
+          okJson({
+            warehouseId: WAREHOUSE_ID,
+            status: 'NotInitialized',
+            sourceDocumentId: null,
+            asOfDate: null,
+            isZeroStock: false,
+            initializedAtUtc: null,
+            initializedBy: null,
+            reversedAtUtc: null,
+            reversedBy: null,
+          }),
+        ),
+      )
+      await user.click(screen.getByRole('button', { name: 'إعادة المحاولة' }))
+
+      await waitFor(() => expect(save).toBeEnabled())
+      expect(screen.queryByText('تعذّر التحقق من حالة التهيئة.')).not.toBeInTheDocument()
+    })
+  })
+
+  describe('unsaved-changes guard', () => {
+    it('asks before leaving a dirty form and keeps the page and values on dismiss', async () => {
+      const user = userEvent.setup()
+      render(<OpeningDocumentFormPage />, { wrapper: createWrapper() })
+
+      const paperNumber = screen.getByLabelText('رقم المستند الورقي')
+      await user.type(paperNumber, '2024/777')
+      await user.click(screen.getByRole('button', { name: 'إلغاء' }))
+
+      expect(await screen.findByText('إلغاء التغييرات غير المحفوظة')).toBeInTheDocument()
+      expect(
+        screen.getByText(/لديك تغييرات غير محفوظة.*سيؤدي الإلغاء إلى فقدان جميع البيانات/),
+      ).toBeInTheDocument()
+      expect(screen.queryByTestId('list-stub')).not.toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'متابعة التحرير' }))
+
+      expect(screen.queryByText('إلغاء التغييرات غير المحفوظة')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('list-stub')).not.toBeInTheDocument()
+      expect(paperNumber).toHaveValue('2024/777')
+    })
+
+    it('navigates to the list after confirming the dirty cancel', async () => {
+      const user = userEvent.setup()
+      render(<OpeningDocumentFormPage />, { wrapper: createWrapper() })
+
+      await user.type(screen.getByLabelText('رقم المستند الورقي'), '2024/888')
+      await user.click(screen.getByRole('button', { name: 'إلغاء' }))
+      expect(await screen.findByText('إلغاء التغييرات غير المحفوظة')).toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'تأكيد الإلغاء' }))
+
+      await waitFor(() => expect(screen.getByTestId('list-stub')).toBeInTheDocument())
+      expect(screen.queryByText('إلغاء التغييرات غير المحفوظة')).not.toBeInTheDocument()
+    })
+
+    it('navigates immediately on cancel when the form is clean', async () => {
+      const user = userEvent.setup()
+      render(<OpeningDocumentFormPage />, { wrapper: createWrapper() })
+
+      await user.click(screen.getByRole('button', { name: 'إلغاء' }))
+
+      await waitFor(() => expect(screen.getByTestId('list-stub')).toBeInTheDocument())
+      expect(screen.queryByText('إلغاء التغييرات غير المحفوظة')).not.toBeInTheDocument()
     })
   })
 })

@@ -1,14 +1,33 @@
 import type { ReactNode } from 'react'
-import { IconBell, IconMenu2 } from '@tabler/icons-react'
+import { IconMenu2 } from '@tabler/icons-react'
 
 import { cn } from '@/shared/utils/class-names'
 import { useUiStore } from '@/shared/store/ui.store'
 import { ROUTE_PATHS } from '@/config/routes'
-import { toArabicDigits } from '@/shared/utils/arabic-numbers'
+import {
+  toSessionUserDisplayName,
+  toSessionUserInitials,
+} from '@/modules/auth/services/session-display'
+import type { SessionUser } from '@/modules/auth/types/session.types'
 
+/**
+ * Presentation projection for the static fallback user block. It accepts
+ * either the session projection's name fields or a precomputed
+ * `displayName`; in both cases the visible name and avatar initials are
+ * derived through the shared session-display helpers, so this block agrees
+ * character-for-character with the injected session menu above it
+ * (`SessionUserMenu`): two words contribute their first letters, a
+ * one-word name contributes a single initial.
+ */
 export interface HeaderUser {
-  displayName: string
-  roleName?: string
+  readonly id?: string
+  readonly email?: string
+  readonly firstName?: string
+  readonly lastName?: string
+  readonly employeeId?: string | null
+  readonly employeeName?: string | null
+  readonly displayName?: string
+  readonly roleName?: string
 }
 
 type AppHeaderProps = {
@@ -23,30 +42,44 @@ type AppHeaderProps = {
    * when both are supplied.
    */
   userMenu?: ReactNode
-  /** Unread notification count — only the badge is server-driven. */
-  notificationsCount?: number
   /** Authenticated session identity — supplied by e06 once auth lands. */
   user?: HeaderUser | undefined
 }
 
 /**
  * Application header frame (ui-design.md 4.2): 64px forest bar. Brand block,
- * collapse/menu triggers, center breadcrumb region, notification bell with
- * damask-red badge, and the session user block (avatar circle with forest
- * initials on golden wheat, name + role) followed by the dropdown caret that
- * opens the injected user menu. Until a session exists neither the user block
- * nor the caret is rendered, and the bell shows no badge.
+ * collapse/menu triggers, center breadcrumb region, and the session user
+ * block (avatar circle with forest initials on golden wheat, name + role)
+ * followed by the dropdown caret that opens the injected user menu. Until a
+ * session exists neither the user block nor the caret is rendered. There is
+ * no notification control: no caller ever supplied a count and the bell had
+ * no action, so it was removed rather than left as a dead control.
  *
  * Every control in the bar carries the documented 2px Mountain Teal focus ring
  * (`focus-visible:ring-2 focus-visible:ring-ring`, design-tokens.md §8) — the
  * same treatment the session trigger in this bar already had.
  */
-function AppHeader({ breadcrumb, userMenu, notificationsCount = 0, user }: AppHeaderProps) {
+function AppHeader({ breadcrumb, userMenu, user }: AppHeaderProps) {
   const collapsed = useUiStore((state) => state.sidebarCollapsed)
   const toggleCollapsed = useUiStore((state) => state.toggleSidebarCollapsed)
   const setDrawerOpen = useUiStore((state) => state.setSidebarDrawerOpen)
 
-  const userInitials = user ? user.displayName.trim().slice(0, 2) : ''
+  // Adapt the presentation projection to the session shape the shared
+  // helpers consume, so the fallback block and `SessionUserMenu` derive the
+  // same name and initials from the same identity.
+  const sessionUser: SessionUser | undefined =
+    user === undefined
+      ? undefined
+      : {
+          id: user.id ?? '',
+          email: user.email ?? '',
+          firstName: user.firstName ?? user.displayName ?? '',
+          lastName: user.lastName ?? '',
+          employeeId: user.employeeId ?? null,
+          employeeName: user.employeeName ?? null,
+        }
+  const userDisplayName = sessionUser === undefined ? '' : toSessionUserDisplayName(sessionUser)
+  const userInitials = sessionUser === undefined ? '' : toSessionUserInitials(sessionUser)
 
   return (
     <header
@@ -93,22 +126,6 @@ function AppHeader({ breadcrumb, userMenu, notificationsCount = 0, user }: AppHe
       </div>
 
       <div className="ms-auto flex shrink-0 items-center gap-3">
-        <button
-          type="button"
-          aria-label="الإشعارات"
-          className="relative flex size-10 items-center justify-center rounded-md hover:bg-forest-light focus-visible:ring-2 focus-visible:ring-ring sm:size-9"
-        >
-          <IconBell size={20} aria-hidden />
-          {notificationsCount > 0 ? (
-            <span
-              aria-label={`${toArabicDigits(notificationsCount)} إشعارات غير مقروءة`}
-              className="absolute top-1 end-1 flex size-4 items-center justify-center rounded-full bg-damask text-[10px] leading-none text-white"
-            >
-              {toArabicDigits(notificationsCount)}
-            </span>
-          ) : null}
-        </button>
-
         {userMenu ??
           (user ? (
             <div data-slot="app-header-user" className="flex items-center gap-2">
@@ -120,7 +137,7 @@ function AppHeader({ breadcrumb, userMenu, notificationsCount = 0, user }: AppHe
               </span>
               <span className="hidden max-w-40 truncate text-start md:block">
                 <span className="block truncate text-sm font-medium text-white">
-                  {user.displayName}
+                  {userDisplayName}
                 </span>
                 {user.roleName ? (
                   <span className="block truncate text-xs text-sidebar-border">

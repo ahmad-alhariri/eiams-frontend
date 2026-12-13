@@ -1,11 +1,13 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { QueryClientProvider } from '@tanstack/react-query'
 import { Link, MemoryRouter, Route, Routes } from 'react-router'
 import { describe, expect, it } from 'vitest'
 
 import { AppLayout } from '@/shared/layout/app-layout'
 import { RouteFocusAnnouncer } from '@/shared/layout/route-focus-announcer'
 import { APP_MAIN_ID, matchRouteKey } from '@/shared/layout/route-keys'
+import { createQueryClient } from '@/shared/services/query.client'
 
 /**
  * The keyboard and screen-reader audit (eiams-frontend-e25-t02).
@@ -20,13 +22,27 @@ import { APP_MAIN_ID, matchRouteKey } from '@/shared/layout/route-keys'
  * These tests pin the behaviour, not the implementation. A removal of the skip
  * link, of the focusable main region or of the announcement fails here.
  */
-describe('keyboard and screen-reader workflow', () => {
-  it('offers a skip link as the first focusable element', () => {
-    render(
+
+/**
+ * AppLayout now derives its footer brand from the active organization record
+ * through `useActiveOrganization` (a TanStack Query `useQuery`), so every render
+ * of it needs a QueryClient. The organization request itself is served by the
+ * baseline MSW handler in `src/test/msw/handlers.ts`.
+ */
+function renderLayout() {
+  const queryClient = createQueryClient()
+  return render(
+    <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={['/']}>
         <AppLayout />
-      </MemoryRouter>,
-    )
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+}
+
+describe('keyboard and screen-reader workflow', () => {
+  it('offers a skip link as the first focusable element', () => {
+    renderLayout()
 
     const skipLink = screen.getByRole('link', { name: 'تخطَّ إلى المحتوى' })
     const focusable = screen.getAllByRole('link')
@@ -35,11 +51,7 @@ describe('keyboard and screen-reader workflow', () => {
   })
 
   it('targets a main region that can actually receive focus', () => {
-    render(
-      <MemoryRouter initialEntries={['/']}>
-        <AppLayout />
-      </MemoryRouter>,
-    )
+    renderLayout()
 
     const main = screen.getByRole('main')
     expect(main).toHaveAttribute('id', APP_MAIN_ID)
@@ -47,11 +59,7 @@ describe('keyboard and screen-reader workflow', () => {
   })
 
   it('resolves the skip link to that same focusable region', () => {
-    render(
-      <MemoryRouter initialEntries={['/']}>
-        <AppLayout />
-      </MemoryRouter>,
-    )
+    renderLayout()
 
     const skipLink = screen.getByRole('link', { name: 'تخطَّ إلى المحتوى' })
     const target = document.querySelector(skipLink.getAttribute('href') ?? '')

@@ -78,9 +78,13 @@ describe('PendingCustodyListPage', () => {
     expect(requestedParams?.get('warehouseId')).toBe(WAREHOUSE_ID)
     expect(requestedParams?.get('page')).toBe('1')
     // The holder travels as a type + id pair: the pending row carries no name.
-    expect(
-      screen.getByText('OrganizationalUnit:55555555-5555-4555-8555-555555555555'),
-    ).toBeInTheDocument()
+    // The shared presenter shows the Arabic type with the shortened id, and
+    // keeps the full GUID only in the cell's `title`.
+    const holder = screen.getByText('وحدة تنظيمية')
+    expect(holder).toHaveAttribute('title', '55555555-5555-4555-8555-555555555555')
+    expect(holder.textContent).toBe('وحدة تنظيمية — 55555555…')
+    expect(screen.queryByText('55555555-5555-4555-8555-555555555555')).not.toBeInTheDocument()
+    expect(document.body.textContent).not.toContain('OrganizationalUnit:')
   })
 
   it('shows the assign action to a custody.assign holder', async () => {

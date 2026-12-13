@@ -11,7 +11,7 @@ import {
 
 const ORGANIZATION: Organization = {
   id: '00000000-0000-4000-8000-000000000051',
-  name: 'الهيئة العامة للرقابة والتفتيش',
+  name: 'الهيئة المركزية للرقابة والتفتيش',
   code: 'ORG-001',
   status: 'Active',
 }

@@ -1271,6 +1271,16 @@
       ]
     },
     {
+      "path": "/organization-brand",
+      "method": "GET",
+      "sources": [
+        "src/modules/organization/services/organization.service.ts"
+      ],
+      "responseProperties": [
+        "name"
+      ]
+    },
+    {
       "path": "/organizational-units/{orgUnitId}",
       "method": "GET",
       "sources": [

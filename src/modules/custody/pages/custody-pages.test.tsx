@@ -121,10 +121,21 @@ describe('Active custody list + detail', () => {
 
     expect(await screen.findByRole('link', { name: /AST-2023-C099/ })).toBeInTheDocument()
     expect(screen.getByText(/مديرية النقل والحراسة/)).toBeInTheDocument()
+    // formatCustodyHolder: resolved name as label, Arabic type as secondary,
+    // and the full holder id only in the titled outer span.
+    const holderSecondary = screen.getByText('وحدة تنظيمية')
+    expect(holderSecondary.parentElement).toHaveAttribute('title', custodyRow.holderId)
+    expect(document.body.textContent).not.toContain(custodyRow.holderId)
+    expect(document.body.textContent).not.toContain('OrganizationalUnit:')
     expect(screen.getByText('حفظ تشغيلي')).toBeInTheDocument()
     // The status shows in the row badge.
     expect(screen.getAllByText('نشطة').length).toBeGreaterThan(0)
-    expect(screen.getByText('عرض التفاصيل')).toBeInTheDocument()
+    // The subject cell is itself the single detail link; there is no separate
+    // action column any more.
+    expect(screen.getByRole('link', { name: /AST-2023-C099/ })).toHaveAttribute(
+      'href',
+      expect.stringContaining('/custody/'),
+    )
   })
 
   it('sends the live list filters and no unsupported search box', async () => {
@@ -209,7 +220,9 @@ describe('Active custody list + detail', () => {
 
     // Asset -> asset number.
     expect(await screen.findByText('أصل ثابت')).toBeInTheDocument()
-    expect(screen.getAllByText('AST-2023-C099')).toHaveLength(2)
+    // Single subject link; the table no longer repeats the asset number in a
+    // second detail-action cell.
+    expect(screen.getAllByText('AST-2023-C099')).toHaveLength(1)
     // TrackedUnit -> serial number.
     expect(screen.getByText('معمرة بالتسلسل')).toBeInTheDocument()
     expect(screen.getByText('SN-DUR-0007')).toBeInTheDocument()
@@ -288,7 +301,12 @@ describe('Active custody list + detail', () => {
 
       // The row query reuses the scoped list endpoint; wait for either outcome.
       await screen.findByText('الحائز', undefined, { timeout: 10000 })
-      expect(screen.getByText('مديرية النقل والحراسة')).toBeInTheDocument()
+      const holder = screen.getByText('مديرية النقل والحراسة')
+      expect(holder).toBeInTheDocument()
+      expect(holder).toHaveAttribute('title', custodyRow.holderId)
+      expect(holder.textContent).toBe('مديرية النقل والحراسة — وحدة تنظيمية')
+      expect(document.body.textContent).not.toContain(custodyRow.holderId)
+      expect(document.body.textContent).not.toContain('OrganizationalUnit:')
       expect(screen.getByText('حفظ تشغيلي')).toBeInTheDocument()
       expect(screen.getByText('أصل ثابت')).toBeInTheDocument()
       expect(

@@ -1,7 +1,15 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { configure, getConfig, render, screen, waitFor } from '@testing-library/react'
+import {
+  configure,
+  fireEvent,
+  getConfig,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { PropsWithChildren } from 'react'
+import type { ComponentProps, PropsWithChildren } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { HttpResponse, http } from 'msw'
@@ -9,6 +17,7 @@ import { HttpResponse, http } from 'msw'
 import { errJson, okJson, okPageJson } from '@/test/msw/envelope'
 
 import { authSessionQueryKey } from '@/modules/auth/services/session-lifecycle'
+import type { UserFormValues } from '@/modules/admin/schemas/user.schemas'
 import {
   createEmployee,
   createRoleProjection,
@@ -17,15 +26,61 @@ import {
   createUserDetail,
 } from '@/test/msw/factories'
 import { server } from '@/test/msw/server'
+import { toast } from '@/shared/ui/toast-manager'
+import { formatDateTime } from '@/shared/utils/format'
 
 import UserDetailPage from './user-detail-page'
 
 const activeScope = vi.hoisted(() => ({ key: { kind: 'enterprise' as const } }))
-const permissions = vi.hoisted(() => ({ canManage: true, canViewRoles: true }))
+const permissions = vi.hoisted(() => ({
+  canManage: true,
+  canViewRoles: true,
+  canManageOrg: true,
+}))
 
 vi.mock('@/modules/auth/hooks/use-active-scope-context', () => ({
   useActiveScopeContext: () => ({ activeScopeCacheKey: activeScope.key }),
 }))
+
+// Success/error feedback is asserted through the shared toast manager rather than
+// a rendered viewport. Clear the call history between cases so an edit's toast
+// cannot leak into another test's assertions.
+vi.mock('@/shared/ui/toast-manager', () => ({
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+}))
+
+/**
+ * Test seam for the edit branch. The shared dialog's edit mode cannot submit
+ * through its own validation (its reset omits the create-only schema fields) —
+ * a pre-existing defect outside this slice. A button that calls `onSubmit`
+ * directly lets the detail page's update wiring be exercised without touching
+ * the dialog or the update contract.
+ */
+const editSubmit = vi.hoisted(() => ({ values: null as UserFormValues | null }))
+
+vi.mock('@/modules/admin/components/user-form-dialog', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('@/modules/admin/components/user-form-dialog')>()
+  type DialogProps = ComponentProps<typeof actual.UserFormDialog>
+  return {
+    ...actual,
+    UserFormDialog: (props: DialogProps) => (
+      <>
+        <actual.UserFormDialog {...props} />
+        {props.open && props.user !== null ? (
+          <button
+            type="button"
+            onClick={() => {
+              if (editSubmit.values !== null) void props.onSubmit(editSubmit.values).catch(() => {})
+            }}
+          >
+            TEST SUBMIT EDIT
+          </button>
+        ) : null}
+      </>
+    ),
+  }
+})
 
 const API_BASE_URL = '/api/v1'
 const USER_ID = '00000000-0000-4000-8000-000000000099'
@@ -46,6 +101,18 @@ const ROLE_B = createRoleProjection({
   rowVersion: 5,
 })
 
+/** Valid edit-mode values; only the three writable fields reach the request. */
+const EDIT_VALUES: UserFormValues = {
+  email: 'edited.user@eiams.local',
+  username: 'fixture.user',
+  firstName: 'عدّل',
+  lastName: 'المستخدم',
+  password: '',
+  roleId: '',
+  scopeType: 'Enterprise',
+  scopeId: '',
+}
+
 function PageWrapper({ children }: PropsWithChildren) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(
@@ -55,6 +122,7 @@ function PageWrapper({ children }: PropsWithChildren) {
         'admin.user.view',
         ...(permissions.canManage ? ['admin.user.manage'] : []),
         ...(permissions.canViewRoles ? ['admin.role.view'] : []),
+        ...(permissions.canManageOrg ? ['organization.manage'] : []),
         'sites.view',
       ],
     }),
@@ -97,6 +165,10 @@ afterEach(() => {
   activeScope.key = { kind: 'enterprise' }
   permissions.canManage = true
   permissions.canViewRoles = true
+  permissions.canManageOrg = true
+  editSubmit.values = null
+  vi.mocked(toast.success).mockClear()
+  vi.mocked(toast.error).mockClear()
 })
 
 /**
@@ -200,6 +272,23 @@ describe('UserDetailPage', { timeout: SUITE_TIMEOUT }, () => {
       ]),
     )
     expect(screen.getByRole('button', { name: 'حفظ التعيين' })).toBeEnabled()
+  })
+
+  it('renders the creation date through the shared Arabic formatDateTime formatter', async () => {
+    const createdAtUtc = '2026-08-15T10:30:00Z'
+    seedEnterpriseAssignment()
+    server.use(
+      http.get(`${API_BASE_URL}/admin/users/${USER_ID}`, () =>
+        okJson(createUserDetail({ id: USER_ID, createdAtUtc })),
+      ),
+    )
+
+    render(<UserDetailPage />, { wrapper: PageWrapper })
+
+    const creationLabel = await screen.findByText('تاريخ الإنشاء')
+    const creationField = creationLabel.parentElement!
+    expect(creationField).toHaveTextContent(formatDateTime(createdAtUtc))
+    expect(creationField).not.toHaveTextContent(createdAtUtc)
   })
 
   it('keeps the Arabic role label in the closed role trigger', async () => {
@@ -449,5 +538,193 @@ describe('UserDetailPage', { timeout: SUITE_TIMEOUT }, () => {
 
     await screen.findByText('موظف نشط مرتبط')
     expect(screen.queryByRole('button', { name: 'فصل الموظف' })).not.toBeInTheDocument()
+  })
+
+  it('shows the link control to a user manager who also has organization.manage', async () => {
+    seedEnterpriseAssignment()
+    render(<UserDetailPage />, { wrapper: PageWrapper })
+
+    // The default fixture has no linked employee, so link is the offered control.
+    expect(await screen.findByRole('button', { name: 'ربط موظف' })).toBeInTheDocument()
+  })
+
+  it('hides the link control for a user manager without organization.manage', async () => {
+    permissions.canManageOrg = false
+    seedEnterpriseAssignment()
+    render(<UserDetailPage />, { wrapper: PageWrapper })
+
+    expect(await screen.findByText('لا يوجد موظف مرتبط')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'ربط موظف' })).not.toBeInTheDocument()
+  })
+
+  it('hides the unlink control without organization.manage even when canOfferUnlink holds', async () => {
+    permissions.canManageOrg = false
+    const employeeId = '00000000-0000-4000-8000-000000000054'
+    seedEnterpriseAssignment()
+    server.use(
+      http.get(`${API_BASE_URL}/admin/users/${USER_ID}`, () =>
+        okJson(
+          createUserDetail({
+            id: USER_ID,
+            status: 'Suspended',
+            employeeId,
+            employeeName: 'موظف مرتبط',
+          }),
+        ),
+      ),
+      http.get(`${API_BASE_URL}/employees`, () => okPageJson([])),
+      http.get(`${API_BASE_URL}/employees/${employeeId}`, () =>
+        okJson(createEmployee({ id: employeeId, status: 'Inactive' })),
+      ),
+    )
+
+    render(<UserDetailPage />, { wrapper: PageWrapper })
+
+    expect(await screen.findByText('موظف مرتبط')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'فصل الموظف' })).not.toBeInTheDocument()
+  })
+
+  it.each([
+    { status: 'Active', label: 'نشط', variantClass: 'bg-success' },
+    { status: 'Suspended', label: 'موقوف', variantClass: 'bg-critical' },
+  ] as const)(
+    'renders the $status account status with the shared user StatusBadge',
+    async ({ status, label, variantClass }) => {
+      seedEnterpriseAssignment()
+      server.use(
+        http.get(`${API_BASE_URL}/admin/users/${USER_ID}`, () =>
+          okJson(createUserDetail({ id: USER_ID, status })),
+        ),
+        http.get(`${API_BASE_URL}/employees`, () => okPageJson([])),
+      )
+
+      render(<UserDetailPage />, { wrapper: PageWrapper })
+
+      const statusLabel = await screen.findByText('الحالة')
+      const badge = statusLabel.parentElement!.querySelector('[data-status]')
+      expect(badge).not.toBeNull()
+      expect(badge).toHaveAttribute('data-status', status)
+      expect(badge).toHaveTextContent(label)
+      expect(badge).toHaveClass(variantClass)
+    },
+  )
+
+  it('offers an Arabic edit action that opens the shared dialog seeded with the loaded user', async () => {
+    const user = userEvent.setup()
+    seedEnterpriseAssignment()
+    server.use(
+      http.get(`${API_BASE_URL}/employees`, () => okPageJson([])),
+      http.get(`${API_BASE_URL}/admin/users/${USER_ID}`, () =>
+        okJson(
+          createUserDetail({
+            id: USER_ID,
+            email: 'seeded.user@eiams.local',
+            username: 'seeded.login',
+            firstName: 'أحمد',
+            lastName: 'محمد',
+            rowVersion: 7,
+          }),
+        ),
+      ),
+    )
+
+    render(<UserDetailPage />, { wrapper: PageWrapper })
+
+    await user.click(await screen.findByRole('button', { name: 'تعديل' }))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByRole('heading', { name: 'تعديل المستخدم' })).toBeInTheDocument()
+    // Edit mode is seeded from the detail read, not from a fresh account.
+    expect(within(dialog).getByLabelText('البريد الإلكتروني')).toHaveValue(
+      'seeded.user@eiams.local',
+    )
+    expect(within(dialog).getByLabelText('اسم الدخول')).toHaveValue('seeded.login')
+    expect(within(dialog).getByLabelText('الاسم الأول')).toHaveValue('أحمد')
+    expect(within(dialog).getByLabelText('اسم العائلة')).toHaveValue('محمد')
+    // Login is fixed after creation; password and role picker are create-only.
+    expect(within(dialog).getByLabelText('اسم الدخول')).toBeDisabled()
+    expect(within(dialog).queryByRole('combobox')).not.toBeInTheDocument()
+    expect(within(dialog).queryByLabelText('كلمة المرور الأولية')).not.toBeInTheDocument()
+  })
+
+  it('submits the update with the loaded rowVersion, closes the dialog and stays on the page', async () => {
+    const user = userEvent.setup()
+    const receivedBodies: unknown[] = []
+    editSubmit.values = EDIT_VALUES
+    seedEnterpriseAssignment()
+    server.use(
+      http.get(`${API_BASE_URL}/employees`, () => okPageJson([])),
+      http.get(`${API_BASE_URL}/admin/users/${USER_ID}`, () =>
+        okJson(createUserDetail({ id: USER_ID, rowVersion: 7 })),
+      ),
+      http.put(`${API_BASE_URL}/admin/users/${USER_ID}`, async ({ request }) => {
+        receivedBodies.push(await request.json())
+        return okJson(null)
+      }),
+    )
+
+    render(<UserDetailPage />, { wrapper: PageWrapper })
+
+    await user.click(await screen.findByRole('button', { name: 'تعديل' }))
+    // The seam button lives in the page content, which the modal marks inert;
+    // fireEvent dispatches straight to it, unlike userEvent's pointer checks.
+    fireEvent.click(screen.getByText('TEST SUBMIT EDIT'))
+
+    await waitFor(() =>
+      expect(receivedBodies).toEqual([
+        {
+          email: EDIT_VALUES.email,
+          firstName: EDIT_VALUES.firstName,
+          lastName: EDIT_VALUES.lastName,
+          // The detail read's version, never 0 or a status/username field.
+          expectedRowVersion: 7,
+        },
+      ]),
+    )
+    expect(toast.success).toHaveBeenCalledWith({ title: 'تم حفظ تعديلات المستخدم.' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.getByRole('heading', { name: 'تفاصيل المستخدم' })).toBeInTheDocument()
+  })
+
+  it('keeps the dialog open on a stale-version rejection without reporting success', async () => {
+    const user = userEvent.setup()
+    editSubmit.values = EDIT_VALUES
+    seedEnterpriseAssignment()
+    server.use(
+      http.get(`${API_BASE_URL}/employees`, () => okPageJson([])),
+      http.put(`${API_BASE_URL}/admin/users/${USER_ID}`, () =>
+        errJson(409, { code: 'USERS_ROW_VERSION_MISMATCH' }),
+      ),
+    )
+
+    render(<UserDetailPage />, { wrapper: PageWrapper })
+
+    await user.click(await screen.findByRole('button', { name: 'تعديل' }))
+    fireEvent.click(screen.getByText('TEST SUBMIT EDIT'))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    // The conflict is explained for THIS entity, not with the shared fallback text.
+    expect(toast.error).toHaveBeenCalledWith({
+      title: expect.any(String),
+      description:
+        'تغيّرت بيانات هذا المستخدم على الخادم. أعد تحميل تفاصيل المستخدم ثم أعد التعديل.',
+    })
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    // A rejection leaves the dialog open, so the page behind it is inert; close
+    // it before checking that no navigation to the users list happened.
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'إلغاء' }))
+    expect(screen.getByRole('heading', { name: 'تفاصيل المستخدم' })).toBeInTheDocument()
+    expect(screen.queryByText('قائمة المستخدمين')).not.toBeInTheDocument()
+  })
+
+  it('does not offer the edit action to a viewer without admin.user.manage', async () => {
+    permissions.canManage = false
+    seedEnterpriseAssignment()
+    server.use(http.get(`${API_BASE_URL}/employees`, () => okPageJson([])))
+    render(<UserDetailPage />, { wrapper: PageWrapper })
+
+    expect(await screen.findByRole('heading', { name: 'تفاصيل المستخدم' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'تعديل' })).not.toBeInTheDocument()
   })
 })

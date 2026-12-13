@@ -4,6 +4,7 @@ import { useForm, useWatch } from 'react-hook-form'
 
 import { useOrganizationsQuery } from '@/modules/organization/hooks/use-organization-queries'
 import {
+  GOVERNORATES,
   siteFormSchema,
   toSiteFormValues,
   type SiteFormValues,
@@ -37,6 +38,20 @@ const SERVER_ERROR_KEYS = ['organizationId', 'code', 'name', 'location', 'govern
 
 /** Arabic note shown in place of an editable control on the create-only fields. */
 const CREATE_ONLY_NOTE = 'تُحدَّد الجهة المالكة والرمز عند إنشاء الموقع ولا يمكن تعديلهما بعد ذلك.'
+
+/**
+ * The clear item uses Base UI's documented `null` value: a placeholder alone
+ * cannot clear a selection from inside the popup. The explicit items map also
+ * lets the closed trigger resolve Arabic labels (and keeps unknown legacy codes
+ * visible as their raw value until the user chooses one of the options).
+ */
+const GOVERNORATE_ITEMS = [
+  { value: null, label: 'بدون محافظة' },
+  ...GOVERNORATES.map((governorate) => ({
+    value: governorate.code,
+    label: governorate.labelAr,
+  })),
+]
 
 export interface SiteFormDialogProps {
   site: Site | null
@@ -226,12 +241,31 @@ export function SiteFormDialog({
               <FormField
                 control={form.control}
                 name="governorateCode"
-                render={({ field }) => (
+                render={({ field, fieldState }) => (
                   <FormItem>
                     <FormLabel>المحافظة</FormLabel>
-                    <FormControl>
-                      <Input {...field} disabled={isPending} placeholder="مثال: دمشق" />
-                    </FormControl>
+                    <Select
+                      items={GOVERNORATE_ITEMS}
+                      value={field.value === '' ? null : field.value}
+                      disabled={isPending}
+                      onValueChange={(value) => field.onChange(value ?? '')}
+                    >
+                      <FormControl>
+                        <SelectTrigger
+                          aria-label="المحافظة"
+                          aria-invalid={fieldState.invalid || undefined}
+                        >
+                          <SelectValue placeholder="بدون محافظة" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        {GOVERNORATE_ITEMS.map((item) => (
+                          <SelectItem key={item.label} value={item.value}>
+                            {item.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                     <FormMessage />
                   </FormItem>
                 )}

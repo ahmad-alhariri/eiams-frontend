@@ -197,15 +197,11 @@ function OperationalDocumentsReportTableImpl() {
               <ExportButton
                 reportType="documents"
                 requiredPermission="document.view"
-                filters={
-                  warehouseId !== undefined
-                    ? {
-                        ...(dateFromIso !== undefined ? { dateFrom: dateFromIso } : {}),
-                        ...(dateToIso !== undefined ? { dateTo: dateToIso } : {}),
-                        warehouseId,
-                      }
-                    : undefined
-                }
+                filters={{
+                  ...(warehouseId === undefined ? {} : { warehouseId }),
+                  ...(dateFromIso === undefined ? {} : { fromUtc: dateFromIso }),
+                  ...(dateToIso === undefined ? {} : { toUtc: dateToIso }),
+                }}
                 label="تصدير تقرير المستندات التشغيلية"
               />
             </div>

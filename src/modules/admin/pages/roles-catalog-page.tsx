@@ -11,20 +11,19 @@ import { ContentCard } from '@/shared/layout/content-card'
 import { PageHeader } from '@/shared/layout/page-header'
 import { Button } from '@/shared/ui/button'
 import { dataTableFeatures, DataTable } from '@/shared/ui/data-table'
+import { formatNumber } from '@/shared/utils/arabic-numbers'
 import { listRows } from '@/shared/utils/table-data'
-import type { PermissionCatalogEntry, RoleProjection } from '@/modules/admin/types/role.types'
+import {
+  ROLE_SCOPE_TYPE_LABELS_AR,
+  type PermissionCatalogEntry,
+  type RoleProjection,
+} from '@/modules/admin/types/role.types'
 
 const roleColumnHelper = createColumnHelper<typeof dataTableFeatures, RoleProjection>()
 const permissionColumnHelper = createColumnHelper<
   typeof dataTableFeatures,
   PermissionCatalogEntry
 >()
-
-const SCOPE_TYPE_LABELS_AR: Readonly<Record<string, string>> = {
-  Enterprise: 'مستوى المؤسسة',
-  Site: 'موقع',
-  Warehouse: 'مستودع',
-}
 
 const permissionColumns = permissionColumnHelper.columns([
   permissionColumnHelper.accessor('nameAr', {
@@ -80,7 +79,7 @@ function RolesCatalogPage() {
         roleColumnHelper.accessor('permissionCodes', {
           id: 'permissionCount',
           header: 'الصلاحيات',
-          cell: (info) => `${info.getValue().length} صلاحية`,
+          cell: (info) => `${formatNumber(info.getValue().length)} صلاحية`,
         }),
         // The role projection carries no status field; the server has no role
         // status concept. Assignment scope is what actually constrains a role,
@@ -93,7 +92,7 @@ function RolesCatalogPage() {
               ? '—'
               : info
                   .getValue()
-                  .map((scopeType) => SCOPE_TYPE_LABELS_AR[scopeType] ?? scopeType)
+                  .map((scopeType) => ROLE_SCOPE_TYPE_LABELS_AR[scopeType] ?? scopeType)
                   .join('، '),
         }),
         ...(canManage
@@ -127,10 +126,7 @@ function RolesCatalogPage() {
         subtitle="دليل مرجعي للأدوار وصلاحيات النظام المتاحة ضمن نطاق العمل الحالي."
       />
 
-      <ContentCard
-        title="الأدوار"
-        description="تعرض القائمة حالة كل دور وعدد الصلاحيات المسندة إليه."
-      >
+      <ContentCard title="الأدوار" description="تعرض القائمة عدد الصلاحيات المسندة إلى كل دور.">
         <DataTable
           columns={roleColumns}
           data={listRows(rolesQuery.data, rolesQuery.isError)}

@@ -1,7 +1,7 @@
 ﻿import type { ApiPage } from '@/shared/api/api-contracts'
 import type { ApiTransport, RequestContext } from '@/shared/api/api-transport'
 import { withSignal } from '@/shared/api/api-transport'
-import { toWireOneBasedPaginationParams } from '@/shared/api/pagination'
+import { MAX_WIRE_PAGE_SIZE, toWireOneBasedPaginationParams } from '@/shared/api/pagination'
 import { apiTransport } from '@/shared/api/transport'
 
 import type {
@@ -20,6 +20,24 @@ const ASSET_PATH = '/assets/{assetId}'
 const ASSET_CURRENT_STATUS_PATH = '/assets/{assetId}/current-status'
 const ASSET_CUSTODY_TIMELINE_PATH = '/assets/{assetId}/custody-timeline'
 const ASSET_MOVEMENTS_PATH = '/assets/{assetId}/movements'
+
+/**
+ * The most custody-timeline pages one read walks. At the wire maximum that
+ * is a thousand rows of one asset's append-only ledger — bounded like the
+ * custody row scan, and the caller is told via
+ * {@link AssetCustodyTimelineResult.isTruncated} when the cap bit.
+ */
+export const MAX_ASSET_CUSTODY_TIMELINE_PAGES = 10
+
+/** One asset's custody timeline plus the paging facts the ledger page needs. */
+export interface AssetCustodyTimelineResult {
+  readonly items: readonly AssetCustodyTimelineRow[]
+  /** Server-reported total rows, or null when the reply carried no paging. */
+  readonly totalItems: number | null
+  readonly totalPages: number | null
+  /** True when the page cap stopped the read before the last page. */
+  readonly isTruncated: boolean
+}
 
 /**
  * Sends a list query through the ONE shared pagination clamp.
@@ -52,15 +70,16 @@ export interface AssetService {
     context?: RequestContext,
   ) => Promise<AssetCurrentStatusInfo>
   /**
-   * Full custody timeline for one asset (active + historical rows), served by
-   * `GET /api/v1/assets/{assetId}/custody-timeline` as a paged envelope; the
-   * first page is requested at the server's maximum page size so the ledger
-   * shows the whole history of one asset in one read.
+   * Custody timeline for one asset (active + historical rows), served by
+   * `GET /api/v1/assets/{assetId}/custody-timeline` as a paged envelope.
+   * Pages are walked at the server's maximum page size up to
+   * {@link MAX_ASSET_CUSTODY_TIMELINE_PAGES}; `isTruncated` says whether the
+   * cap stopped the read, so no caller claims completeness it did not fetch.
    */
   getAssetCustodyTimeline: (
     assetId: string,
     context?: RequestContext,
-  ) => Promise<readonly AssetCustodyTimelineRow[]>
+  ) => Promise<AssetCustodyTimelineResult>
   listAssetMovements: (
     assetId: string,
     query: ListAssetMovementsQuery,
@@ -101,12 +120,35 @@ export function createAssetService(transport: ApiTransport): AssetService {
       })
     },
     async getAssetCustodyTimeline(assetId, context) {
-      return transport.request<readonly AssetCustodyTimelineRow[]>({
-        path: pathWithId(ASSET_CUSTODY_TIMELINE_PATH, '{assetId}', assetId),
-        method: 'GET',
-        query: { page: 1, pageSize: 100 },
-        ...withSignal(context),
-      })
+      const items: AssetCustodyTimelineRow[] = []
+      let totalItems: number | null = null
+      let totalPages: number | null = null
+      let isTruncated = false
+
+      for (let pageNumber = 1; pageNumber <= MAX_ASSET_CUSTODY_TIMELINE_PAGES; pageNumber += 1) {
+        const page = await transport.requestPage<AssetCustodyTimelineRow>({
+          path: pathWithId(ASSET_CUSTODY_TIMELINE_PATH, '{assetId}', assetId),
+          method: 'GET',
+          query: toWireOneBasedPaginationParams({
+            page: pageNumber,
+            pageSize: MAX_WIRE_PAGE_SIZE,
+          }),
+          ...withSignal(context),
+        })
+        items.push(...page.items)
+        totalItems = page.totalItems
+        totalPages = page.totalPages
+
+        if (page.items.length === 0) break
+        // No paging projection: one page is all the reply can vouch for.
+        if (totalPages === null) break
+        if (pageNumber >= totalPages) break
+        if (pageNumber === MAX_ASSET_CUSTODY_TIMELINE_PAGES) {
+          isTruncated = true
+        }
+      }
+
+      return { items, totalItems, totalPages, isTruncated }
     },
     async listAssetMovements(assetId, query, context) {
       return transport.requestPage<AssetMovement>({

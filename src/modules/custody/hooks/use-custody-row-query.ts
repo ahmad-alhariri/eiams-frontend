@@ -9,12 +9,37 @@ import { MAX_WIRE_PAGE_SIZE } from '@/shared/api/pagination'
 import { OPERATIONAL_STALE_TIME } from '@/shared/services/query.client'
 
 /**
+ * The most list pages the detail-row scan walks before giving up. Ten pages
+ * at the wire maximum is a thousand rows; scanning past that turned a
+ * missing row into dozens of sequential requests (or an endless loop when
+ * the server stopped reporting `totalPages`).
+ */
+export const MAX_CUSTODY_ROW_SCAN_PAGES = 10
+
+/** Specific Arabic failure when the list carries no paging information. */
+export const CUSTODY_ROW_SCAN_NO_PAGINATION_MESSAGE_AR =
+  'تعذّر تحديد موقع هذه العهدة: لم تُرجع القائمة معلومات الصفحات. حاول مرة أخرى لاحقاً.'
+
+/** Specific Arabic failure when the bounded scan did not reach the row. */
+export const CUSTODY_ROW_SCAN_LIMIT_MESSAGE_AR =
+  'تعذّر تحديد موقع هذه العهدة ضمن الصفحات الأولى من القائمة. حاول مرة أخرى لاحقاً.'
+
+/** The two scan-failure messages, for the detail page to surface verbatim. */
+export const CUSTODY_ROW_SCAN_FAILURE_MESSAGES_AR: readonly string[] = [
+  CUSTODY_ROW_SCAN_NO_PAGINATION_MESSAGE_AR,
+  CUSTODY_ROW_SCAN_LIMIT_MESSAGE_AR,
+]
+
+/**
  * Single custody row fetch for the detail page (e19-t04). The contract has no
  * `GET /custodies/{id}` and no `custodyId` filter, so the row is resolved
  * client-side from the scoped list: a BOUNDED page scan over the ONE-based
  * `GET /custodies` pages, because the row can sit on ANY page of the list —
- * the scan stops at the first hit or when the server's `totalPages` is
- * exhausted. Replaced by a dedicated endpoint when the backend admits one.
+ * the scan stops at the first hit, at the last page, or at
+ * {@link MAX_CUSTODY_ROW_SCAN_PAGES}. When the server reports no
+ * `totalPages` the scan cannot know whether more pages exist, so it fails
+ * with a specific Arabic message instead of walking forever. Replaced by a
+ * dedicated endpoint when the backend admits one.
  *
  * The scan is ASSET-SCOPED (PRD 12.8): the detail page renders Asset-subject
  * rows only, so a TrackedUnit / MaterialQuantity custody id is NOT resolvable
@@ -39,8 +64,7 @@ export function useCustodyRowQuery(custodyId: string | undefined) {
       // The wire values are built by the shared pagination helper inside the
       // service (`page` is ONE-based, `pageSize` is clamped to the backend's
       // maximum); this only walks the pages.
-      let pageNumber = 1
-      for (;;) {
+      for (let pageNumber = 1; pageNumber <= MAX_CUSTODY_ROW_SCAN_PAGES; pageNumber += 1) {
         const page = await custodyService.listCustodies(
           {
             page: pageNumber,
@@ -53,11 +77,17 @@ export function useCustodyRowQuery(custodyId: string | undefined) {
         if (found !== undefined) {
           return found
         }
-        if (page.totalPages !== null && pageNumber >= page.totalPages) {
+        if (page.items.length === 0) {
           return null
         }
-        pageNumber += 1
+        if (page.totalPages === null) {
+          throw new Error(CUSTODY_ROW_SCAN_NO_PAGINATION_MESSAGE_AR)
+        }
+        if (pageNumber >= page.totalPages) {
+          return null
+        }
       }
+      throw new Error(CUSTODY_ROW_SCAN_LIMIT_MESSAGE_AR)
     },
     enabled: scope.activeScopeCacheKey !== undefined && custodyId !== undefined,
     staleTime: OPERATIONAL_STALE_TIME,

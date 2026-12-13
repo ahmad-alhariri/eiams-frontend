@@ -14,6 +14,50 @@ const NAME_TOO_LONG_MESSAGE = 'اسم الموقع يجب ألّا يتجاوز 
 const LOCATION_TOO_LONG_MESSAGE = 'العنوان يجب ألّا يتجاوز 300 محرف.'
 const GOVERNORATE_TOO_LONG_MESSAGE = 'المحافظة يجب ألّا تتجاوز 20 محرفاً.'
 const GOVERNORATE_FORMAT_MESSAGE = 'رمز المحافظة يجب أن يحتوي على حروف أو أرقام أو _ أو - فقط.'
+const GOVERNORATE_UNSUPPORTED_MESSAGE = 'رمز المحافظة غير معتمد.'
+
+/**
+ * The approved Syrian governorate vocabulary for this UI: the ASCII code is the
+ * value stored on the wire (`governorateCode`), the Arabic label is what users
+ * see. This is a frontend-only restriction — the backend still accepts any
+ * backend-shaped code — so no contract, migration or backend file changes.
+ */
+export const GOVERNORATES = [
+  { code: 'DAM', labelAr: 'دمشق' },
+  { code: 'RDAM', labelAr: 'ريف دمشق' },
+  { code: 'ALP', labelAr: 'حلب' },
+  { code: 'HOM', labelAr: 'حمص' },
+  { code: 'HAM', labelAr: 'حماة' },
+  { code: 'LTK', labelAr: 'اللاذقية' },
+  { code: 'TAR', labelAr: 'طرطوس' },
+  { code: 'IDL', labelAr: 'إدلب' },
+  { code: 'HAS', labelAr: 'الحسكة' },
+  { code: 'DEZ', labelAr: 'دير الزور' },
+  { code: 'RAQ', labelAr: 'الرقة' },
+  { code: 'DAR', labelAr: 'درعا' },
+  { code: 'SUW', labelAr: 'السويداء' },
+  { code: 'QUN', labelAr: 'القنيطرة' },
+] as const
+
+export type GovernorateCode = (typeof GOVERNORATES)[number]['code']
+
+const GOVERNORATE_CODES: ReadonlySet<string> = new Set<string>(
+  GOVERNORATES.map((governorate) => governorate.code),
+)
+
+export function isGovernorateCode(value: string | null | undefined): value is GovernorateCode {
+  return value != null && GOVERNORATE_CODES.has(value)
+}
+
+/**
+ * Arabic label for a known governorate code. An unknown or legacy code is
+ * returned unchanged so existing data is never hidden; a blank code has no
+ * label and the caller renders its own empty-state marker.
+ */
+export function governorateLabelAr(code: string | null | undefined): string | null {
+  if (code == null || code.trim() === '') return null
+  return GOVERNORATES.find((governorate) => governorate.code === code)?.labelAr ?? code
+}
 
 /**
  * One form shape for both site operations, with the create-only fields required
@@ -48,6 +92,14 @@ export function siteFormSchema(isCreate: boolean) {
       .trim()
       .max(20, GOVERNORATE_TOO_LONG_MESSAGE)
       .refine((value) => value === '' || /^[A-Za-z0-9_-]+$/.test(value), GOVERNORATE_FORMAT_MESSAGE)
+      // Still backend-shaped (blank stays legal), but this UI only offers the
+      // approved governorates, so a legacy/unknown code cannot be saved here.
+      // `Set.has` (not the exported type guard) keeps the inferred form type a
+      // plain string so the wire mapping still accepts legacy server values.
+      .refine(
+        (value) => value === '' || GOVERNORATE_CODES.has(value),
+        GOVERNORATE_UNSUPPORTED_MESSAGE,
+      )
       .optional(),
   })
 }

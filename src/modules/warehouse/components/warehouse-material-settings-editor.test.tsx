@@ -179,7 +179,7 @@ describe('WarehouseMaterialSettingsEditor', () => {
     const { onOpenChange } = renderEditor({ settings: [], setting: null })
 
     fireEvent.input(materialPicker(), { target: { value: 'حبر' } })
-    fireEvent.click(await screen.findByRole('option', { name: 'حبر أسود' }))
+    fireEvent.click(await screen.findByRole('option', { name: /^حبر أسود/ }))
 
     await userEvent.type(screen.getByLabelText('الحد الأدنى'), '2')
     await userEvent.type(screen.getByLabelText('الحد الأعلى'), '10')
@@ -256,7 +256,7 @@ describe('WarehouseMaterialSettingsEditor', () => {
     renderEditor({ settings: [], setting: null })
 
     fireEvent.input(materialPicker(), { target: { value: 'حاسوب' } })
-    fireEvent.click(await screen.findByRole('option', { name: 'حاسوب مكتبي' }))
+    fireEvent.click(await screen.findByRole('option', { name: /^حاسوب مكتبي/ }))
 
     await userEvent.type(screen.getByLabelText('الحد الأدنى'), '10')
     await userEvent.type(screen.getByLabelText('الحد الأعلى'), '5')
@@ -289,7 +289,7 @@ describe('WarehouseMaterialSettingsEditor', () => {
     fireEvent.input(materialPicker(), { target: { value: 'حبر' } })
 
     await waitFor(() => {
-      expect(screen.queryByRole('option', { name: 'حبر أسود' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('option', { name: /^حبر أسود/ })).not.toBeInTheDocument()
     })
     expect(createCapture.requestCount).toBe(0)
   })

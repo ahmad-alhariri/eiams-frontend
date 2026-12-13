@@ -19,10 +19,11 @@ import { useServerPagination } from '@/shared/hooks/use-server-pagination'
 import { ContentCard } from '@/shared/layout/content-card'
 import { PageHeader } from '@/shared/layout/page-header'
 import { AsyncSelect } from '@/shared/ui/async-select'
+import { buttonVariants } from '@/shared/ui/button'
 import { dataTableFeatures } from '@/shared/ui/data-table'
 import { DataTableServer } from '@/shared/ui/data-table-server'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
-import { formatDateTime } from '@/shared/utils/format'
+import { formatDateTime, formatNumber } from '@/shared/utils/format'
 
 /**
  * Adjustments list (e21-t02): every manager-owned adjustment document in the
@@ -125,13 +126,15 @@ export default function AdjustmentsListPage() {
         columnHelper.accessor((row) => row.lineCount, {
           id: 'lineCount',
           header: 'عدد البنود',
-          cell: ({ getValue }) => <span dir="ltr">{getValue()}</span>,
+          cell: ({ getValue }) => <span dir="ltr">{formatNumber(getValue())}</span>,
         }),
         columnHelper.accessor('totalDifference', {
           id: 'totalDifference',
           header: 'إجمالي الفرق',
           cell: ({ getValue }) => (
-            <span dir="ltr">{getValue() > 0 ? `+${getValue()}` : getValue()}</span>
+            <span dir="ltr">
+              {getValue() > 0 ? `+${formatNumber(getValue())}` : formatNumber(getValue())}
+            </span>
           ),
         }),
         columnHelper.accessor('reason', {
@@ -162,17 +165,14 @@ export default function AdjustmentsListPage() {
             <div className="flex flex-wrap items-center gap-3">
               {canCreateDisposal ? (
                 <Link
-                  className="rounded-md border border-border px-4 py-2 text-sm font-medium text-foreground"
+                  className={buttonVariants({ variant: 'outline' })}
                   to={ROUTE_PATHS.assetDisposalNew}
                 >
                   سند إعدام أصل
                 </Link>
               ) : null}
               {canCreateAdjustment ? (
-                <Link
-                  className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
-                  to={ROUTE_PATHS.adjustmentNew}
-                >
+                <Link className={buttonVariants()} to={ROUTE_PATHS.adjustmentNew}>
                   سند تسوية جديد
                 </Link>
               ) : null}
@@ -247,7 +247,7 @@ export default function AdjustmentsListPage() {
           emptyTitle="لا توجد سندات تسوية"
           emptyDescription={
             canCreateAdjustment
-              ? 'ابدأ بإنشاء سند تسوية جديد من زر الإضافة.'
+              ? 'ابدأ بإنشاء سند تسوية جديد من زر «سند تسوية جديد».'
               : 'لم يتم العثور على سندات تسوية.'
           }
           page={pagination.page}

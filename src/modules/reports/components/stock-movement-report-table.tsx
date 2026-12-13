@@ -211,6 +211,7 @@ function StockMovementReportTableImpl() {
                 value={materialId ?? null}
                 onValueChange={handleMaterialChange}
                 loadOptions={materialSelector.loadOptions}
+                minQueryLength={0}
                 disabled={!materialSelector.scopeReady}
                 placeholder="تصفية حسب المادة..."
                 inputProps={{ 'aria-label': 'تصفية حسب المادة' }}
@@ -263,15 +264,13 @@ function StockMovementReportTableImpl() {
               <ExportButton
                 reportType="movements"
                 requiredPermission="inventory.view"
-                filters={
-                  warehouseId !== undefined
-                    ? {
-                        ...(dateFromIso !== undefined ? { dateFrom: dateFromIso } : {}),
-                        ...(dateToIso !== undefined ? { dateTo: dateToIso } : {}),
-                        warehouseId,
-                      }
-                    : undefined
-                }
+                filters={{
+                  ...(warehouseId === undefined ? {} : { warehouseId }),
+                  ...(materialId === undefined ? {} : { materialId }),
+                  ...(movementType === undefined ? {} : { movementType }),
+                  ...(dateFromIso === undefined ? {} : { fromUtc: dateFromIso }),
+                  ...(dateToIso === undefined ? {} : { toUtc: dateToIso }),
+                }}
                 label="تصدير تقرير حركات المخزون"
               />
             </div>

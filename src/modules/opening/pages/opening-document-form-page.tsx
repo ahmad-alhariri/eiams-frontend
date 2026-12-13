@@ -1,9 +1,9 @@
 ﻿import { zodResolver } from '@hookform/resolvers/zod'
 import dayjs from 'dayjs'
-import { useCallback, useState, type FormEvent } from 'react'
+import { useCallback, useRef, useState, type FormEvent } from 'react'
 import type { DeepPartial, Resolver } from 'react-hook-form'
 import { FormProvider, useForm, useWatch } from 'react-hook-form'
-import { useNavigate } from 'react-router'
+import { Link, useBlocker, useNavigate } from 'react-router'
 import { z } from 'zod'
 
 import { ROUTE_METADATA, ROUTE_PATHS } from '@/config/routes'
@@ -39,11 +39,16 @@ import {
 } from '@/shared/documents/schemas/document-lines.schemas'
 import {
   documentDraftMutationError,
+  DraftPaperReferenceError,
+  DRAFT_PAPER_REFERENCE_FAILURE_AR,
   useCompleteDraftMutation,
+  useRetryPaperReferenceMutation,
 } from '@/shared/documents/use-document-draft-mutations'
 import { PageHeader } from '@/shared/layout/page-header'
 import { Button } from '@/shared/ui/button'
+import { ConfirmDialog } from '@/shared/ui/confirm-dialog'
 import { DatePicker } from '@/shared/ui/date-picker'
+import { toast } from '@/shared/ui/toast-manager'
 import { FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/shared/forms/form'
 
 /**
@@ -59,7 +64,11 @@ import { FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/shar
 // tightens the shared `quantityLineSchema`; the shared schema stays as-is for
 // Receiving/Issue/Transfer.
 const openingQuantityLineSchema = quantityLineSchema.extend({
-  openingType: z.enum(['Initial', 'Correction'], 'يجب اختيار نوع الافتتاحية لكل بند.'),
+  // D-OPEN-02: Correction is superseded and rejected by the domain at submit
+  // and post (`OpeningDocumentErrors.CorrectionRequiresAdjustment`), so a new
+  // line can only be Initial. Historical Correction lines on existing documents
+  // still render their Arabic label read-only elsewhere.
+  openingType: z.enum(['Initial'], 'يجب اختيار نوع الافتتاحية لكل بند.'),
   baseQuantity: z
     .number()
     .refine((value) => Number.isFinite(value) && value > 0, {
@@ -96,6 +105,12 @@ const DEFAULT_VALUES: DeepPartial<OpeningDocumentFormValues> = {
 }
 
 type OpeningCapabilityGate = QuantityLineCapabilityGate | AssetLineCapabilityGate
+
+const DISCARD_CHANGES_TITLE_AR = 'إلغاء التغييرات غير المحفوظة'
+const DISCARD_CHANGES_MESSAGE_AR =
+  'لديك تغييرات غير محفوظة في هذا السند. سيؤدي الإلغاء إلى فقدان جميع البيانات التي أدخلتها. هل تريد المتابعة؟'
+const CONFIRM_DISCARD_LABEL_AR = 'تأكيد الإلغاء'
+const KEEP_EDITING_LABEL_AR = 'متابعة التحرير'
 
 function retainEquivalentCapabilityGate<T extends OpeningCapabilityGate>(
   currentGate: T,
@@ -166,20 +181,46 @@ export default function OpeningDocumentFormPage() {
   const form = useForm<OpeningDocumentFormValues>({
     resolver: zodResolver(openingDocumentFormSchema) as Resolver<OpeningDocumentFormValues>,
     defaultValues: DEFAULT_VALUES,
+    mode: 'onChange',
   })
   const capabilityGate = combineCapabilityGates(quantityCapabilityGate, assetCapabilityGate)
   const isCapabilityUnverified = capabilityGate.status !== 'ready'
   const isSaving = form.formState.isSubmitting || createMutation.isPending
   const warehouseSelector = useScopedWarehouseSelector()
+  // One guard governs every in-app exit: the Cancel button's navigate and any
+  // other route change (sidebar, breadcrumb, back) while the draft is dirty.
+  // `skipBlockRef` lets a successful save navigate to the detail page without
+  // being intercepted by the unsaved-changes confirmation.
+  const isDirty = form.formState.isDirty
+  const skipBlockRef = useRef(false)
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      !skipBlockRef.current && isDirty && currentLocation.pathname !== nextLocation.pathname,
+  )
+  // A rejected paper-reference write is a PARTIAL failure: the draft already
+  // exists. Keep its id for the recovery surface instead of collapsing it into
+  // the generic "nothing was saved" banner.
+  const paperReferenceFailure =
+    createMutation.error instanceof DraftPaperReferenceError ? createMutation.error : null
+  const retryPaperReference = useRetryPaperReferenceMutation(
+    paperReferenceFailure?.createdDocument.id ?? null,
+  )
   const submitErrorMessage =
-    createMutation.error === null ? null : documentDraftMutationError(createMutation.error)
+    createMutation.error === null || paperReferenceFailure !== null
+      ? null
+      : documentDraftMutationError(createMutation.error)
+  const retryErrorMessage =
+    retryPaperReference.error === null
+      ? null
+      : documentDraftMutationError(retryPaperReference.error)
   const headerWarehouseId = useWatch({ control: form.control, name: 'header.warehouseId' })
+  const hasSelectedWarehouse = headerWarehouseId !== undefined && headerWarehouseId !== ''
   // D-OPEN-02: the per-warehouse initialization badge sits above the form so the
   // user knows whether the warehouse is already initialized before they fill
   // out the form. The query is 30 s stale (operational data) and is
   // invalidated on a successful post via the mutation's onSuccess below.
   const initializationQuery = useWarehouseInitializationStateQuery(
-    headerWarehouseId !== undefined && headerWarehouseId !== '' ? headerWarehouseId : undefined,
+    hasSelectedWarehouse ? headerWarehouseId : undefined,
   )
   // The badge reports the state; this decides whether the action is allowed.
   // Keeping the two apart is deliberate — the badge is presentation, the gate
@@ -187,7 +228,13 @@ export default function OpeningDocumentFormPage() {
   const initializationStatus = initializationQuery.data?.status
   const isAlreadyInitialized = blocksNewOpeningDocument(initializationStatus)
   const initializationBlockMessageAr = openingInitializationBlockMessageAr(initializationStatus)
-  const saveDisabled = isSaving || isCapabilityUnverified || isAlreadyInitialized
+  // Fail closed: while a warehouse is selected and its initialization state has
+  // not been read successfully, saving could create a forbidden second Opening
+  // document. A disabled query is not an error (TanStack reports isLoading
+  // false), so the gate keys on `isSuccess`, not `isLoading`.
+  const initializationStateUnknown = hasSelectedWarehouse && !initializationQuery.isSuccess
+  const saveDisabled =
+    isSaving || isCapabilityUnverified || isAlreadyInitialized || initializationStateUnknown
   const onQuantityCapabilityGateChange = useCallback((nextGate: QuantityLineCapabilityGate) => {
     setQuantityCapabilityGate((currentGate) =>
       retainEquivalentCapabilityGate(currentGate, nextGate),
@@ -197,9 +244,33 @@ export default function OpeningDocumentFormPage() {
     setAssetCapabilityGate((currentGate) => retainEquivalentCapabilityGate(currentGate, nextGate))
   }, [])
 
+  const goToCreatedDraft = (documentId: string) => {
+    // The form is still dirty; the save/recovery owns this navigation.
+    skipBlockRef.current = true
+    navigate(ROUTE_PATHS.documentOpeningDetail.replace(':documentId', documentId))
+  }
+
+  const onRetryPaperReference = async () => {
+    if (paperReferenceFailure === null) return
+    try {
+      // Only the paper pair is rewritten — `complete-draft` is never repeated.
+      await retryPaperReference.mutateAsync(paperReferenceFailure.paperReference)
+      createMutation.reset()
+      toast.success({ title: 'تم حفظ الرقم الورقي.' })
+      goToCreatedDraft(paperReferenceFailure.createdDocument.id)
+    } catch {
+      // `retryPaperReference.error` renders the Arabic failure inline.
+    }
+  }
+
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (capabilityGate.status !== 'ready') {
+      return
+    }
+    // Fail closed: a selected warehouse whose initialization state could not be
+    // read must not reach the create endpoint.
+    if (initializationStateUnknown) {
       return
     }
     // Defence in depth: `saveDisabled` already hides the button, but a
@@ -216,7 +287,7 @@ export default function OpeningDocumentFormPage() {
       return
     }
     form.clearErrors('lines')
-    void form.handleSubmit((values) => {
+    void form.handleSubmit(async (values) => {
       const request = buildCompleteDraftRequest<'Opening'>({
         documentType: 'Opening',
         header: values.header,
@@ -229,22 +300,35 @@ export default function OpeningDocumentFormPage() {
         // and no separate endpoint exists to fix an Opening draft up afterwards.
         petals: { openingAsOfDate: values.header.openingAsOfDate },
       })
-      createMutation.mutate(
-        {
-          request,
-          paperReference: {
-            paperDocumentNumber: values.header.paperDocumentNumber,
-            paperDocumentYear: values.header.paperDocumentYear,
+      try {
+        // `mutate` would be fire-and-forget: `handleSubmit` would settle — and
+        // `isSubmitting` would turn false, re-enabling Save — before the create
+        // request finishes, so a rapid second click could send a second create.
+        // Awaiting `mutateAsync` keeps the guard active until the mutation
+        // settles. The rejection is consumed here to avoid an unhandled promise
+        // rejection; the mutation's error state still drives the recovery UI.
+        await createMutation.mutateAsync(
+          {
+            request,
+            paperReference: {
+              paperDocumentNumber: values.header.paperDocumentNumber,
+              paperDocumentYear: values.header.paperDocumentYear,
+            },
           },
-        },
-        {
-          onSuccess: (document) => {
-            // D-OPEN-02: the next mount of the badge's consumer (detail
-            // page) re-reads the initialization state; navigation is enough.
-            navigate(ROUTE_PATHS.documentOpeningDetail.replace(':documentId', document.id))
+          {
+            onSuccess: (document) => {
+              toast.success({ title: 'تم إنشاء سند الافتتاح.' })
+              // D-OPEN-02: the next mount of the badge's consumer (detail
+              // page) re-reads the initialization state; navigation is enough.
+              // The save owns this navigation, so clear the dirty-form guard.
+              skipBlockRef.current = true
+              navigate(ROUTE_PATHS.documentOpeningDetail.replace(':documentId', document.id))
+            },
           },
-        },
-      )
+        )
+      } catch {
+        // Error feedback is rendered from `createMutation.error`.
+      }
     })(event)
   }
 
@@ -276,8 +360,13 @@ export default function OpeningDocumentFormPage() {
                 سياسة الرصيد الافتتاحي
               </h2>
               <WarehouseInitializationBadge
-                status={initializationQuery.data?.status}
+                status={initializationStatus}
                 asOfDate={initializationQuery.data?.asOfDate}
+                isLoading={hasSelectedWarehouse && initializationQuery.isLoading}
+                isError={hasSelectedWarehouse && initializationQuery.isError}
+                onRetry={() => {
+                  void initializationQuery.refetch()
+                }}
               />
             </div>
             <p className="text-muted-foreground">
@@ -347,11 +436,47 @@ export default function OpeningDocumentFormPage() {
               <p>{capabilityGate.messageAr}</p>
               {capabilityGate.reason === 'opening_capability_not_granted' ? (
                 <p className="mt-1 text-xs">
-                  <a href={ROUTE_PATHS.warehouses ?? '#'} className="underline">
+                  <Link to={ROUTE_PATHS.warehouses} className="underline">
                     إدارة المستودعات
-                  </a>{' '}
+                  </Link>{' '}
                   لمنح قدرة "الفتح" لهذا المجال.
                 </p>
+              ) : null}
+            </div>
+          ) : null}
+          {paperReferenceFailure !== null ? (
+            <div
+              data-slot="draft-paper-reference-recovery"
+              role="alert"
+              className="grid gap-2 rounded-md border border-border bg-muted p-4 text-sm"
+            >
+              <p className="font-medium text-foreground">{DRAFT_PAPER_REFERENCE_FAILURE_AR}</p>
+              <p className="text-muted-foreground">
+                رقم المسودة: {paperReferenceFailure.createdDocument.id}
+              </p>
+              <p className="text-muted-foreground">
+                {documentDraftMutationError(paperReferenceFailure.originalError)}
+              </p>
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  type="button"
+                  onClick={() => goToCreatedDraft(paperReferenceFailure.createdDocument.id)}
+                >
+                  عرض المسودة
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={retryPaperReference.isPending}
+                  onClick={() => void onRetryPaperReference()}
+                >
+                  {retryPaperReference.isPending
+                    ? 'جارٍ حفظ الرقم الورقي...'
+                    : 'إعادة حفظ الرقم الورقي'}
+                </Button>
+              </div>
+              {retryErrorMessage !== null ? (
+                <p className="text-destructive">{retryErrorMessage}</p>
               ) : null}
             </div>
           ) : null}
@@ -385,6 +510,19 @@ export default function OpeningDocumentFormPage() {
           </div>
         </form>
       </FormProvider>
+      <ConfirmDialog
+        open={blocker.state === 'blocked'}
+        title={DISCARD_CHANGES_TITLE_AR}
+        message={DISCARD_CHANGES_MESSAGE_AR}
+        confirmLabel={CONFIRM_DISCARD_LABEL_AR}
+        cancelLabel={KEEP_EDITING_LABEL_AR}
+        onOpenChange={(open) => {
+          if (!open && blocker.state === 'blocked') blocker.reset()
+        }}
+        onConfirm={() => {
+          if (blocker.state === 'blocked') blocker.proceed()
+        }}
+      />
     </div>
   )
 }

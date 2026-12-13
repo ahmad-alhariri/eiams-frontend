@@ -22,7 +22,7 @@ import type { SessionResponse } from '@/modules/auth/types/session.types'
 import { createCrossModuleScenario } from '@/test/msw/cross-module-scenarios'
 import { createSessionUser, createSessionRole, createSessionScope } from '@/test/msw/factories'
 import { wireDocumentDetails, wireDocumentHistory } from '@/test/msw/document-wire-fixtures'
-import { apiJson, okPageJson } from '@/test/msw/envelope'
+import { apiJson, okJson, okPageJson } from '@/test/msw/envelope'
 import { toWirePolicy } from '@/test/msw/warehouse-document-handlers'
 import { server } from '@/test/msw/server'
 
@@ -87,10 +87,10 @@ describe('atomic transfer propagation', () => {
     expect(transferHeading.closest('[dir="rtl"]')).not.toBeNull()
     expect(screen.getAllByText('مرحّل').length).toBeGreaterThan(0)
     expect(screen.getByText(scenario.warehouses.source.name)).toBeInTheDocument()
-    // The transfer petal carries the destination as an id only — the live
-    // `TransferInfoResponse` has no display reference for it — so the journey
-    // asserts the id the page renders instead of a name the server never sent.
-    expect(screen.getByText(scenario.warehouses.destination.id)).toBeInTheDocument()
+    // The transfer petal carries the destination as an id only; the page
+    // resolves it through the warehouse read and deliberately never renders
+    // the raw UUID. Assert the resolved name instead.
+    expect(await screen.findByText(scenario.warehouses.destination.name)).toBeInTheDocument()
     expect(screen.getByText('تغذية فرع حمص بالورق')).toBeInTheDocument()
     expect(screen.getByText('سند-نقل-موقّع.pdf')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /ترحيل|عكس|رفض/ })).not.toBeInTheDocument()
@@ -378,6 +378,18 @@ function registerScenarioHandlers(
     http.get(`${environment.apiBaseUrl}/warehouse-documents/${transfer.documentId}/policy`, () =>
       apiJson(toWirePolicy(transfer)),
     ),
+    // The transfer petal resolves the destination id through the warehouse
+    // single-read; serve it so the journey sees the real name, not a fallback.
+    http.get(`${environment.apiBaseUrl}/warehouses/:warehouseId`, ({ params }) => {
+      const warehouse = [scenario.warehouses.source, scenario.warehouses.destination].find(
+        (candidate) => candidate.id === params['warehouseId'],
+      )
+      // `okJson`, not `apiJson`: a Warehouse carries a business `code`
+      // property, which `apiJson`'s shape heuristic misclassifies as a
+      // ProblemDetails error body (see envelope.ts) — the page then correctly
+      // fell back to "مستودع غير معروف" and the resolved name never appeared.
+      return warehouse === undefined ? new HttpResponse(null, { status: 404 }) : okJson(warehouse)
+    }),
     http.get(`${environment.apiBaseUrl}/inventory/movements`, ({ request }) => {
       movementListQueries.push(Object.fromEntries(new URL(request.url).searchParams))
       return okPageJson(movements, { page: 1, pageSize: 10 })
@@ -447,9 +459,16 @@ async function expectMovementDetail(
   expect(screen.getByText(movementTypeLabel)).toBeInTheDocument()
   expect(screen.getByText(formattedDelta)).toBeInTheDocument()
   expect(screen.getByText(movement.documentReferenceNumber)).toBeInTheDocument()
-  expect(screen.getByText(movement.documentId)).toBeInTheDocument()
-  expect(screen.getByText(movement.lineId)).toBeInTheDocument()
-  expect(screen.getByText(movement.id)).toBeInTheDocument()
+  // The movement detail page never prints raw document/line/movement GUIDs
+  // (see stock-movement-detail-page.tsx); the document id is carried only by
+  // the transfer-document link href, for both transfer legs.
+  expect(screen.getByRole('link', { name: 'عرض المستند' })).toHaveAttribute(
+    'href',
+    ROUTE_PATHS.documentTransferDetail.replace(':documentId', movement.documentId),
+  )
+  expect(screen.queryByText(movement.documentId)).not.toBeInTheDocument()
+  expect(screen.queryByText(movement.lineId)).not.toBeInTheDocument()
+  expect(screen.queryByText(movement.id)).not.toBeInTheDocument()
 }
 
 async function expectBalanceDetail(balance: InventoryBalance, formattedQuantity: string) {

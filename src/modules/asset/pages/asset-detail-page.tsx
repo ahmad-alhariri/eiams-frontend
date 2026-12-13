@@ -10,6 +10,7 @@ import {
   useAssetQuery,
 } from '@/modules/asset/hooks/use-asset-queries'
 import type { AssetDetails } from '@/modules/asset/types/asset.types'
+import { formatCustodyHolder } from '@/modules/custody/utils/custody-holder-display'
 import { ROUTE_METADATA } from '@/config/routes'
 import { ErrorState } from '@/shared/feedback/error-state'
 import { LoadingSpinner } from '@/shared/feedback/loading-spinner'
@@ -145,6 +146,7 @@ function SpineFields({ asset }: { asset: AssetDetails }) {
 function CurrentStatusSection({ assetId }: { assetId: string }) {
   const statusQuery = useAssetCurrentStatusQuery(assetId)
   const status = statusQuery.data
+  const currentHolder = formatCustodyHolder(status)
 
   return (
     <ContentCard
@@ -170,12 +172,16 @@ function CurrentStatusSection({ assetId }: { assetId: string }) {
         />
       ) : (
         <dl className="grid gap-x-8 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
-          <DetailField label="الحائز" ltr>
+          <DetailField label="الحائز">
             {/* The live projection carries the holder TYPE and ID only — no
-                display name — so the typed pair is what can be shown. */}
-            {status.holderType === null || status.holderId === null
-              ? '—'
-              : `${status.holderType}/${status.holderId}`}
+                display name — so the shared presenter shows the Arabic type
+                with a shortened identifier (full value only in `title`). */}
+            <span title={currentHolder.title}>
+              {currentHolder.label}
+              {currentHolder.secondary !== undefined ? (
+                <span className="text-muted-foreground"> — {currentHolder.secondary}</span>
+              ) : null}
+            </span>
           </DetailField>
           <DetailField label="نوع الحفظ">
             {status.custodyKind === null
@@ -200,7 +206,7 @@ function CurrentStatusSection({ assetId }: { assetId: string }) {
 
 function CustodySection({ assetId }: { assetId: string }) {
   const custodyQuery = useAssetCustodyTimelineQuery(assetId)
-  const timeline = custodyQuery.data ?? []
+  const timeline = custodyQuery.data?.items ?? []
 
   return (
     <ContentCard
@@ -234,33 +240,37 @@ function CustodySection({ assetId }: { assetId: string }) {
         <p className="text-sm text-muted-foreground">لا توجد عهدة مسجّلة لهذا الأصل.</p>
       ) : (
         <ol className="grid gap-3">
-          {timeline.map((entry) => (
-            <li
-              key={entry.custodyId}
-              className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border p-3"
-            >
-              {/* Live row has the status enum — Active | Closed — so the badge accepts it. */}
-              <StatusBadge entity="custody" status={entry.status} />
-              <span className="text-sm font-medium text-foreground">
-                {entry.custodyKind === 'Personal' ? 'حفظ شخصي' : 'حفظ تشغيلي'}
-              </span>
-              <span className="text-sm text-muted-foreground" dir="ltr">
-                الحائز: {entry.holderType}/{entry.holderId}
-              </span>
-              <span className="text-xs text-muted-foreground" dir="ltr">
-                {formatDateTime(entry.fromUtc)}
-              </span>
-              {/* e24-t08: a closed custody row's end time is the only record of
-                  when the asset came back. The custody timeline page already
-                  shows it; omitting it here made the two surfaces of the same
-                  append-only data disagree. */}
-              {entry.status === 'Closed' && entry.toUtc ? (
-                <span className="text-xs text-muted-foreground">
-                  نهاية العهدة: <span dir="ltr">{formatDateTime(entry.toUtc)}</span>
+          {timeline.map((entry) => {
+            const holder = formatCustodyHolder(entry)
+            return (
+              <li
+                key={entry.custodyId}
+                className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border p-3"
+              >
+                {/* Live row has the status enum — Active | Closed — so the badge accepts it. */}
+                <StatusBadge entity="custody" status={entry.status} />
+                <span className="text-sm font-medium text-foreground">
+                  {entry.custodyKind === 'Personal' ? 'حفظ شخصي' : 'حفظ تشغيلي'}
                 </span>
-              ) : null}
-            </li>
-          ))}
+                <span className="text-sm text-muted-foreground" title={holder.title}>
+                  الحائز: {holder.label}
+                  {holder.secondary !== undefined ? <> — {holder.secondary}</> : null}
+                </span>
+                <span className="text-xs text-muted-foreground" dir="ltr">
+                  {formatDateTime(entry.fromUtc)}
+                </span>
+                {/* e24-t08: a closed custody row's end time is the only record of
+                    when the asset came back. The custody timeline page already
+                    shows it; omitting it here made the two surfaces of the same
+                    append-only data disagree. */}
+                {entry.status === 'Closed' && entry.toUtc ? (
+                  <span className="text-xs text-muted-foreground">
+                    نهاية العهدة: <span dir="ltr">{formatDateTime(entry.toUtc)}</span>
+                  </span>
+                ) : null}
+              </li>
+            )
+          })}
         </ol>
       )}
     </ContentCard>

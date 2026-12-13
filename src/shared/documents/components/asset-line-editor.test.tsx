@@ -123,7 +123,7 @@ function useCatalogHandlers() {
 }
 
 async function selectMaterial(name: string, index = 0) {
-  const input = screen.getAllByPlaceholderText('ابحث عن مادة أصل...')[index]
+  const input = screen.getAllByPlaceholderText('ابحث بالاسم أو الرمز...')[index]
   if (input === undefined) {
     throw new Error(`no material input at index ${index}`)
   }
@@ -161,7 +161,8 @@ describe('AssetLineEditor', () => {
     await user.click(screen.getByRole('button', { name: 'إضافة بند أصل' }))
     expect(screen.getByText('بند الأصول ٢')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'حذف البند ٢' }))
+    expect(screen.getByRole('button', { name: 'إزالة البند ٢' })).toHaveTextContent('إزالة البند')
+    await user.click(screen.getByRole('button', { name: 'إزالة البند ٢' }))
     expect(screen.queryByText('بند الأصول ٢')).not.toBeInTheDocument()
     expect(screen.getByText('بند الأصول ١')).toBeInTheDocument()
   })
@@ -172,14 +173,14 @@ describe('AssetLineEditor', () => {
     render(host(() => <AssetLineEditor documentType="Opening" warehouseId={undefined} />))
     await userEvent.click(screen.getByRole('button', { name: 'إضافة بند أصل' }))
 
-    const input = screen.getByPlaceholderText('ابحث عن مادة أصل...')
+    const input = screen.getByPlaceholderText('ابحث بالاسم أو الرمز...')
     fireEvent.change(input, { target: { value: 'ليزر' } })
 
     await waitFor(() =>
-      expect(screen.getByRole('option', { name: 'طابعة ليزر' })).toBeInTheDocument(),
+      expect(screen.getByRole('option', { name: /^طابعة ليزر/ })).toBeInTheDocument(),
     )
-    expect(screen.queryByRole('option', { name: 'حاسوب مكتبي' })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('option', { name: 'طابعة ليزر' }))
+    expect(screen.queryByRole('option', { name: /^حاسوب مكتبي/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('option', { name: /^طابعة ليزر/ }))
 
     await waitFor(() => {
       const line = linesValue()[0]
@@ -193,9 +194,55 @@ describe('AssetLineEditor', () => {
     expect(screen.getByText('الوحدة ١')).toBeInTheDocument()
     expect(screen.getByLabelText('رقم الأصل (اختياري)')).toBeInTheDocument()
     expect(screen.getByLabelText('الرقم التسلسلي (اختياري)')).toBeInTheDocument()
-    expect(screen.getByLabelText('تاريخ الحصول (اختياري)')).toBeInTheDocument()
-    expect(screen.getByLabelText('تاريخ انتهاء الضمان (اختياري)')).toBeInTheDocument()
+    // The wire `AssetInput` carries only number/serial, so the two date inputs
+    // are no longer offered even though the draft schema still validates them.
+    expect(screen.queryByLabelText('تاريخ الحصول (اختياري)')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('تاريخ انتهاء الضمان (اختياري)')).not.toBeInTheDocument()
     expect(quantityText()).toBe('١ قطعة')
+  })
+
+  it('never renders the two date fields the AssetInput contract cannot carry', () => {
+    const { host } = createTestHost()
+    render(
+      host(
+        () => <AssetLineEditor documentType="Receiving" warehouseId={undefined} />,
+        [
+          {
+            ...SEEDED_LINE,
+            assetInputs: [
+              {
+                assetNumber: 'A-1001',
+                serialNumber: 'SN-9001',
+                acquisitionDate: '2024-01-15',
+                warrantyExpiry: '2027-03-01',
+              },
+            ],
+          },
+        ],
+      ),
+    )
+
+    expect(screen.queryByLabelText('تاريخ الحصول (اختياري)')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('تاريخ انتهاء الضمان (اختياري)')).not.toBeInTheDocument()
+    // Even when a seeded row holds the dates, only the two wire fields render.
+    expect(screen.getByLabelText('رقم الأصل (اختياري)')).toHaveValue('A-1001')
+    expect(screen.getByLabelText('الرقم التسلسلي (اختياري)')).toHaveValue('SN-9001')
+  })
+
+  /** The asset material picker is a dropdown with the code visible per option. */
+  it('opens the asset material dropdown on focus with the code in the option label', async () => {
+    useCatalogHandlers()
+    const user = userEvent.setup()
+    const { host } = createTestHost()
+    render(host(() => <AssetLineEditor documentType="Receiving" warehouseId={undefined} />))
+    await user.click(screen.getByRole('button', { name: 'إضافة بند أصل' }))
+
+    const input = screen.getByPlaceholderText('ابحث بالاسم أو الرمز...')
+    await user.click(input)
+
+    const option = await screen.findByRole('option', { name: /^طابعة ليزر/ })
+    expect(option).toHaveTextContent(PRINTER.code)
+    expect(input).toHaveAttribute('aria-expanded', 'true')
   })
 
   it('adding and removing units derives the quantity and captures per-unit values', async () => {
@@ -220,12 +267,16 @@ describe('AssetLineEditor', () => {
     const firstAssetNumber = screen.getAllByLabelText('رقم الأصل (اختياري)')[0]
     await user.type(firstAssetNumber!, 'A-1001')
     await waitFor(() => expect(linesValue()[0]?.assetInputs[0]?.assetNumber).toBe('A-1001'))
+    expect(screen.getByText('الحروف: ٦/١٠٠')).toBeInTheDocument()
 
-    const firstExpiry = screen.getAllByLabelText('تاريخ انتهاء الضمان (اختياري)')[0]
-    fireEvent.change(firstExpiry!, { target: { value: '2027-03-01' } })
-    await waitFor(() => expect(linesValue()[0]?.assetInputs[0]?.warrantyExpiry).toBe('2027-03-01'))
+    const firstSerial = screen.getAllByLabelText('الرقم التسلسلي (اختياري)')[0]
+    await user.type(firstSerial!, 'SN-1001')
+    await waitFor(() => expect(linesValue()[0]?.assetInputs[0]?.serialNumber).toBe('SN-1001'))
+    expect(screen.getByText('الحروف: ٧/٢٠٠')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'حذف الوحدة ٢ من البند ١' }))
+    const removeUnitButton = screen.getByRole('button', { name: 'حذف الوحدة ٢ من البند ١' })
+    expect(removeUnitButton).toHaveTextContent('حذف الوحدة')
+    await user.click(removeUnitButton)
     await waitFor(() => {
       expect(screen.queryByText('الوحدة ٢')).not.toBeInTheDocument()
       expect(quantityText()).toBe('١ قطعة')
@@ -353,7 +404,7 @@ describe('AssetLineEditor', () => {
     })
   })
 
-  it('surfaces per-unit invalid dates as inline Arabic messages', async () => {
+  it('surfaces an over-long asset number as an inline Arabic message', async () => {
     const user = userEvent.setup()
     useCatalogHandlers()
     const { host } = createTestHost()
@@ -366,13 +417,6 @@ describe('AssetLineEditor', () => {
     )
     await user.click(screen.getByRole('button', { name: 'إضافة بند أصل' }))
     await selectMaterial('طابعة ليزر')
-
-    const acquisitionDate = screen.getByLabelText('تاريخ الحصول (اختياري)')
-    fireEvent.change(acquisitionDate, { target: { value: '2024-13-01' } })
-    await form!.trigger()
-    await waitFor(() =>
-      expect(screen.getByText('تاريخ حصول غير صالح؛ استخدم صيغة YYYY-MM-DD.')).toBeInTheDocument(),
-    )
 
     const longAssetNumber = screen.getByLabelText('رقم الأصل (اختياري)')
     fireEvent.change(longAssetNumber, { target: { value: 'A'.repeat(101) } })
@@ -511,14 +555,14 @@ describe('AssetLineEditor', () => {
     )
 
     expect(screen.getByRole('button', { name: 'إضافة بند أصل' })).toBeDisabled()
-    expect(screen.getAllByPlaceholderText('ابحث عن مادة أصل...')[0]).toBeDisabled()
+    expect(screen.getAllByPlaceholderText('ابحث بالاسم أو الرمز...')[0]).toBeDisabled()
     expect(screen.getAllByLabelText('رقم الأصل (اختياري)')[0]).toBeDisabled()
     expect(screen.getAllByLabelText('الرقم التسلسلي (اختياري)')[0]).toBeDisabled()
-    expect(screen.getAllByLabelText('تاريخ الحصول (اختياري)')[0]).toBeDisabled()
-    expect(screen.getAllByLabelText('تاريخ انتهاء الضمان (اختياري)')[0]).toBeDisabled()
+    expect(screen.queryByLabelText('تاريخ الحصول (اختياري)')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('تاريخ انتهاء الضمان (اختياري)')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'حذف الوحدة ١ من البند ١' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'إضافة وحدة/أصل إلى البند ١' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'حذف البند ١' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'إزالة البند ١' })).toBeDisabled()
   })
 })
 

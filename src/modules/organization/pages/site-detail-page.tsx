@@ -6,8 +6,10 @@ import { ROUTE_PATHS } from '@/config/routes'
 import { usePermission } from '@/modules/auth/hooks/use-permission'
 import { SiteFormDialog } from '@/modules/organization/components/site-form-dialog'
 import { useUpdateSiteMutation } from '@/modules/organization/hooks/use-site-mutations'
+import { useActiveOrganization } from '@/modules/organization/hooks/use-active-organization'
 import { useSiteQuery } from '@/modules/organization/hooks/use-organization-queries'
 import {
+  governorateLabelAr,
   toUpdateSiteRequest,
   type SiteFormValues,
 } from '@/modules/organization/schemas/site.schemas'
@@ -36,6 +38,9 @@ function SiteDetailPage() {
   const navigate = useNavigate()
   const { has } = usePermission()
   const siteQuery = useSiteQuery(siteId)
+  // A site carries only its owning organization's `organizationId`, so the
+  // human-readable name comes from the active organization read.
+  const organizationQuery = useActiveOrganization()
   const updateMutation = useUpdateSiteMutation()
   const submitFeedback = useSubmitFeedback()
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false)
@@ -137,15 +142,21 @@ function SiteDetailPage() {
           <DetailField label="رمز الموقع" ltr>
             {site.code}
           </DetailField>
-          <DetailField label="المحافظة">{site.governorateCode ?? '—'}</DetailField>
+          <DetailField label="المحافظة">
+            {governorateLabelAr(site.governorateCode) ?? '—'}
+          </DetailField>
           <DetailField label="الحالة">
             <StatusBadge entity="record" status={site.status} />
           </DetailField>
           <DetailField label="العنوان" className="sm:col-span-2">
             {site.location ?? '—'}
           </DetailField>
-          <DetailField label="معرّف الجهة المالكة" className="sm:col-span-2" ltr>
-            {site.organizationId ?? '—'}
+          <DetailField label="الجهة المالكة" className="sm:col-span-2">
+            {site.organizationId === null
+              ? '—'
+              : organizationQuery.isPending
+                ? 'جارٍ تحميل اسم الجهة المالكة...'
+                : (organizationQuery.data?.name ?? 'تعذّر تحديد اسم الجهة المالكة')}
           </DetailField>
         </dl>
       </ContentCard>

@@ -91,6 +91,35 @@ describe('UserFormDialog', () => {
     expect(within(dialog).queryByLabelText('الحالة')).not.toBeInTheDocument()
   })
 
+  it('uses standard autocomplete tokens and proven maxLength caps on every admin input', async () => {
+    const user = userEvent.setup()
+    render(<DialogHost editing={false} />, { wrapper: createWrapper() })
+
+    await user.click(screen.getByRole('button', { name: 'فتح نموذج المستخدم' }))
+    const dialog = await screen.findByRole('dialog')
+
+    const email = within(dialog).getByLabelText('البريد الإلكتروني')
+    expect(email).toHaveAttribute('type', 'email')
+    expect(email).toHaveAttribute('autocomplete', 'email')
+    expect(email).toHaveAttribute('maxlength', '256')
+
+    const username = within(dialog).getByLabelText('اسم الدخول')
+    expect(username).toHaveAttribute('autocomplete', 'username')
+    expect(username).toHaveAttribute('maxlength', '100')
+
+    const firstName = within(dialog).getByLabelText('الاسم الأول')
+    expect(firstName).toHaveAttribute('autocomplete', 'given-name')
+    expect(firstName).toHaveAttribute('maxlength', '125')
+
+    const lastName = within(dialog).getByLabelText('اسم العائلة')
+    expect(lastName).toHaveAttribute('autocomplete', 'family-name')
+    expect(lastName).toHaveAttribute('maxlength', '125')
+
+    const password = within(dialog).getByLabelText('كلمة المرور الأولية')
+    expect(password).toHaveAttribute('autocomplete', 'new-password')
+    expect(password).toHaveAttribute('maxlength', '128')
+  })
+
   it('requires the role and scope on create, because the backend rejects a bare account', async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()

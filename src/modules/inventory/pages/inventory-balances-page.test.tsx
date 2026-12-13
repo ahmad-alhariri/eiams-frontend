@@ -195,7 +195,9 @@ describe('InventoryBalancesPage', () => {
     )
 
     await user.type(screen.getByRole('combobox', { name: 'تصفية حسب المادة' }), 'طا')
-    await user.click(await screen.findByRole('option', { name: assetMaterial.nameAr }))
+    await user.click(
+      await screen.findByRole('option', { name: new RegExp('^' + assetMaterial.nameAr) }),
+    )
     await waitFor(() =>
       expect(receivedQueries).toContainEqual(
         expect.objectContaining({

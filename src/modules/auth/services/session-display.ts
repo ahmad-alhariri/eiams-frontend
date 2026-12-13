@@ -39,7 +39,18 @@ export function toSessionUserInitials(user: SessionUser): string {
     .split(/\s+/)
     .filter((part) => part.length > 0)
     .slice(0, 2)
-    .map((part) => part.charAt(0))
+    .map((part, index) => {
+      // Arabic-aware initial for the SECOND part only: a family name's
+      // leading definite article `ال` is not part of its identity, so
+      // "الحريري" contributes ح, not ا (which read as the broken monogram
+      // "أا" next to أحمد). The first part is never stripped — a given name
+      // like الحارثي keeps its ا. The article is skipped only when at least
+      // two letters remain after it (part longer than 3 characters), so a
+      // degenerate part that IS `ال`, or any shorter part, keeps its first
+      // character instead of becoming empty.
+      const stem = index === 1 && part.length > 3 && part.startsWith('ال') ? part.slice(2) : part
+      return stem.charAt(0)
+    })
     .join('')
 
   return initials.length > 0 ? initials : '؟'

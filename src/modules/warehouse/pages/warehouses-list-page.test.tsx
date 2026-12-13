@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event'
 import { http } from 'msw'
 import type { PropsWithChildren } from 'react'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { apiJson, errJson, okPageJson } from '@/test/msw/envelope'
@@ -52,6 +52,40 @@ afterEach(() => {
   activeScope.key = { kind: 'enterprise' }
   permissions.canManage = false
 })
+
+function createListWrapper() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+  return function ListWrapper({ children }: PropsWithChildren) {
+    return (
+      <MemoryRouter initialEntries={['/warehouses']}>
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      </MemoryRouter>
+    )
+  }
+}
+
+function LocationLogger() {
+  const location = useLocation()
+  return <span data-testid="current-path">{location.pathname}</span>
+}
+
+/** Fill and submit the create form; mirrors the create-contract test above. */
+async function fillAndSubmitCreate(
+  user: ReturnType<typeof userEvent.setup>,
+  orgUnit: ReturnType<typeof createOrganizationalUnit>,
+) {
+  await user.click(await screen.findByRole('button', { name: 'إضافة مستودع' }))
+  const dialog = screen.getByRole('dialog')
+  await user.click(within(dialog).getByRole('combobox', { name: 'الموقع' }))
+  await user.click(await screen.findByRole('option', { name: /^المقر الرئيسي/ }))
+  await user.click(within(dialog).getByRole('combobox', { name: 'الوحدة التنظيمية' }))
+  await user.click(await screen.findByRole('option', { name: new RegExp(orgUnit.name) }))
+  await user.type(within(dialog).getByLabelText('اسم المستودع'), 'المستودع الجديد')
+  await user.type(within(dialog).getByLabelText('الرمز'), 'WH-NEW')
+  await user.type(within(dialog).getByLabelText('نوع المستودع'), 'Storage')
+  await user.click(within(dialog).getByRole('button', { name: 'إضافة المستودع' }))
+}
 
 describe('WarehousesListPage', () => {
   it('renders contract-backed warehouse rows and sends one-based server pagination', async () => {
@@ -269,5 +303,107 @@ describe('WarehousesListPage', () => {
     expect(within(dialog).getByRole('button', { name: 'إضافة المستودع' })).toBeEnabled()
     await user.click(within(dialog).getByRole('button', { name: 'إضافة المستودع' }))
     expect(await within(dialog).findByText('رمز المستودع مستخدم مسبقاً.')).toBeInTheDocument()
+  })
+
+  it('opens the next-steps checklist after create and navigates with the created id', async () => {
+    permissions.canManage = true
+    const createdId = fixtureUuid(31)
+    const site = createSite()
+    const orgUnit = createOrganizationalUnit()
+    const user = userEvent.setup()
+
+    server.use(
+      http.get(`${API_BASE_URL}/warehouses`, () => okPageJson([])),
+      http.get(`${API_BASE_URL}/sites`, () => okPageJson([site])),
+      http.get(`${API_BASE_URL}/organizational-units`, () => okPageJson([orgUnit])),
+      http.post(`${API_BASE_URL}/warehouses`, () => apiJson({ id: createdId }, { status: 201 })),
+    )
+
+    render(
+      <>
+        <WarehousesListPage />
+        <LocationLogger />
+      </>,
+      { wrapper: createListWrapper() },
+    )
+
+    await fillAndSubmitCreate(user, orgUnit)
+
+    const successDialog = await screen.findByRole('dialog', {
+      name: 'تم إنشاء المستودع بنجاح',
+    })
+    expect(successDialog).toBeInTheDocument()
+    expect(within(successDialog).getByText('إضافة قدرات المستودع')).toBeInTheDocument()
+    expect(within(successDialog).getByText('إعدادات المواد')).toBeInTheDocument()
+    expect(within(successDialog).getByText('تهيئة الرصيد الصفري عند الحاجة')).toBeInTheDocument()
+    expect(screen.getByTestId('current-path')).toHaveTextContent('/warehouses')
+
+    await user.click(within(successDialog).getByRole('button', { name: 'فتح تفاصيل المستودع' }))
+
+    // The id comes from the create response, not from a stale list row.
+    expect(await screen.findByTestId('current-path')).toHaveTextContent(`/warehouses/${createdId}`)
+  })
+
+  it('stays on the list when the post-create success surface is dismissed', async () => {
+    permissions.canManage = true
+    const site = createSite()
+    const orgUnit = createOrganizationalUnit()
+    const user = userEvent.setup()
+
+    server.use(
+      http.get(`${API_BASE_URL}/warehouses`, () => okPageJson([])),
+      http.get(`${API_BASE_URL}/sites`, () => okPageJson([site])),
+      http.get(`${API_BASE_URL}/organizational-units`, () => okPageJson([orgUnit])),
+      http.post(`${API_BASE_URL}/warehouses`, () =>
+        apiJson({ id: fixtureUuid(31) }, { status: 201 }),
+      ),
+    )
+
+    render(
+      <>
+        <WarehousesListPage />
+        <LocationLogger />
+      </>,
+      { wrapper: createListWrapper() },
+    )
+
+    await fillAndSubmitCreate(user, orgUnit)
+
+    const successDialog = await screen.findByRole('dialog', {
+      name: 'تم إنشاء المستودع بنجاح',
+    })
+    await user.click(within(successDialog).getByRole('button', { name: 'البقاء في القائمة' }))
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: 'تم إنشاء المستودع بنجاح' }),
+      ).not.toBeInTheDocument(),
+    )
+    expect(screen.getByTestId('current-path')).toHaveTextContent('/warehouses')
+  })
+
+  it('does not show the next-steps checklist after an edit', async () => {
+    permissions.canManage = true
+    const warehouse = createWarehouse()
+    const site = createSite()
+    const orgUnit = createOrganizationalUnit()
+    const user = userEvent.setup()
+
+    server.use(
+      http.get(`${API_BASE_URL}/warehouses`, () => okPageJson([warehouse])),
+      http.get(`${API_BASE_URL}/sites`, () => okPageJson([site])),
+      http.get(`${API_BASE_URL}/organizational-units`, () => okPageJson([orgUnit])),
+      http.put(`${API_BASE_URL}/warehouses/${warehouse.id}`, () => apiJson({}, { status: 200 })),
+    )
+
+    render(<WarehousesListPage />, { wrapper: createWrapper() })
+
+    await user.click(await screen.findByRole('button', { name: `تعديل ${warehouse.name}` }))
+    const editDialog = screen.getByRole('dialog')
+    await user.click(within(editDialog).getByRole('button', { name: 'حفظ التعديلات' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(screen.queryByText('إضافة قدرات المستودع')).not.toBeInTheDocument()
+    expect(screen.queryByText('تم إنشاء المستودع بنجاح')).not.toBeInTheDocument()
   })
 })

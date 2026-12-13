@@ -98,18 +98,40 @@ describe('StockMovementDetailPage', () => {
     expect(screen.getByText('تسوية بالنقص')).toBeInTheDocument()
     expect(screen.getByText('-٢٫١٢٥')).toBeInTheDocument()
     expect(screen.getByText(movement.documentReferenceNumber)).toBeInTheDocument()
-    expect(screen.getByText(movement.documentId)).toBeInTheDocument()
-    expect(screen.getByText(movement.lineId)).toBeInTheDocument()
-    expect(screen.getByText(movement.id)).toBeInTheDocument()
-    // `postedBy` is the UUID string the backend serves, so the read-only
-    // "رُحّلت بواسطة" row renders it as a string child — never as an object.
-    expect(screen.getByText(INVENTORY_POSTED_BY_ID)).toBeInTheDocument()
+    // The raw document/line ids are never printed; the document is reached
+    // through its existing adjustment detail route instead.
+    expect(screen.queryByText(movement.documentId)).not.toBeInTheDocument()
+    expect(screen.queryByText(movement.lineId)).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'عرض المستند' })).toHaveAttribute(
+      'href',
+      `/adjustments/${movement.documentId}`,
+    )
+    // No raw GUID reaches the user: the movement's own id sits in no
+    // technical-identifiers block, and `postedBy` has no display name on
+    // this projection to resolve to, so both fields are omitted entirely.
+    expect(screen.queryByText(movement.id)).not.toBeInTheDocument()
+    expect(screen.queryByText(INVENTORY_POSTED_BY_ID)).not.toBeInTheDocument()
+    expect(screen.queryByText('معرّف الحركة')).not.toBeInTheDocument()
+    expect(screen.queryByText('رُحّلت بواسطة')).not.toBeInTheDocument()
     expect(screen.queryByText('00000000…')).not.toBeInTheDocument()
     expect(
       screen.getByText('بيانات للقراءة فقط ضمن نطاق العمل الحالي، كما يعرضها الخادم.'),
     ).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /تعديل|إضافة|حفظ|حذف/ })).not.toBeInTheDocument()
-    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+  })
+
+  it('links a receipt movement to its receiving document', async () => {
+    const movement = createMovement({ movementType: 'Receipt' })
+    server.use(
+      http.get(`${API_BASE_URL}/inventory/movements/${movement.id}`, () => okJson(movement)),
+    )
+
+    render(<StockMovementDetailPage />, { wrapper: PageWrapper })
+
+    expect(await screen.findByRole('link', { name: 'عرض المستند' })).toHaveAttribute(
+      'href',
+      `/documents/receiving/${movement.documentId}`,
+    )
   })
 
   it('shows neutral 404 copy without a retry and returns to the movement ledger', async () => {

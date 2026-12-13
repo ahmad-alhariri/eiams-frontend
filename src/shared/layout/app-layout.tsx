@@ -10,6 +10,7 @@ import { UiSandboxMarker } from '@/shared/layout/ui-sandbox-marker'
 import { RouteFocusAnnouncer } from '@/shared/layout/route-focus-announcer'
 import { APP_MAIN_ID } from '@/shared/layout/route-keys'
 import type { HasPermission } from '@/shared/layout/sidebar/sidebar-nav-model'
+import { useActiveOrganization } from '@/modules/organization/hooks/use-active-organization'
 
 /**
  * Responsive RTL app frame (ui-design.md 4.1): forest header bar on top, the
@@ -32,6 +33,8 @@ type AppLayoutProps = {
 }
 
 function AppLayout({ hasPermission, userMenu }: AppLayoutProps) {
+  const organizationName = useActiveOrganization().data?.name ?? ''
+
   return (
     <div className="flex min-h-svh flex-col bg-ivory text-foreground" dir="rtl">
       <RouteFocusAnnouncer />
@@ -62,7 +65,8 @@ function AppLayout({ hasPermission, userMenu }: AppLayoutProps) {
           </main>
         </div>
         <footer className="px-4 py-3 text-center text-xs text-stone" data-slot="app-footer">
-          نظام إدارة المخزون والأصول المؤسسي — الهيئة العامة للرقابة والتفتيش
+          نظام إدارة المخزون والأصول المؤسسي
+          {organizationName === '' ? null : ` — ${organizationName}`}
         </footer>
       </UiSandboxMarker>
     </div>

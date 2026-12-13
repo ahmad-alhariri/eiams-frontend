@@ -39,10 +39,17 @@ const tokenResponse: AuthTokenResponse = {
 
 function createSessionAdapterStub() {
   const listeners = new Set<SessionAdapterListener>()
+  let hasToken = false
   const adapter: SessionAdapter = {
     applyAuthorizationHeader: vi.fn(),
-    installTokenResponse: vi.fn(() => sessionFixture),
-    clearAccessToken: vi.fn(),
+    installTokenResponse: vi.fn(() => {
+      hasToken = true
+      return sessionFixture
+    }),
+    hasAccessToken: () => hasToken,
+    clearAccessToken: vi.fn(() => {
+      hasToken = false
+    }),
     refreshSession: vi.fn(async () => sessionFixture),
     subscribe: (listener) => {
       listeners.add(listener)

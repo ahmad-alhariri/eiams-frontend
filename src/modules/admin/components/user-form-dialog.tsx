@@ -96,8 +96,9 @@ export function UserFormDialog({
       form.reset(emptyUserForm())
       return
     }
-    // The login is shown read-only on edit: the backend serves it on reads and the
-    // update body no longer accepts it, so it can neither be lost nor renamed here.
+    // The login is disabled on edit (not an HTML `readOnly` input): the backend serves
+    // it on reads and the update body no longer accepts it, so it can neither be lost
+    // nor renamed here.
     form.reset({
       email: user.email,
       username: user.username,
@@ -109,6 +110,13 @@ export function UserFormDialog({
   const submit = (values: UserFormValues) =>
     submitWithServerErrors(form, values, onSubmit, ['email', 'username', 'firstName', 'lastName'])
 
+  /**
+   * `maxLength` values are the validated caps, never guesses: email 256 and username
+   * 100 come from both `CreateUserCommandValidator` and the DB column widths; password
+   * 128 from `CREATE_PASSWORD_RULES` (same backend cap). The name fields follow the
+   * local schema's 125 — the backend allows 200, but this form rejects anything past
+   * 125, so the DOM cap follows the validator the operator will actually meet.
+   */
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="md" dir="rtl">
@@ -137,6 +145,9 @@ export function UserFormDialog({
                     <Input
                       {...field}
                       dir="ltr"
+                      type="email"
+                      autoComplete="email"
+                      maxLength={256}
                       disabled={isPending}
                       placeholder="user@eiams.local"
                     />
@@ -155,6 +166,8 @@ export function UserFormDialog({
                     <Input
                       {...field}
                       dir="ltr"
+                      autoComplete="username"
+                      maxLength={100}
                       disabled={isPending || !isCreate}
                       placeholder="ahmad.mohammad"
                     />
@@ -178,7 +191,13 @@ export function UserFormDialog({
                   <FormItem>
                     <FormLabel>الاسم الأول</FormLabel>
                     <FormControl>
-                      <Input {...field} disabled={isPending} placeholder="أحمد" />
+                      <Input
+                        {...field}
+                        autoComplete="given-name"
+                        maxLength={125}
+                        disabled={isPending}
+                        placeholder="أحمد"
+                      />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -191,7 +210,13 @@ export function UserFormDialog({
                   <FormItem>
                     <FormLabel>اسم العائلة</FormLabel>
                     <FormControl>
-                      <Input {...field} disabled={isPending} placeholder="محمد" />
+                      <Input
+                        {...field}
+                        autoComplete="family-name"
+                        maxLength={125}
+                        disabled={isPending}
+                        placeholder="محمد"
+                      />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -207,7 +232,14 @@ export function UserFormDialog({
                     <FormItem>
                       <FormLabel>كلمة المرور الأولية</FormLabel>
                       <FormControl>
-                        <Input {...field} dir="ltr" type="password" disabled={isPending} />
+                        <Input
+                          {...field}
+                          dir="ltr"
+                          type="password"
+                          autoComplete="new-password"
+                          maxLength={128}
+                          disabled={isPending}
+                        />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
@@ -364,6 +396,9 @@ function CreateAssignmentFields({
                   }
                   inputProps={{
                     'aria-label': scopeTypeLabelAr,
+                    // A server-backed scope picker is not an identity or contact
+                    // field; no standard autocomplete token fits it.
+                    autoComplete: 'off',
                     onBlur: () =>
                       void form.setValue('scopeId', form.getValues('scopeId'), {
                         shouldTouch: true,

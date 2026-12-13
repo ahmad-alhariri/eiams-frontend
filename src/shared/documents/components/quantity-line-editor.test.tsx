@@ -118,7 +118,7 @@ afterEach(() => {
 })
 
 async function selectMaterial(name: string, index = 0) {
-  const input = screen.getAllByPlaceholderText('ابحث عن مادة...')[index]
+  const input = screen.getAllByPlaceholderText('ابحث بالاسم أو الرمز...')[index]
   if (input === undefined) {
     throw new Error(`no material input at index ${index}`)
   }
@@ -195,9 +195,83 @@ describe('QuantityLineEditor', () => {
     await user.click(screen.getByRole('button', { name: 'إضافة بند' }))
     expect(screen.getByText('البند ٢')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'حذف البند ٢' }))
+    await user.click(screen.getByRole('button', { name: 'إزالة البند ٢' }))
     expect(screen.queryByText('البند ٢')).not.toBeInTheDocument()
     expect(screen.getByText('البند ١')).toBeInTheDocument()
+  })
+
+  it('names the delete button with its visible label and counts batch-number characters', async () => {
+    const user = userEvent.setup()
+    const { host } = createTestHost()
+    render(host(() => <QuantityLineEditor documentType="Receiving" warehouseId={undefined} />))
+    await user.click(screen.getByRole('button', { name: 'إضافة بند' }))
+
+    const removeButton = screen.getByRole('button', { name: 'إزالة البند ١' })
+    expect(removeButton).toHaveTextContent('إزالة البند')
+
+    expect(screen.getByText('الحروف: ٠/٥٠')).toBeInTheDocument()
+    await user.type(screen.getByLabelText('رقم الدفعة (اختياري)'), 'B-1')
+    expect(screen.getByText('الحروف: ٣/٥٠')).toBeInTheDocument()
+  })
+
+  it('duplicates a line below the source with cleared material and asset ids, keeping template values', async () => {
+    const user = userEvent.setup()
+    useCatalogHandlers()
+    const { host } = createTestHost()
+    const source: DocumentLinesContainer['lines'][number] = {
+      lineId: fixtureUuid(98),
+      materialId: DURABLE.id,
+      materialNameAr: 'قماش قطني',
+      materialDomainId: fixtureUuid(20),
+      materialKind: 'Durable',
+      baseUnitNameAr: 'متر',
+      quantity: 5,
+      assetIds: [fixtureUuid(99)],
+      unitId: fixtureUuid(27),
+      conversionId: CARTON_CONVERSION.id,
+      baseQuantity: 50,
+      unitPrice: 12.5,
+      batchNumber: 'B-9',
+      expiryDate: '2027-01-31',
+    }
+    render(
+      host(() => <QuantityLineEditor documentType="Receiving" warehouseId={undefined} />, [source]),
+    )
+
+    const duplicateButton = screen.getByRole('button', { name: 'تكرار البند ١' })
+    expect(duplicateButton).toHaveTextContent('تكرار البند')
+    await user.click(duplicateButton)
+
+    await waitFor(() => expect(linesValue()).toHaveLength(2))
+    expect(screen.getByText('البند ١')).toBeInTheDocument()
+    expect(screen.getByText('البند ٢')).toBeInTheDocument()
+
+    const [original, copy] = linesValue()
+    // The source row is untouched by the duplication.
+    expect(original).toEqual(source)
+    // The copy sits directly below the source with a fresh identity: no
+    // server lineId, no material (materials are unique per document, so a
+    // verbatim copy would violate `linesHaveUniqueMaterials`) and no assets.
+    expect(copy?.lineId).toBeUndefined()
+    expect(copy?.materialId).toBe('')
+    expect(copy?.materialNameAr).toBe('')
+    expect(copy?.materialDomainId).toBeUndefined()
+    expect(copy?.materialKind).toBeUndefined()
+    expect(copy?.assetIds).toEqual([])
+    // Template values survive for the next line to be completed from.
+    expect(copy?.quantity).toBe(5)
+    expect(copy?.unitId).toBe(fixtureUuid(27))
+    expect(copy?.conversionId).toBe(CARTON_CONVERSION.id)
+    expect(copy?.unitPrice).toBe(12.5)
+    expect(copy?.batchNumber).toBe('B-9')
+    expect(copy?.expiryDate).toBe('2027-01-31')
+
+    // The copy is an independent row: editing it does not touch the source.
+    const quantityInputs = screen.getAllByLabelText('الكمية')
+    await user.clear(quantityInputs[1]!)
+    await user.type(quantityInputs[1]!, '7')
+    await waitFor(() => expect(linesValue()[1]?.quantity).toBe(7))
+    expect(linesValue()[0]?.quantity).toBe(5)
   })
 
   it('renders the per-type optional fields from the feature preset', async () => {
@@ -253,14 +327,14 @@ describe('QuantityLineEditor', () => {
     render(host(() => <QuantityLineEditor documentType="Receiving" warehouseId={undefined} />))
     await userEvent.click(screen.getByRole('button', { name: 'إضافة بند' }))
 
-    const input = screen.getByPlaceholderText('ابحث عن مادة...')
+    const input = screen.getByPlaceholderText('ابحث بالاسم أو الرمز...')
     fireEvent.change(input, { target: { value: 'قطعة' } })
 
     await waitFor(() =>
-      expect(screen.getByRole('option', { name: 'قماش قطني' })).toBeInTheDocument(),
+      expect(screen.getByRole('option', { name: /^قماش قطني/ })).toBeInTheDocument(),
     )
-    expect(screen.queryByRole('option', { name: 'حاسوب مكتبي' })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('option', { name: 'قماش قطني' }))
+    expect(screen.queryByRole('option', { name: /^حاسوب مكتبي/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('option', { name: /^قماش قطني/ }))
 
     await waitFor(() => {
       const line = linesValue()[0]
@@ -273,6 +347,27 @@ describe('QuantityLineEditor', () => {
     // The line states the picked material's kind; only Durable/Asset carry the
     // custody consequence sentence.
     expect(screen.getByText(/^نوع المادة: معمرة — يبقى الأصل ضمن عهدة الجهة/)).toBeInTheDocument()
+  })
+
+  /**
+   * The material field is a dropdown, not a free-text box: focusing an empty
+   * picker opens it on the first active page (minQueryLength=0) and each option
+   * shows the catalog code next to the Arabic name, so a user who knows the
+   * code can recognise/pick by it.
+   */
+  it('opens the material dropdown on focus with the first page and a labelled code', async () => {
+    useCatalogHandlers()
+    const user = userEvent.setup()
+    const { host } = createTestHost()
+    render(host(() => <QuantityLineEditor documentType="Receiving" warehouseId={undefined} />))
+    await user.click(screen.getByRole('button', { name: 'إضافة بند' }))
+
+    const input = screen.getByPlaceholderText('ابحث بالاسم أو الرمز...')
+    await user.click(input)
+
+    const option = await screen.findByRole('option', { name: /^قماش قطني/ })
+    expect(option).toHaveTextContent(DURABLE.code)
+    expect(input).toHaveAttribute('aria-expanded', 'true')
   })
 
   /**
@@ -289,11 +384,13 @@ describe('QuantityLineEditor', () => {
       host(() => <QuantityLineEditor documentType="Issue" warehouseId={undefined} />),
     )
     await user.click(screen.getByRole('button', { name: 'إضافة بند' }))
-    fireEvent.change(screen.getByPlaceholderText('ابحث عن مادة...'), { target: { value: 'قطعة' } })
+    fireEvent.change(screen.getByPlaceholderText('ابحث بالاسم أو الرمز...'), {
+      target: { value: 'قطعة' },
+    })
     await waitFor(() =>
-      expect(screen.getByRole('option', { name: 'قماش قطني' })).toBeInTheDocument(),
+      expect(screen.getByRole('option', { name: /^قماش قطني/ })).toBeInTheDocument(),
     )
-    expect(screen.queryByRole('option', { name: 'حاسوب مكتبي' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /^حاسوب مكتبي/ })).not.toBeInTheDocument()
 
     rendered.rerender(
       host(() => (
@@ -303,9 +400,11 @@ describe('QuantityLineEditor', () => {
     // A DIFFERENT query: the editor is not remounted, so reseeding the same
     // query would keep publishing the stale (Asset-free) result — the material
     // filter swap reaches the option list only through a re-run search.
-    fireEvent.change(screen.getByPlaceholderText('ابحث عن مادة...'), { target: { value: 'قط' } })
+    fireEvent.change(screen.getByPlaceholderText('ابحث بالاسم أو الرمز...'), {
+      target: { value: 'قط' },
+    })
     await waitFor(() =>
-      expect(screen.getByRole('option', { name: 'حاسوب مكتبي' })).toBeInTheDocument(),
+      expect(screen.getByRole('option', { name: /^حاسوب مكتبي/ })).toBeInTheDocument(),
     )
   })
 
@@ -451,8 +550,9 @@ describe('QuantityLineEditor', () => {
 
     expect(screen.getByRole('button', { name: 'إضافة بند' })).toBeDisabled()
     expect(screen.getByLabelText('الكمية')).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'حذف البند ١' })).toBeDisabled()
-    expect(screen.getByPlaceholderText('ابحث عن مادة...')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'تكرار البند ١' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'إزالة البند ١' })).toBeDisabled()
+    expect(screen.getByPlaceholderText('ابحث بالاسم أو الرمز...')).toBeDisabled()
   })
 
   /**

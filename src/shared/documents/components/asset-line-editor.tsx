@@ -24,6 +24,7 @@ import {
 } from '@/shared/documents/components/serial-capture-field'
 import {
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -82,6 +83,10 @@ export type AssetLineCapabilityGate =
   | { status: 'ready' }
   | { status: 'blocked'; messageAr: string; reason?: string }
   | { status: 'unverified'; messageAr: string; reason?: string }
+
+/** Mirrors `assetInputSchema` limits for the character counters. */
+const ASSET_NUMBER_MAX_LENGTH = 100
+const SERIAL_NUMBER_MAX_LENGTH = 200
 
 /** Inbound opening balances share the Receiving capability operation. */
 function capabilityOperationFor(documentType: AssetLineDocumentType): CapabilityOperation {
@@ -153,8 +158,9 @@ function MaterialSelectorControl({
         'aria-describedby':
           [formDescriptionId, error ? formMessageId : ''].filter(Boolean).join(' ') || undefined,
       }}
-      placeholder={scopeReady ? 'ابحث عن مادة أصل...' : 'بانتظار اختيار النطاق...'}
-      emptyMessage="لا توجد مواد أصول نشطة مطابقة ضمن نطاقك."
+      minQueryLength={0}
+      placeholder={scopeReady ? 'ابحث بالاسم أو الرمز...' : 'بانتظار اختيار النطاق...'}
+      emptyMessage="لا توجد مواد أصول نشطة مطابقة ضمن نطاقك. ابحث بالاسم أو الرمز."
       errorMessage="تعذر البحث عن مواد الأصول ضمن نطاقك."
     />
   )
@@ -169,11 +175,16 @@ interface AssetUnitCardProps {
 }
 
 /**
- * One per-unit sub-card inside an asset line: the four optional `AssetInput`
- * identifiers (asset number — server-allocated when empty at posting —
- * manufacturer serial, acquisition date, warranty expiry) plus the
- * remove-unit action. Every control is a FormField with Arabic labels and
- * inline errors; ltr text inputs for the identifiers.
+ * One per-unit sub-card inside an asset line: the optional `AssetInput`
+ * identifiers the wire can actually carry (asset number — server-allocated
+ * when empty at posting — and the manufacturer serial) plus the remove-unit
+ * action. Every control is a FormField with Arabic labels and inline errors;
+ * ltr text inputs for the identifiers.
+ *
+ * Acquisition date and warranty expiry are deliberately not rendered: the
+ * live `AssetInput` contract has no slot for them, so collecting them would
+ * silently discard the values. They stay hidden until that contract carries
+ * matching fields (see the contract-gap note in document-lines.schemas.ts).
  */
 function AssetUnitCard({
   disabled,
@@ -210,6 +221,10 @@ function AssetUnitCard({
                   onChange={assetNumberField.onChange}
                 />
               </FormControl>
+              <FormDescription>
+                الحروف: {toArabicDigits((assetNumberField.value ?? '').length)}/
+                {toArabicDigits(ASSET_NUMBER_MAX_LENGTH)}
+              </FormDescription>
               <FormMessage />
             </FormItem>
           )}
@@ -230,63 +245,28 @@ function AssetUnitCard({
                   onChange={serialField.onChange}
                 />
               </FormControl>
+              <FormDescription>
+                الحروف: {toArabicDigits((serialField.value ?? '').length)}/
+                {toArabicDigits(SERIAL_NUMBER_MAX_LENGTH)}
+              </FormDescription>
               <FormMessage />
             </FormItem>
           )}
         />
-        <FormField
-          control={control}
-          name={`${basePath}.acquisitionDate`}
-          render={({ field: dateField, fieldState }) => (
-            <FormItem>
-              <FormLabel>تاريخ الحصول (اختياري)</FormLabel>
-              <FormControl>
-                <Input
-                  type="text"
-                  dir="ltr"
-                  inputMode="numeric"
-                  placeholder="YYYY-MM-DD"
-                  aria-invalid={fieldState.invalid || undefined}
-                  value={dateField.value ?? ''}
-                  onChange={dateField.onChange}
-                />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-        <FormField
-          control={control}
-          name={`${basePath}.warrantyExpiry`}
-          render={({ field: dateField, fieldState }) => (
-            <FormItem>
-              <FormLabel>تاريخ انتهاء الضمان (اختياري)</FormLabel>
-              <FormControl>
-                <Input
-                  type="text"
-                  dir="ltr"
-                  inputMode="numeric"
-                  placeholder="YYYY-MM-DD"
-                  aria-invalid={fieldState.invalid || undefined}
-                  value={dateField.value ?? ''}
-                  onChange={dateField.onChange}
-                />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
+        {/* تاريخ الحصول وانتهاء الضمان مخفيان لأن عقد AssetInput الحالي لا يحمل
+            حقلين لهما؛ تُعرض حقول إدخالهما فقط حين يتوسع العقد لهما (فجوة العقد)،
+            فجمعهما الآن يُهدر القيم بصمت عند الحفظ. */}
       </div>
       <Button
         type="button"
         variant="ghost"
-        size="icon-sm"
         className="justify-self-start text-destructive hover:text-destructive"
         aria-label={`حذف الوحدة ${toArabicDigits(unitIndex + 1)} من البند ${toArabicDigits(lineIndex + 1)}`}
         disabled={disabled}
         onClick={onRemove}
       >
-        <IconTrash aria-hidden />
+        <IconTrash aria-hidden data-icon="inline-start" />
+        حذف الوحدة
       </Button>
     </fieldset>
   )
@@ -495,7 +475,7 @@ function AssetLineRow({
           type="button"
           variant="ghost"
           className="text-destructive hover:text-destructive"
-          aria-label={`حذف البند ${toArabicDigits(index + 1)}`}
+          aria-label={`إزالة البند ${toArabicDigits(index + 1)}`}
           disabled={disabled}
           onClick={onRemove}
         >

@@ -1,48 +1,44 @@
-import { describe, expect, it, vi } from 'vitest'
+import { HttpResponse, http } from 'msw'
+import { describe, expect, it } from 'vitest'
 
 import type { ApiPage } from '@/shared/api/api-contracts'
 import type { ApiRequest, ApiTransport } from '@/shared/api/api-transport'
 import type {
-  ExportAcceptedPayload,
-  ExportFilters,
-  ExportJobStatus,
+  ReportExportFilters,
+  ReportExportType,
 } from '@/modules/reports/services/reports-export.service'
-import { createReportsExportService } from '@/modules/reports/services/reports-export.service'
+import {
+  createReportsExportService,
+  reportsExportService,
+} from '@/modules/reports/services/reports-export.service'
+import { server } from '@/test/msw/server'
 
 // ---------------------------------------------------------------------------
 // Test helpers
 // ---------------------------------------------------------------------------
 
 /**
- * A recording `ApiTransport` double.
- *
- * The previous suite mocked `apiClient.get` and asserted on the axios call
- * tuple, so it verified the HTTP client's arguments, not the service contract.
- * This double records the `ApiRequest` the service builds — path, method and
- * query — which is the only thing the service owns, and answers with the payload
- * `transport.request` is documented to resolve to.
- *
- * A double rather than MSW because D-RPT-03 §7 says the export endpoints are not
- * in the contract yet, and the synchronous `200` branch answers with a rendered
- * file, which the shared transport cannot yet carry (see the KNOWN CONTRACT GAP
- * note in the service).
+ * A recording `ApiTransport` double. It records the `ApiRequest` the service
+ * builds — path, method and query — and answers `requestBlob` with a CSV
+ * Blob, mirroring the backend's synchronous `text/csv` file response.
  */
 interface RecordingTransport {
   readonly transport: ApiTransport
   readonly requests: readonly ApiRequest[]
+  readonly blob: Blob
 }
 
-function createRecordingTransport(respond: (request: ApiRequest) => unknown): RecordingTransport {
+function createRecordingTransport(): RecordingTransport {
   const requests: ApiRequest[] = []
+  const blob = new Blob(['a,b\n1,2\n'], { type: 'text/csv; charset=utf-8' })
 
   return {
+    blob,
     requests,
     transport: {
-      async request<TResponse>(request: ApiRequest): Promise<TResponse> {
-        requests.push(request)
-        // The stub has no type-level knowledge of TResponse; the single cast is
-        // confined to this double and is the same one `createStubTransport` makes.
-        return respond(request) as TResponse
+      async request<TResponse>(_request: ApiRequest): Promise<TResponse> {
+        void _request
+        throw new Error('reports-export.service never requests a JSON payload.')
       },
       async requestPage<TItem>(_request: Readonly<ApiRequest>): Promise<ApiPage<TItem>> {
         void _request
@@ -52,19 +48,28 @@ function createRecordingTransport(respond: (request: ApiRequest) => unknown): Re
         void _request
         throw new Error('reports-export.service never requests an empty body.')
       },
-      async requestBlob(): Promise<Blob> {
-        throw new Error('reports-export.service never requests a blob.')
+      async requestBlob(request: Readonly<ApiRequest>): Promise<Blob> {
+        requests.push(request)
+        return blob
       },
     },
   }
 }
 
-function transportFor(payload: ExportAcceptedPayload): RecordingTransport {
-  return createRecordingTransport(() => payload)
-}
+const API_BASE_URL = '/api/v1'
 
-function transportForStatus(status: ExportJobStatus): RecordingTransport {
-  return createRecordingTransport(() => status)
+const CSV_BODY = 'code,name\nIT-1,حاسوب\n'
+
+function csvResponse() {
+  return new HttpResponse(CSV_BODY, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'X-Export-Row-Limit': '10000',
+      'X-Export-Total-Rows': '1',
+      'X-Export-Row-Count': '1',
+    },
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -72,134 +77,186 @@ function transportForStatus(status: ExportJobStatus): RecordingTransport {
 // ---------------------------------------------------------------------------
 
 describe('reports-export.service', () => {
-  describe('exportReport', () => {
-    it('returns sync result with Blob for 200 response', async () => {
-      const pdfBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46]) // %PDF
-      const { transport, requests } = transportFor(
-        new Blob([pdfBytes], { type: 'application/pdf' }),
-      )
+  describe('exportReport (recording transport)', () => {
+    it('requests a CSV blob from the inventory export path', async () => {
+      const { transport, requests, blob } = createRecordingTransport()
       const service = createReportsExportService(transport)
 
-      const result = await service.exportReport('inventory', 'pdf')
+      const result = await service.exportReport('inventory', { warehouseId: 'wh-001' })
 
+      expect(result).toBe(blob)
+      expect(result.type).toBe('text/csv; charset=utf-8')
       expect(requests.at(-1)?.path).toBe('/reports/inventory/export')
       expect(requests.at(-1)?.method).toBe('GET')
-      expect(result.type).toBe('sync')
-      if (result.type === 'sync') {
-        expect(result.blob).toBeInstanceOf(Blob)
-        expect(result.blob.type).toBe('application/pdf')
-        expect(new Uint8Array(await result.blob.arrayBuffer())).toEqual(pdfBytes)
-        expect(result.filename).toMatch(/^EIAMS_inventory_.*\.pdf$/)
-      }
+      expect(requests.at(-1)?.query).toEqual({ format: 'csv', warehouseId: 'wh-001' })
     })
 
-    it('returns async jobId for 202 response', async () => {
-      const { transport } = transportFor({ jobId: 'test-job-123', status: 'processing' })
+    it('sends only the keys the assets endpoint binds, even when extras are given', async () => {
+      const { transport, requests } = createRecordingTransport()
       const service = createReportsExportService(transport)
 
-      const result = await service.exportReport('assets', 'pdf')
-
-      expect(result.type).toBe('async')
-      if (result.type === 'async') {
-        expect(result.jobId).toBe('test-job-123')
-      }
-    })
-
-    it('forwards only defined filter params', async () => {
-      const { transport, requests } = transportFor(
-        new Blob([new Uint8Array()], { type: 'application/pdf' }),
-      )
-      const service = createReportsExportService(transport)
-
-      const filters: ExportFilters = {
+      const filters: ReportExportFilters = {
         warehouseId: 'wh-001',
-        // dateFrom/dateTo intentionally omitted
+        status: 'InStock',
+        materialId: 'mat-1',
+        search: 'حاسوب',
+        fromUtc: '2026-01-01T00:00:00.000Z',
+        toUtc: '2026-01-31T00:00:00.000Z',
+        movementType: 'Receipt',
       }
 
-      await service.exportReport('inventory', 'pdf', filters)
+      await service.exportReport('assets', filters)
 
-      const request = requests.at(-1)
-      expect(request?.path).toBe('/reports/inventory/export')
-      expect(request?.query).toMatchObject({
-        format: 'pdf',
+      expect(requests.at(-1)?.path).toBe('/reports/assets/export')
+      expect(requests.at(-1)?.query).toEqual({
+        format: 'csv',
         warehouseId: 'wh-001',
+        status: 'InStock',
       })
-      // dateFrom/dateTo must NOT appear in the query
-      expect(request?.query).not.toHaveProperty('dateFrom')
-      expect(request?.query).not.toHaveProperty('dateTo')
-      expect(request?.query).not.toHaveProperty('siteId')
     })
 
-    it('uses correct path for movements export', async () => {
-      const { transport, requests } = transportFor(
-        new Blob([new Uint8Array()], { type: 'text/csv' }),
-      )
+    it('renames the date window to the backend fromUtc/toUtc names for count-adjustments', async () => {
+      const { transport, requests } = createRecordingTransport()
       const service = createReportsExportService(transport)
 
-      await service.exportReport('movements', 'csv')
+      await service.exportReport('count-adjustments', {
+        warehouseId: 'wh-001',
+        fromUtc: '2026-01-01T00:00:00.000Z',
+        toUtc: '2026-01-31T23:59:59.000Z',
+        search: 'must-not-be-sent',
+      })
+
+      expect(requests.at(-1)?.path).toBe('/reports/count-adjustments/export')
+      expect(requests.at(-1)?.query).toEqual({
+        format: 'csv',
+        warehouseId: 'wh-001',
+        fromUtc: '2026-01-01T00:00:00.000Z',
+        toUtc: '2026-01-31T23:59:59.000Z',
+      })
+      expect(requests.at(-1)?.query).not.toHaveProperty('dateFrom')
+      expect(requests.at(-1)?.query).not.toHaveProperty('dateTo')
+    })
+
+    it('sends only defined filters', async () => {
+      const { transport, requests } = createRecordingTransport()
+      const service = createReportsExportService(transport)
+
+      await service.exportReport('documents', { warehouseId: 'wh-001' })
+
+      expect(requests.at(-1)?.query).toEqual({ format: 'csv', warehouseId: 'wh-001' })
+      expect(requests.at(-1)?.query).not.toHaveProperty('documentType')
+      expect(requests.at(-1)?.query).not.toHaveProperty('fromUtc')
+    })
+
+    it('uses the movements path and forwards only movements keys', async () => {
+      const { transport, requests } = createRecordingTransport()
+      const service = createReportsExportService(transport)
+
+      await service.exportReport('movements', {
+        warehouseId: 'wh-001',
+        materialId: 'mat-1',
+        movementType: 'Issue',
+        fromUtc: '2026-01-01T00:00:00.000Z',
+        toUtc: '2026-01-31T00:00:00.000Z',
+        status: 'Posted',
+        documentType: 'Issue',
+      })
 
       expect(requests.at(-1)?.path).toBe('/inventory/movements/export')
-      expect(requests.at(-1)?.query).toMatchObject({ format: 'csv' })
+      expect(requests.at(-1)?.query).toEqual({
+        format: 'csv',
+        warehouseId: 'wh-001',
+        materialId: 'mat-1',
+        movementType: 'Issue',
+        fromUtc: '2026-01-01T00:00:00.000Z',
+        toUtc: '2026-01-31T00:00:00.000Z',
+      })
     })
   })
 
-  describe('pollExportJob', () => {
-    it('returns ready status when server returns ready', async () => {
-      const { transport, requests } = transportForStatus({
-        jobId: 'job-abc',
-        status: 'ready',
-        downloadUrl: '/reports/exports/job-abc/download',
-        expiresAt: '2026-09-26T00:00:00Z',
-        recordCount: 142,
-      })
-      const service = createReportsExportService(transport)
+  describe('exportReport (MSW, real transport)', () => {
+    const cases: ReadonlyArray<{
+      reportType: ReportExportType
+      path: string
+      filters: ReportExportFilters
+      expectedSearch: string
+    }> = [
+      {
+        reportType: 'count-adjustments',
+        path: `${API_BASE_URL}/reports/count-adjustments/export`,
+        filters: {
+          warehouseId: 'wh-001',
+          fromUtc: '2026-01-01T00:00:00.000Z',
+          toUtc: '2026-01-31T23:59:59.000Z',
+        },
+        expectedSearch:
+          '?format=csv&warehouseId=wh-001&fromUtc=2026-01-01T00:00:00.000Z&toUtc=2026-01-31T23:59:59.000Z',
+      },
+      {
+        reportType: 'documents',
+        path: `${API_BASE_URL}/reports/documents/export`,
+        filters: {
+          warehouseId: 'wh-002',
+          documentType: 'Issue',
+          status: 'Posted',
+          fromUtc: '2026-02-01T00:00:00.000Z',
+          toUtc: '2026-02-28T00:00:00.000Z',
+        },
+        expectedSearch:
+          '?format=csv&warehouseId=wh-002&documentType=Issue&status=Posted&fromUtc=2026-02-01T00:00:00.000Z&toUtc=2026-02-28T00:00:00.000Z',
+      },
+    ]
 
-      const result = await service.pollExportJob('job-abc')
+    for (const { reportType, path, filters, expectedSearch } of cases) {
+      it(`carries the exact query string the ${reportType} table shows`, async () => {
+        const seen: string[] = []
+        server.use(
+          http.get(path, ({ request }) => {
+            seen.push(new URL(request.url).search)
+            return csvResponse()
+          }),
+        )
 
-      expect(requests.at(-1)?.path).toBe('/reports/exports/job-abc')
-      expect(requests.at(-1)?.method).toBe('GET')
-      expect(result.status).toBe('ready')
-      expect(result).toMatchObject({
-        jobId: 'job-abc',
-        status: 'ready',
-        downloadUrl: '/reports/exports/job-abc/download',
-        recordCount: 142,
+        const blob = await reportsExportService.exportReport(reportType, filters)
+
+        expect(seen).toEqual([expectedSearch])
+        expect(await blob.text()).toBe(CSV_BODY)
       })
+    }
+
+    it('still omits undefined filters over the wire', async () => {
+      const seen: string[] = []
+      server.use(
+        http.get(`${API_BASE_URL}/reports/inventory/export`, ({ request }) => {
+          seen.push(new URL(request.url).search)
+          return csvResponse()
+        }),
+      )
+
+      await reportsExportService.exportReport('inventory', { warehouseId: 'wh-009' })
+
+      expect(seen).toEqual(['?format=csv&warehouseId=wh-009'])
     })
 
-    it('encodes the job id into the polling path', async () => {
-      const { transport, requests } = transportForStatus({
-        jobId: 'job / دمشق',
-        status: 'failed',
-        error: 'Export failed.',
-      })
-      const service = createReportsExportService(transport)
+    it('rejects (does not resolve a file) when the server answers an error envelope', async () => {
+      server.use(
+        http.get(`${API_BASE_URL}/reports/assets/export`, () =>
+          HttpResponse.json(
+            {
+              success: false,
+              error: {
+                code: 'FORBIDDEN',
+                message: 'Forbidden.',
+                details: null,
+                request_id: 'test-request-id',
+              },
+            },
+            { status: 403 },
+          ),
+        ),
+      )
 
-      const result = await service.pollExportJob('job / دمشق')
-
-      expect(requests.at(-1)?.path).toBe(`/reports/exports/${encodeURIComponent('job / دمشق')}`)
-      expect(result).toEqual({ jobId: 'job / دمشق', status: 'failed', error: 'Export failed.' })
-    })
-
-    it('returns failed status when all poll attempts return processing', async () => {
-      const { transport } = transportForStatus({
-        jobId: 'job-slow',
-        status: 'processing',
-        progress: 50,
-      })
-      const service = createReportsExportService(transport)
-
-      vi.useFakeTimers()
-
-      const pollPromise = service.pollExportJob('job-slow')
-
-      // Advance past MAX_POLL_ATTEMPTS * POLL_INTERVAL_MS (150 * 2000ms)
-      await vi.advanceTimersByTimeAsync(310_000)
-
-      const result = await pollPromise
-      expect(result.status).toBe('failed')
-
-      vi.useRealTimers()
+      await expect(reportsExportService.exportReport('assets')).rejects.toBeTruthy()
     })
   })
 })

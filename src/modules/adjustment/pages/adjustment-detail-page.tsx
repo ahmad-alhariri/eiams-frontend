@@ -19,6 +19,7 @@ import { LoadingSpinner } from '@/shared/feedback/loading-spinner'
 import { ContentCard } from '@/shared/layout/content-card'
 import { DetailField } from '@/shared/layout/detail-field'
 import { PageHeader } from '@/shared/layout/page-header'
+import { Button, buttonVariants } from '@/shared/ui/button'
 import { formatDateTime } from '@/shared/utils/format'
 
 /**
@@ -55,6 +56,16 @@ export default function AdjustmentDetailPage() {
       <ErrorState
         title="تعذّر تحميل سند التسوية"
         description="تعذّر جلب بيانات هذا السند. حاول مرة أخرى."
+        action={
+          <Button
+            type="button"
+            variant="outline"
+            disabled={detailQuery.isFetching}
+            onClick={() => void detailQuery.refetch()}
+          >
+            إعادة المحاولة
+          </Button>
+        }
       />
     )
   }
@@ -66,6 +77,16 @@ export default function AdjustmentDetailPage() {
       <ErrorState
         title="تعذّر تحميل سياسة الترحيل"
         description="تعذّر جلب تقييم الخادم لإمكانية ترحيل هذا السند. حاول مرة أخرى."
+        action={
+          <Button
+            type="button"
+            variant="outline"
+            disabled={policyQuery.isFetching}
+            onClick={() => void policyQuery.refetch()}
+          >
+            إعادة المحاولة
+          </Button>
+        }
       />
     )
   }
@@ -84,10 +105,7 @@ export default function AdjustmentDetailPage() {
           </>
         }
         toolbar={
-          <Link
-            className="rounded-md border border-border px-4 py-2 text-sm font-medium text-foreground"
-            to={ROUTE_PATHS.adjustments}
-          >
+          <Link className={buttonVariants({ variant: 'outline' })} to={ROUTE_PATHS.adjustments}>
             العودة إلى سندات التسوية
           </Link>
         }
@@ -142,7 +160,7 @@ export default function AdjustmentDetailPage() {
                     <th scope="col" className="px-3 py-2 text-start font-medium">
                       المادة
                     </th>
-                    <th scope="col" className="px-3 py-2 text-start font-medium">
+                    <th scope="col" className="px-3 py-2 text-end font-medium">
                       فرق الكمية (+/−)
                     </th>
                     <th scope="col" className="px-3 py-2 text-start font-medium">
@@ -165,7 +183,7 @@ export default function AdjustmentDetailPage() {
                           </span>
                         ))}
                       </td>
-                      <td className="px-3 py-2 text-foreground" dir="ltr">
+                      <td className="px-3 py-2 text-end tabular-nums text-foreground" dir="ltr">
                         {line.difference > 0 ? `+${line.difference}` : line.difference}
                       </td>
                       <td className="px-3 py-2 text-muted-foreground">{line.reason}</td>

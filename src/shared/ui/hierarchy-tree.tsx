@@ -14,7 +14,7 @@
  * optional edit action is a separate real `<button>` with an Arabic
  * `aria-label` that names the record being edited. The root list exposes the
  * tree under a consumer-supplied `ariaLabel`. Keyboard activation follows the
- * native semantics of those controls â€” focus, Enter/Space, and screen-reader
+ * native semantics of those controls — focus, Enter/Space, and screen-reader
  * announcement work without extra wiring.
  *
  * Status type

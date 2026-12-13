@@ -4,9 +4,12 @@ import type { IssueDraftDetails } from '@/shared/documents/types/document-wire.t
 
 /**
  * IssueTo petal capture (e16-t01), contract-shaped with no v2 behavior: the
- * form vocabulary mirrors the live `PartyType` quartet exactly, so every
- * server record is representable and no unknown-value fallback path is
- * needed beyond the label helper's defensive default.
+ * form vocabulary is the issue-writable subset of the live `PartyType` quartet
+ * (`Employee`, `OrganizationalUnit`, `Site`) — `External` is deliberately NOT
+ * an issue recipient write value: the backend Issue counterpart lookup serves
+ * no External counterpart, so offering it would only produce unsubmittable
+ * drafts. Read-side label mapping still covers `External` so historical or
+ * foreign server records stay readable (see {@link recipientTypeLabelAr}).
  *
  * NOTE: there is deliberately NO `src/modules/issue/services/` file. The
  * frontend consumes no issue-specific endpoint — the consumer baseline
@@ -19,13 +22,26 @@ import type { IssueDraftDetails } from '@/shared/documents/types/document-wire.t
  * document engine owns the `complete-draft` write".
  */
 
-/** Live `Domain.Common.PartyType` values an issue recipient may take. */
-export const ISSUE_RECIPIENT_TYPES = ['Employee', 'OrganizationalUnit', 'Site', 'External'] as const
+/**
+ * Live `Domain.Common.PartyType` values an issue recipient may take on the
+ * WRITE path. `External` is excluded: the backend Issue counterpart lookup
+ * offers no External counterpart, so the select must not offer it either.
+ */
+export const ISSUE_RECIPIENT_TYPES = ['Employee', 'OrganizationalUnit', 'Site'] as const
 
 export type IssueRecipientType = (typeof ISSUE_RECIPIENT_TYPES)[number]
 
-/** Arabic labels for the recipient-type select on the issue create form. */
-export const ISSUE_RECIPIENT_TYPE_LABELS_AR: Readonly<Record<IssueRecipientType, string>> = {
+/**
+ * Arabic labels for the recipient-type select on the issue create form.
+ *
+ * Typed wider than {@link IssueRecipientType} on purpose: the `External`
+ * entry is READ-side only — it keeps {@link recipientTypeLabelAr} able to
+ * label historical or foreign `recipientType` values — and must never appear
+ * in the select options (those iterate {@link ISSUE_RECIPIENT_TYPES}).
+ */
+export const ISSUE_RECIPIENT_TYPE_LABELS_AR: Readonly<
+  Record<IssueRecipientType | 'External', string>
+> = {
   Employee: 'موظف',
   OrganizationalUnit: 'وحدة تنظيمية',
   Site: 'موقع',
@@ -33,9 +49,10 @@ export const ISSUE_RECIPIENT_TYPE_LABELS_AR: Readonly<Record<IssueRecipientType,
 }
 
 /**
- * Arabic label for a server `recipientType` value. All four contract values
- * map to their label; any foreign value (e.g. an older server seed) renders
- * as-is so records stay readable.
+ * Arabic label for a server `recipientType` value. All three writable values
+ * map to their label, and `External` still maps to 'جهة خارجية' so old or
+ * foreign records stay readable on the detail projection; any other foreign
+ * value renders as-is.
  */
 export function recipientTypeLabelAr(recipientType: string): string {
   return ISSUE_RECIPIENT_TYPE_LABELS_AR[recipientType as IssueRecipientType] ?? recipientType

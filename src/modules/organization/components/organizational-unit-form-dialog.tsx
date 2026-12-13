@@ -14,6 +14,8 @@ import {
   type OrganizationalUnitFormValues,
 } from '@/modules/organization/schemas/organizational-unit.schemas'
 import type { OrganizationalUnit } from '@/modules/organization/types/organization.types'
+import { MAX_WIRE_PAGE_SIZE } from '@/shared/api/pagination'
+import { ReferenceLimitNote } from '@/shared/feedback/reference-limit-note'
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/shared/forms/form'
 import { submitWithServerErrors } from '@/shared/forms/server-errors'
 import { Button } from '@/shared/ui/button'
@@ -29,7 +31,7 @@ import { Input } from '@/shared/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { ORGANIZATIONAL_UNIT_TYPE_OPTIONS } from '../constants/organization-constants'
 
-const REFERENCE_PAGE = { page: 0, pageSize: 200 } as const
+const REFERENCE_PAGE = { page: 1, pageSize: MAX_WIRE_PAGE_SIZE } as const
 const SERVER_ERROR_KEYS = ['siteId', 'parentId', 'name', 'code', 'unitType'] as const
 
 /** Arabic note shown in place of an editable control on the create-only fields. */
@@ -274,6 +276,11 @@ export function OrganizationalUnitFormDialog({
                       </SelectContent>
                     </Select>
                     <FormMessage />
+                    <ReferenceLimitNote
+                      loadedCount={siteQuery.data?.items.length}
+                      totalCount={siteQuery.data?.totalItems}
+                      hint="تُعرض المواقع من أول مئة موقع فقط."
+                    />
                   </FormItem>
                 )}
               />
@@ -307,6 +314,11 @@ export function OrganizationalUnitFormDialog({
                       </SelectContent>
                     </Select>
                     <FormMessage />
+                    <ReferenceLimitNote
+                      loadedCount={unitsQuery.data?.items.length}
+                      totalCount={unitsQuery.data?.totalItems}
+                      hint="تُعرض الوحدات التنظيمية من أول مئة وحدة فقط."
+                    />
                   </FormItem>
                 )}
               />

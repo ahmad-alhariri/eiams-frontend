@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { apiJson, okJson, okPageJson } from '@/test/msw/envelope'
+import { apiJson, okPageJson } from '@/test/msw/envelope'
 import { wireDocumentSummary } from '@/test/msw/document-wire-fixtures'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -54,11 +54,17 @@ describe('ReceivingDocumentsListPage', () => {
       http.get(`${API_BASE_URL}/warehouse-documents`, async ({ request }) => {
         const url = new URL(request.url)
         expect(url.searchParams.get('documentType')).toBe('Receiving')
-        // The list read is served as the wire summary. It carries `warehouseId`
-        // and no display reference, which is why the row shows the id.
+        // The list read is served as the wire summary: it carries `warehouseId`
+        // and no display reference, so the label must come from the seam's
+        // warehouse lookup, not from this document request.
         return okPageJson([wireDocumentSummary(document)])
       }),
-      http.get(`${API_BASE_URL}/warehouses`, () => okJson([warehouse])),
+      http.get(`${API_BASE_URL}/warehouses`, ({ request }) => {
+        const params = new URL(request.url).searchParams
+        expect(params.get('page')).toBe('1')
+        expect(params.get('pageSize')).toBe('100')
+        return okPageJson([warehouse])
+      }),
     )
 
     render(<ReceivingDocumentsListPage />, { wrapper: createWrapper() })
@@ -71,9 +77,10 @@ describe('ReceivingDocumentsListPage', () => {
         screen.getByRole('link', { name: document.systemReferenceNumber }),
       ).toBeInTheDocument(),
     )
-    // The list projection identifies a warehouse by id only — it carries no display
-    // reference — so the row renders the id the server actually sent.
-    expect(screen.getByText(document.warehouse.id)).toBeInTheDocument()
+    // The seam resolves the projection's `warehouseId` against the warehouse
+    // list, so the row shows a readable label instead of the raw UUID.
+    expect(await screen.findByText(warehouse.name)).toBeInTheDocument()
+    expect(screen.queryByText(document.warehouse.id)).not.toBeInTheDocument()
     expect(screen.getByText('مسودة')).toBeInTheDocument()
   })
 
@@ -82,6 +89,9 @@ describe('ReceivingDocumentsListPage', () => {
       http.get(`${API_BASE_URL}/warehouse-documents`, () =>
         apiJson({ titleAr: 'تعذر جلب السندات' }, { status: 500 }),
       ),
+      // The seam's label lookup is a separate read and must not turn an
+      // unrelated document error into an unhandled warehouse request.
+      http.get(`${API_BASE_URL}/warehouses`, () => okPageJson([])),
     )
 
     render(<ReceivingDocumentsListPage />, { wrapper: createWrapper() })
@@ -94,7 +104,10 @@ describe('ReceivingDocumentsListPage', () => {
   })
 
   it('shows the Arabic empty state when the receiving page has no documents', async () => {
-    server.use(http.get(`${API_BASE_URL}/warehouse-documents`, () => okPageJson([])))
+    server.use(
+      http.get(`${API_BASE_URL}/warehouse-documents`, () => okPageJson([])),
+      http.get(`${API_BASE_URL}/warehouses`, () => okPageJson([])),
+    )
 
     render(<ReceivingDocumentsListPage />, { wrapper: createWrapper() })
 

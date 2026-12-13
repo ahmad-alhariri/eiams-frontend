@@ -652,4 +652,73 @@ describe('ReturnDocumentFormPage (FIX-R1..FIX-R5)', () => {
 
     await waitFor(() => expect(writes.completeDraftCalls).toBe(0))
   })
+
+  it(
+    'fires no second create while the first create request is still pending',
+    { timeout: 20000 },
+    async () => {
+      useDocumentHandlers()
+      let releaseCreate: () => void = () => {}
+      const createGate = new Promise<void>((resolve) => {
+        releaseCreate = resolve
+      })
+      let createCalls = 0
+      server.use(
+        http.post(`${API_BASE_URL}/warehouse-documents/complete-draft`, async ({ request }) => {
+          createCalls += 1
+          await request.json()
+          await createGate
+          return okJson(
+            wireDocumentDetails(
+              createWarehouseDocument({
+                documentId: RETURN_DOC_ID,
+                documentType: 'Return',
+                documentStatus: 'Draft',
+                systemReferenceNumber: 'EIAMS-RTN-2026-0001',
+              }),
+            ),
+          )
+        }),
+      )
+      const user = userEvent.setup()
+      const { container } = renderPage()
+
+      await screen.findByText('سند إرجاع جديد')
+      await fillHeader(user)
+      await pickOriginalIssue(user, 1)
+      await selectMaterial(user, CONSUMABLE_MATERIAL.nameAr)
+      await user.type(screen.getByLabelText('الكمية'), '5')
+      await user.type(screen.getByLabelText('سبب الإرجاع'), 'عودة المواد بعد انتهاء الحاجة')
+
+      await user.click(screen.getByRole('button', { name: 'حفظ المسودة' }))
+      await waitFor(() => expect(createCalls).toBe(1))
+
+      // While the POST is in flight the save stays disabled under its
+      // in-flight label and Cancel stays disabled too.
+      const savingButton = screen.getByRole('button', { name: 'جارٍ الحفظ...' })
+      expect(savingButton).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'إلغاء' })).toBeDisabled()
+
+      // A second click, and an implicit/programmatic submit that bypasses the
+      // disabled button, must not fire another create.
+      await user.click(savingButton)
+      const formElement = container.querySelector('form[data-slot="return-document-form"]')
+      expect(formElement).not.toBeNull()
+      if (formElement !== null) {
+        fireEvent.submit(formElement)
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      expect(createCalls).toBe(1)
+      expect(screen.getByRole('button', { name: 'جارٍ الحفظ...' })).toBeDisabled()
+
+      releaseCreate()
+      await waitFor(
+        () => {
+          expect(screen.getByText('DETAIL-LANDING')).toBeInTheDocument()
+        },
+        { timeout: 8000 },
+      )
+      expect(createCalls).toBe(1)
+    },
+  )
 })

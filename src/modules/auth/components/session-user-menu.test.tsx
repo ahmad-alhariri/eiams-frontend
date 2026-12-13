@@ -104,7 +104,9 @@ describe('SessionUserMenu', () => {
     renderMenu(sessionWith('أحمد الحريري'))
 
     const trigger = screen.getByRole('button', { name: 'قائمة المستخدم' })
-    expect(trigger).toHaveTextContent('أح')
+    // Exact avatar bubble: the definite article is skipped, so the monogram
+    // is "أح" — a substring check would also pass on the full name below.
+    expect(screen.getByText('أح')).toBeInTheDocument()
     expect(trigger).toHaveTextContent('أحمد الحريري')
     expect(trigger).toHaveAttribute('aria-haspopup', 'menu')
     expect(trigger).toHaveAttribute('aria-expanded', 'false')

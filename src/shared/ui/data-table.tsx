@@ -217,7 +217,9 @@ function DataTable<T extends RowData = RowData>({
         */}
         <table className="w-full min-w-full caption-bottom text-sm max-sm:[&_a]:inline-flex max-sm:[&_a]:items-center max-sm:[&_a]:min-h-10">
           <caption className="sr-only">
-            جدول بيانات قابل للفرز والبحث مع إمكانية اختيار الصفوف.
+            {hasSelection
+              ? 'جدول بيانات قابل للفرز والبحث مع إمكانية اختيار الصفوف.'
+              : 'جدول بيانات قابل للفرز والبحث.'}
           </caption>
           <thead className="sticky top-0 z-10 bg-primary">
             {headerGroups.map((headerGroup, groupIndex) => (
