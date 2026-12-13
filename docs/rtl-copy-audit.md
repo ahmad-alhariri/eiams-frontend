@@ -273,17 +273,27 @@ checks digits and copy only.
 
 | Rule | Allowlist | Pinned at |
 | --- | --- | --- |
-| `latin-attribute-example` | 4 markers | 4 |
+| `latin-attribute-example` | 3 markers | 3 |
 | `raw-number-interpolation` | 2 markers (the calendar) | 2 |
 
-The four `latin-attribute-example` markers are the values that are an English
-PHRASE rather than a technical token shape: «Desktop Computer», «Quantity»,
-«مثال: Department» and «مثال: Storage». Every other technical example in the
-tree is recognised by its SHAPE, which is why the exception set did not grow to
-twenty-four: the repo-wide guard in
+The three `latin-attribute-example` markers are the values that are an English
+PHRASE rather than a technical token shape: «Desktop Computer», «Quantity»
+and «مثال: Storage». Every other technical example in the tree is recognised
+by its SHAPE, which is why the exception set did not grow to twenty-four: the
+repo-wide guard in
 `src/test/error-feedback-de-duplication-standard-scans.test.ts:126` caps ALL
-`standard-allow:` markers at **10**, and the whole repository now holds **7**
-(touch-target-floor 1, latin-attribute-example 4, raw-number-interpolation 2).
+`standard-allow:` markers at **10**, and a repo-wide source scan now finds **9**
+`// standard-allow:` lines (EIAMS-PREEXISTING-TESTS-006): the genuine production
+markers are touch-target-floor 1, latin-attribute-example 3 and
+raw-number-interpolation 2, plus three lines that only quote the syntax (one
+JSDoc example, one test string literal and one eslint comment).
+
+**Why these counts changed:** commit `a414e86` replaced the fourth frontend
+`latin-attribute-example` marker's English «مثال: Department» placeholder in the
+organizational-unit form with an Arabic-only `Select`, retiring both the example
+and its exception. `src/test/rtl-copy-audit.test.ts` now pins the frontend set at
+**3** (it previously pinned 4), and the stale **7** repo-wide figure recorded
+above did not match the tree. Recorded from EIAMS-PREEXISTING-TESTS-006.
 
 ### The fence can fail
 
@@ -395,7 +405,7 @@ differs from the 2026-10-30 description above.
 - Removing `--font-sans` from `src/index.css`, or the `html { @apply
   font-sans }` rule, makes it fail on "declares the Arabic font stack" / "applies
   the Arabic chain to the document".
-- Adding a fifth `latin-attribute-example` marker makes it fail on "keeps the
+- Adding a fourth `latin-attribute-example` marker makes it fail on "keeps the
   Latin-attribute exception set small".
 - Each detector additionally carries a synthetic negative control, so a rule
   that can never fire is caught by the audit itself.

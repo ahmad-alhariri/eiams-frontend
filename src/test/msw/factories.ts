@@ -601,7 +601,7 @@ export function createOrganization(overrides: FixtureOverrides<Organization> = {
     {
       id: fixtureUuid(51),
       code: 'ORG-001',
-      name: 'الهيئة العامة للرقابة والتفتيش',
+      name: 'الهيئة المركزية للرقابة والتفتيش',
       status: 'Active',
     },
     overrides,
@@ -616,7 +616,7 @@ export function createSite(overrides: FixtureOverrides<Site> = {}): Site {
       code: 'DAM-HQ',
       name: 'المقر الرئيسي',
       location: 'دمشق',
-      governorateCode: 'DIM',
+      governorateCode: 'DAM',
       status: 'Active',
     },
     overrides,

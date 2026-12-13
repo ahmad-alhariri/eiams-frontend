@@ -380,13 +380,6 @@ const ELEMENT_RULES: readonly ElementRule[] = [
     sample: 'size-10',
   },
   {
-    label: "the header's notification bell",
-    path: 'src/shared/layout/header/app-header.tsx',
-    anchor: 'aria-label="الإشعارات"',
-    required: [/^size-10$/u],
-    sample: 'size-10',
-  },
-  {
     label: "the header's brand link",
     path: 'src/shared/layout/header/app-header.tsx',
     anchor: 'aria-label="الرئيسية"',

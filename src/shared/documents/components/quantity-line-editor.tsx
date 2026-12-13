@@ -1,4 +1,4 @@
-﻿import { IconPlus, IconTrash } from '@tabler/icons-react'
+﻿import { IconCopy, IconPlus, IconTrash } from '@tabler/icons-react'
 import dayjs from 'dayjs'
 import { useCallback, useEffect, useMemo, type ReactNode } from 'react'
 import { useFieldArray, useFormContext, useWatch } from 'react-hook-form'
@@ -18,6 +18,7 @@ import {
 import {
   balanceHintAr,
   deriveBaseQuantity,
+  NEW_OPENING_TYPES,
   OPENING_TYPE_LABELS,
   overBalance,
   QUANTITY_LINE_FEATURES_BY_TYPE,
@@ -28,6 +29,7 @@ import {
 } from '@/shared/documents/schemas/document-lines.schemas'
 import {
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -110,6 +112,9 @@ export type QuantityLineCapabilityGate =
   | { status: 'unverified'; messageAr: string; reason?: string }
 
 const BASE_UNIT_VALUE = 'base'
+
+/** Mirrors `quantityLineSchema.batchNumber.max(50)` for the character counter. */
+const BATCH_NUMBER_MAX_LENGTH = 50
 
 /**
  * The unit selector's own read state, spelled out for the user.
@@ -204,8 +209,9 @@ function MaterialSelectorControl({
         'aria-describedby':
           [formDescriptionId, error ? formMessageId : ''].filter(Boolean).join(' ') || undefined,
       }}
-      placeholder={scopeReady ? 'ابحث عن مادة...' : 'بانتظار اختيار النطاق...'}
-      emptyMessage="لا توجد مواد نشطة مطابقة ضمن نطاقك."
+      minQueryLength={0}
+      placeholder={scopeReady ? 'ابحث بالاسم أو الرمز...' : 'بانتظار اختيار النطاق...'}
+      emptyMessage="لا توجد مواد نشطة مطابقة ضمن نطاقك. ابحث بالاسم أو الرمز."
       errorMessage="تعذر البحث عن المواد ضمن نطاقك."
     />
   )
@@ -275,6 +281,7 @@ interface QuantityLineRowProps {
   features: QuantityLineFeatures
   index: number
   loadMaterials: OptionLoader<Material>
+  onDuplicate: () => void
   onRemove: () => void
   operation: CapabilityOperation
   scopeReady: boolean
@@ -301,6 +308,7 @@ function QuantityLineRow({
   features,
   index,
   loadMaterials,
+  onDuplicate,
   onRemove,
   operation,
   scopeReady,
@@ -485,6 +493,10 @@ function QuantityLineRow({
                     onChange={batchField.onChange}
                   />
                 </FormControl>
+                <FormDescription>
+                  الحروف: {toArabicDigits((batchField.value ?? '').length)}/
+                  {toArabicDigits(BATCH_NUMBER_MAX_LENGTH)}
+                </FormDescription>
                 <FormMessage />
               </FormItem>
             )}
@@ -529,13 +541,14 @@ function QuantityLineRow({
                     </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
-                    {(Object.keys(OPENING_TYPE_LABELS) as ('Correction' | 'Initial')[]).map(
-                      (openingType) => (
-                        <SelectItem key={openingType} value={openingType}>
-                          {OPENING_TYPE_LABELS[openingType]}
-                        </SelectItem>
-                      ),
-                    )}
+                    {/* D-OPEN-02: Correction is rejected at submit/post, so a new
+                        line can only be Initial. The trigger still resolves the
+                        label for a historical Correction value. */}
+                    {NEW_OPENING_TYPES.map((openingType) => (
+                      <SelectItem key={openingType} value={openingType}>
+                        {OPENING_TYPE_LABELS[openingType]}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
                 <FormMessage />
@@ -564,17 +577,29 @@ function QuantityLineRow({
         </p>
       ) : null}
       {assetSlot ?? null}
-      <Button
-        type="button"
-        variant="ghost"
-        className="justify-self-start text-destructive hover:text-destructive"
-        aria-label={`حذف البند ${toArabicDigits(index + 1)}`}
-        disabled={disabled}
-        onClick={onRemove}
-      >
-        <IconTrash aria-hidden data-icon="inline-start" />
-        إزالة البند
-      </Button>
+      <div className="flex flex-wrap items-center gap-2 justify-self-start">
+        <Button
+          type="button"
+          variant="ghost"
+          aria-label={`تكرار البند ${toArabicDigits(index + 1)}`}
+          disabled={disabled}
+          onClick={onDuplicate}
+        >
+          <IconCopy aria-hidden data-icon="inline-start" />
+          تكرار البند
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          className="text-destructive hover:text-destructive"
+          aria-label={`إزالة البند ${toArabicDigits(index + 1)}`}
+          disabled={disabled}
+          onClick={onRemove}
+        >
+          <IconTrash aria-hidden data-icon="inline-start" />
+          إزالة البند
+        </Button>
+      </div>
     </fieldset>
   )
 }
@@ -611,8 +636,8 @@ export function QuantityLineEditor({
   includeAssetMaterials = false,
   materialFilter,
 }: QuantityLineEditorProps) {
-  const { control, formState } = useFormContext<DocumentLinesContainer>()
-  const { fields, append, remove } = useFieldArray({ control, name: 'lines' })
+  const { control, formState, getValues } = useFormContext<DocumentLinesContainer>()
+  const { fields, append, insert, remove } = useFieldArray({ control, name: 'lines' })
   const materialSelector = useScopedMaterialSelector(includeAssetMaterials)
   const filteredLoadOptions = useCallback(
     async (query: string) => {
@@ -664,6 +689,42 @@ export function QuantityLineEditor({
     onCapabilityGateChange?.(capabilityGate)
   }, [capabilityGate, onCapabilityGateChange])
 
+  /**
+   * Inserts a template copy directly below the source line (`insert` gives it
+   * a fresh RHF field-array id). Materials must be unique per document
+   * (`linesHaveUniqueMaterials` in the lines schemas), so copying `materialId`
+   * verbatim would make the copy invalid the moment it is created — the copy
+   * therefore clears its material selection and derived snapshots
+   * (`materialId`, `materialNameAr`, `materialDomainId`, `materialKind`,
+   * `baseUnitId`, `baseUnitNameAr`), its server `lineId`, and its `assetIds`
+   * (asset ids belong to the source material/line). The template values that
+   * do not identify a material — quantity, unit selection, price, batch and
+   * expiry — are kept; the kept unit conversion is reset by the material
+   * picker when a new material is chosen, and the copy cannot be submitted
+   * while its material is empty, so a stale conversion never reaches the
+   * payload.
+   */
+  const duplicateLine = (index: number) => {
+    const source = getValues(`lines.${index}`)
+    if (source === undefined) {
+      return
+    }
+    const copy: QuantityLineValues = {
+      materialId: '',
+      materialNameAr: '',
+      quantity: source.quantity,
+      assetIds: [],
+      ...(source.unitId !== undefined ? { unitId: source.unitId } : {}),
+      ...(source.conversionId !== undefined ? { conversionId: source.conversionId } : {}),
+      ...(source.baseQuantity !== undefined ? { baseQuantity: source.baseQuantity } : {}),
+      ...(source.unitPrice !== undefined ? { unitPrice: source.unitPrice } : {}),
+      ...(source.batchNumber !== undefined ? { batchNumber: source.batchNumber } : {}),
+      ...(source.expiryDate !== undefined ? { expiryDate: source.expiryDate } : {}),
+      ...(source.openingType !== undefined ? { openingType: source.openingType } : {}),
+    }
+    insert(index + 1, copy)
+  }
+
   return (
     <div data-slot="quantity-line-editor" className="flex flex-col gap-3">
       {fields.length === 0 ? (
@@ -678,6 +739,7 @@ export function QuantityLineEditor({
             disabled={disabled}
             features={features}
             loadMaterials={filteredLoadOptions}
+            onDuplicate={() => duplicateLine(index)}
             onRemove={() => remove(index)}
             operation={operation}
             scopeReady={materialSelector.scopeReady}

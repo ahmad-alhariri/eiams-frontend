@@ -1,7 +1,7 @@
 # EIAMS — Architecture Overview v1.0
 
 > Enterprise Inventory & Asset Management System  
-> الهيئة العامة للرقابة والتفتيش — Syrian General Authority for Oversight and Inspection  
+> الهيئة المركزية للرقابة والتفتيش — Syrian General Authority for Oversight and Inspection  
 > July 2026
 
 ---

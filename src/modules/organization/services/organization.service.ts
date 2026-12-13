@@ -9,6 +9,7 @@ import type {
   SetSiteStatusRequest,
   SitePage,
   Organization,
+  OrganizationBrand,
   CreateOrganizationRequest,
   UpdateOrganizationRequest,
   SetOrganizationStatusRequest,
@@ -39,6 +40,7 @@ import { pathWithId } from '@/shared/services/api-path'
 
 const ORGANIZATIONS_PATH = '/organizations'
 const ORGANIZATION_PATH = '/organizations/{organizationId}'
+const ORGANIZATION_BRAND_PATH = '/organization-brand'
 const SITES_PATH = '/sites'
 const SITE_PATH = '/sites/{siteId}'
 const ORGANIZATIONAL_UNITS_PATH = '/organizational-units'
@@ -100,13 +102,15 @@ function organizationalUnitsQuery(query: ListOrganizationalUnitsQuery): WireQuer
 function employeesQuery(query: ListEmployeesQuery): WireQuery {
   return {
     ...toWireOneBasedPaginationParams(query),
-    // `GET /employees` binds `orgUnitId` and no site parameter at all
-    // (`GetEmployeesController.cs:23`). The `siteId` key that used to be sent
-    // here matched no property, so ASP.NET discarded it and the screen's site
-    // filter silently filtered nothing. `orgUnitId` is the scope parameter the
-    // server actually reads.
+    // `GET /employees` binds every key below. `siteId` is enforced through
+    // Employee → OrgUnit.SiteId intersected with the caller's allowed OU scope,
+    // so it is no longer a silently discarded key. `sortBy` is an allowlist
+    // (`FullName` only); forwarding any other value is a server-side 400.
     ...(query.orgUnitId === undefined ? {} : { orgUnitId: query.orgUnitId }),
     ...(query.search === undefined ? {} : { search: query.search }),
+    ...(query.siteId === undefined ? {} : { siteId: query.siteId }),
+    ...(query.sortBy === undefined ? {} : { sortBy: query.sortBy }),
+    ...(query.sortDirection === undefined ? {} : { sortDirection: query.sortDirection }),
     ...(query.status === undefined ? {} : { status: query.status }),
   }
 }
@@ -141,6 +145,11 @@ function organizationsQuery(query: ListOrganizationsQuery): WireQuery {
  * the server never sent.
  */
 export interface OrganizationService {
+  /**
+   * Anonymous-safe brand read. This is the ONLY organization call made from a
+   * logged-out login page: it never requires a session and returns only `name`.
+   */
+  getOrganizationBrand: (context?: RequestContext) => Promise<OrganizationBrand>
   listOrganizations: (
     query: ListOrganizationsQuery,
     context?: RequestContext,
@@ -202,6 +211,14 @@ export interface OrganizationService {
 
 export function createOrganizationService(transport: ApiTransport): OrganizationService {
   return {
+    async getOrganizationBrand(context) {
+      return await transport.request<OrganizationBrand>({
+        path: ORGANIZATION_BRAND_PATH,
+        method: 'GET',
+        ...withSignal(context),
+      })
+    },
+
     async listOrganizations(query, context) {
       return await transport.requestPage<Organization>({
         path: ORGANIZATIONS_PATH,

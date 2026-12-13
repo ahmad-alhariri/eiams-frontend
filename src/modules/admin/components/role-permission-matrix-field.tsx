@@ -4,6 +4,7 @@ import type {
   PermissionMatrixRow,
   RolePermissionsFormValues,
 } from '@/modules/admin/schemas/role-permissions.schemas'
+import { ROLE_SCOPE_TYPE_LABELS_AR } from '@/modules/admin/types/role.types'
 import { FormField, FormItem, FormMessage } from '@/shared/forms/form'
 import { Checkbox } from '@/shared/ui/checkbox'
 
@@ -14,9 +15,15 @@ export interface RolePermissionMatrixFieldProps {
   rows: readonly PermissionMatrixRow[]
 }
 
-/** Renders a permission's allowed scope types as an Arabic phrase. */
+/**
+ * Renders a permission's allowed scope types with the shared Arabic labels.
+ * Known enum members never leak their raw English wire names; an unrecognised
+ * value is kept verbatim rather than silently dropped.
+ */
 function scopeTypesLabel(row: PermissionMatrixRow): string {
-  return row.allowedScopeTypes.join('، ')
+  return row.allowedScopeTypes
+    .map((scopeType) => ROLE_SCOPE_TYPE_LABELS_AR[scopeType] ?? scopeType)
+    .join('، ')
 }
 
 /** Shared editable matrix seam used by both role-permission surfaces. */

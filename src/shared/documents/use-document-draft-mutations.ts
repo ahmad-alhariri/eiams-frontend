@@ -3,7 +3,10 @@ import { useRef } from 'react'
 
 import { useActiveScopeContext } from '@/modules/auth/hooks/use-active-scope-context'
 import { documentService } from '@/shared/documents/document-transport'
-import type { CompleteDraftRequest } from '@/shared/documents/types/document-wire.types'
+import type {
+  CompleteDraftRequest,
+  WarehouseDocumentDetails,
+} from '@/shared/documents/types/document-wire.types'
 import {
   DOCUMENT_RESOURCE,
   useInvalidateDocumentDetail,
@@ -68,6 +71,35 @@ export interface PaperReferenceInput {
   readonly paperDocumentYear: number
 }
 
+/** Approved Arabic copy for the partial-create recovery surface. */
+export const DRAFT_PAPER_REFERENCE_FAILURE_AR = 'أُنشئت المسودة، لكن تعذّر حفظ الرقم الورقي.'
+
+/**
+ * The draft create SUCCEEDED but its follow-up paper-reference write FAILED.
+ *
+ * The document is real and already server-side, so the mutation must not
+ * pretend nothing was saved. The created detail and the attempted paper pair
+ * ride on this error: the page can then offer navigation and a paper-only
+ * retry without ever re-running `complete-draft`.
+ */
+export class DraftPaperReferenceError extends Error {
+  readonly createdDocument: WarehouseDocumentDetails
+  readonly paperReference: PaperReferenceInput
+  readonly originalError: unknown
+
+  constructor(
+    createdDocument: WarehouseDocumentDetails,
+    paperReference: PaperReferenceInput,
+    originalError: unknown,
+  ) {
+    super(DRAFT_PAPER_REFERENCE_FAILURE_AR)
+    this.name = 'DraftPaperReferenceError'
+    this.createdDocument = createdDocument
+    this.paperReference = paperReference
+    this.originalError = originalError
+  }
+}
+
 export interface CompleteDraftVariables {
   readonly request: CompleteDraftRequest
   /**
@@ -90,9 +122,10 @@ export interface CompleteDraftVariables {
  * mutation response would put a document addressable at a cache key whose scope
  * this hook does not own.
  *
- * A failure in the paper-reference write rejects the mutation, so the page shows
- * one Arabic error and does not navigate to a document whose paper reference was
- * never stored. Two writes, not one, because the backend has two routes.
+ * A failure in the paper-reference write still rejects the mutation, but the
+ * created draft is not lost: the rejection is a `DraftPaperReferenceError`
+ * carrying the created id, so the page can navigate to the real draft or retry
+ * ONLY the paper pair. Two writes, not one, because the backend has two routes.
  *
  * Idempotency: one key per user-approved save. It is minted on the first submit
  * and kept for every retry of that same save — the server, not the browser, owns
@@ -112,11 +145,15 @@ export function useCompleteDraftMutation() {
         .completeDraft(variables.request, withIdempotencyKey(idempotencyKeyRef.current))
         .then(async (details) => {
           if (variables.paperReference !== undefined) {
-            await documentService.updatePaperReference(details.id, {
-              expectedRowVersion: details.rowVersion,
-              paperDocumentNumber: variables.paperReference.paperDocumentNumber,
-              paperDocumentYear: variables.paperReference.paperDocumentYear,
-            })
+            try {
+              await documentService.updatePaperReference(details.id, {
+                expectedRowVersion: details.rowVersion,
+                paperDocumentNumber: variables.paperReference.paperDocumentNumber,
+                paperDocumentYear: variables.paperReference.paperDocumentYear,
+              })
+            } catch (error) {
+              throw new DraftPaperReferenceError(details, variables.paperReference, error)
+            }
           }
           return details
         })
@@ -126,10 +163,52 @@ export function useCompleteDraftMutation() {
       await invalidateDocumentLists(queryClient, activeScopeCacheKey)
       await invalidateDetail(details.id)
     },
+    onError: async (error) => {
+      if (!(error instanceof DraftPaperReferenceError)) return
+      // The draft exists even though the mutation failed: refresh the list and
+      // the detail branch so recovery navigation never reads a stale cache.
+      // The idempotency key deliberately stays put — a second Save from this
+      // same mounted form must dedupe on the server, not mint another draft.
+      await invalidateDocumentLists(queryClient, activeScopeCacheKey)
+      await invalidateDetail(error.createdDocument.id)
+    },
+  })
+}
+
+/**
+ * Retries ONLY the paper-reference write of a draft that already exists.
+ * `complete-draft` is never re-run, so recovery cannot create a duplicate.
+ *
+ * The first write may have failed on a stale `expectedRowVersion` (409), so the
+ * retry re-reads the detail and guards on the version the server holds now; on
+ * a transport failure the version is unchanged and the re-read is harmless.
+ */
+export function useRetryPaperReferenceMutation(documentId: string | null) {
+  const invalidateDetail = useInvalidateDocumentDetail()
+
+  return useMutation<void, Error, PaperReferenceInput>({
+    mutationFn: async (paperReference) => {
+      if (documentId === null) throw new Error('documentId is required')
+      const details = await documentService.getDocument(documentId)
+      await documentService.updatePaperReference(documentId, {
+        expectedRowVersion: details.rowVersion,
+        paperDocumentNumber: paperReference.paperDocumentNumber,
+        paperDocumentYear: paperReference.paperDocumentYear,
+      })
+    },
+    onSuccess: () => {
+      if (documentId !== null) void invalidateDetail(documentId)
+    },
   })
 }
 
 export function documentDraftMutationError(error: unknown): string {
-  const normalized = normalizeApiError(error)
+  // A partial failure carries the rejected write: keep its approved Arabic
+  // copy available for callers that can only render a banner.
+  const actual =
+    error instanceof DraftPaperReferenceError && error.originalError !== undefined
+      ? error.originalError
+      : error
+  const normalized = normalizeApiError(actual)
   return normalized.titleAr ?? 'تعذر حفظ المستند. حاول مرة أخرى.'
 }

@@ -232,6 +232,17 @@ export function createApiClient({
         throw error
       }
 
+      // `/auth/refresh` is only meaningful when this runtime holds a session
+      // credential. An anonymous protected call (e.g. the login page's brand
+      // query before it learned better) arrives with no Authorization header
+      // and no cookie the browser can describe, so refreshing it can only
+      // answer 400 USERS_INVALID_REFRESH_TOKEN and add to the shared per-IP
+      // limiter. Let that 401 surface on its own instead. A genuine expired
+      // access token is still held here, so that case keeps refreshing.
+      if (!sessionAdapter.hasAccessToken()) {
+        throw error
+      }
+
       error.config._eiamsAuthRetry = true
       await sessionAdapter.refreshSession()
       return client.request(error.config)

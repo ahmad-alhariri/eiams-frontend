@@ -40,14 +40,11 @@ function IssuePetalView({ info }: { info: IssueToResponse }) {
       <DetailField label="نوع الجهة المستلمة">
         {recipientTypeLabelAr(info.recipientType)}
       </DetailField>
-      {/* The projection carries the recipient as id + optional display name; the id is
-          shown when the server resolved no name, rather than a blank row. */}
+      {/* The projection carries the recipient as id + optional display name; when
+          the server resolved no name we show a stable Arabic fallback rather than
+          leaking the raw UUID into the row. */}
       <DetailField label="الجهة المستلمة">
-        {info.recipientDisplayName ?? (
-          <span dir="ltr" className="break-all font-mono text-xs">
-            {info.recipientId}
-          </span>
-        )}
+        {info.recipientDisplayName ?? <span>لم يُحلَّ اسم الجهة</span>}
       </DetailField>
       <DetailField label="سبب الصرف">{info.issueReason}</DetailField>
     </dl>

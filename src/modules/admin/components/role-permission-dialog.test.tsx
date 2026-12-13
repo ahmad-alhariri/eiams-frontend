@@ -3,12 +3,14 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { HttpResponse, http } from 'msw'
 import { useState, type PropsWithChildren } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { RolePermissionDialog } from '@/modules/admin/components/role-permission-dialog'
+import { ROLE_STALE_VERSION_MESSAGE_AR } from '@/modules/admin/schemas/role-permissions.schemas'
 import { createPermissionCatalogEntry, createRoleProjection } from '@/test/msw/factories'
 import { errJson, okJson, okPageJson } from '@/test/msw/envelope'
 import { server } from '@/test/msw/server'
+import { toast } from '@/shared/ui/toast-manager'
 import type { RoleProjection } from '@/modules/admin/types/role.types'
 
 const activeScope = vi.hoisted(() => ({
@@ -56,6 +58,24 @@ function DialogHost({ role }: { role: RoleProjection }) {
     </div>
   )
 }
+
+/** Accepts the same confirmation the full role-permissions page requires before saving. */
+async function confirmSave(user: ReturnType<typeof userEvent.setup>) {
+  const confirmation = await screen.findByRole('alertdialog', {
+    name: 'تأكيد حفظ صلاحيات الدور',
+  })
+  await user.click(within(confirmation).getByRole('button', { name: 'حفظ الصلاحيات' }))
+}
+
+beforeEach(() => {
+  // The dialog owns a reloadable role query for stale-version recovery, exactly as the
+  // full page does. Keep it satisfied so only the behaviour under test varies per case.
+  server.use(
+    http.get(`${API_BASE_URL}/admin/roles/${ROLE_ID}`, () =>
+      okJson(createRoleProjection({ id: ROLE_ID })),
+    ),
+  )
+})
 
 afterEach(() => {
   activeScope.key = { kind: 'enterprise' }
@@ -121,6 +141,7 @@ describe('RolePermissionDialog', () => {
     expect(manageCheckbox).toBeChecked()
 
     await user.click(within(dialog).getByRole('button', { name: 'حفظ الصلاحيات' }))
+    await confirmSave(user)
 
     await waitFor(() =>
       expect(receivedBodies).toEqual([
@@ -158,6 +179,7 @@ describe('RolePermissionDialog', () => {
     const dialog = await screen.findByRole('dialog')
     await user.click(await within(dialog).findByRole('checkbox', { name: 'إدارة الأدوار' }))
     await user.click(within(dialog).getByRole('button', { name: 'حفظ الصلاحيات' }))
+    await confirmSave(user)
 
     await waitFor(() =>
       expect(receivedBodies).toEqual([
@@ -228,8 +250,116 @@ describe('RolePermissionDialog', () => {
     const dialog = await screen.findByRole('dialog')
     await user.click(await within(dialog).findByRole('checkbox', { name: 'إدارة الأدوار' }))
     await user.click(within(dialog).getByRole('button', { name: 'حفظ الصلاحيات' }))
+    await confirmSave(user)
 
     expect(await within(dialog).findByText('اسم الدور مستخدم مسبقاً.')).toBeInTheDocument()
     expect(within(dialog).getByRole('checkbox', { name: 'إدارة الأدوار' })).toBeChecked()
+  })
+
+  it('requires the same Arabic confirmation as the page before replacing permissions', async () => {
+    const user = userEvent.setup()
+    const role = createRoleProjection({
+      id: ROLE_ID,
+      permissionCodes: ['admin.role.view'],
+      rowVersion: 7,
+    })
+    let saveAttempts = 0
+
+    server.use(
+      http.get(`${API_BASE_URL}/admin/permissions`, () =>
+        okPageJson([viewPermission(), managePermission()]),
+      ),
+      http.put(`${API_BASE_URL}/admin/roles/${ROLE_ID}/permissions`, async () => {
+        saveAttempts += 1
+        return okJson({ ...role, rowVersion: 8 })
+      }),
+    )
+
+    render(<DialogHost role={role} />, { wrapper: createWrapper() })
+    await user.click(screen.getByRole('button', { name: `تعديل صلاحيات ${role.nameAr}` }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(await within(dialog).findByRole('checkbox', { name: 'إدارة الأدوار' }))
+    await user.click(within(dialog).getByRole('button', { name: 'حفظ الصلاحيات' }))
+
+    const confirmation = await screen.findByRole('alertdialog', {
+      name: 'تأكيد حفظ صلاحيات الدور',
+    })
+    expect(
+      within(confirmation).getByText(
+        'سيتم استبدال قائمة صلاحيات هذا الدور بالكامل. يعيد الخادم احتساب الصلاحيات الفعلية حسب نطاق كل مستخدم.',
+      ),
+    ).toBeInTheDocument()
+    expect(saveAttempts).toBe(0)
+
+    await user.click(within(confirmation).getByRole('button', { name: 'إلغاء' }))
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('alertdialog', { name: 'تأكيد حفظ صلاحيات الدور' }),
+      ).not.toBeInTheDocument(),
+    )
+    expect(saveAttempts).toBe(0)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('reports a stale version, reloads role data and keeps the dialog open', async () => {
+    const user = userEvent.setup()
+    const role = createRoleProjection({
+      id: ROLE_ID,
+      permissionCodes: ['admin.role.view'],
+      rowVersion: 7,
+    })
+    let roleLoads = 0
+    let saveAttempts = 0
+    const errorSpy = vi.spyOn(toast, 'error')
+
+    server.use(
+      http.get(`${API_BASE_URL}/admin/roles/${ROLE_ID}`, () => {
+        roleLoads += 1
+        return okJson(role)
+      }),
+      http.get(`${API_BASE_URL}/admin/permissions`, () =>
+        okPageJson([viewPermission(), managePermission()]),
+      ),
+      http.put(`${API_BASE_URL}/admin/roles/${ROLE_ID}/permissions`, async () => {
+        saveAttempts += 1
+        return errJson(409, {
+          code: 'ROLES_ROW_VERSION_MISMATCH',
+          message: 'Role version mismatch.',
+        })
+      }),
+    )
+
+    render(<DialogHost role={role} />, { wrapper: createWrapper() })
+    await user.click(screen.getByRole('button', { name: `تعديل صلاحيات ${role.nameAr}` }))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(await within(dialog).findByRole('checkbox', { name: 'إدارة الأدوار' }))
+    await user.click(within(dialog).getByRole('button', { name: 'حفظ الصلاحيات' }))
+    await confirmSave(user)
+
+    await waitFor(() => expect(saveAttempts).toBe(1))
+    await waitFor(() =>
+      expect(
+        errorSpy.mock.calls.some(
+          ([options]) =>
+            options.title === 'تغيرت البيانات من قبل مستخدم آخر. حدّث الصفحة ثم أعد المحاولة.',
+        ),
+      ).toBe(true),
+    )
+    // The role-specific guidance survives the reportApiError migration in BOTH
+    // reports (the hook's and the recovery branch's), never the generic fallback.
+    expect(
+      errorSpy.mock.calls.every(
+        ([options]) => options.description === ROLE_STALE_VERSION_MESSAGE_AR,
+      ),
+    ).toBe(true)
+    // Only one write was attempted: a stale selection was not silently replayed, the
+    // role data was reloaded, and the dialog stayed open with the user's selection.
+    await waitFor(() => expect(roleLoads).toBeGreaterThan(1))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(
+      within(screen.getByRole('dialog')).getByRole('checkbox', { name: 'إدارة الأدوار' }),
+    ).toBeChecked()
+    errorSpy.mockRestore()
   })
 })

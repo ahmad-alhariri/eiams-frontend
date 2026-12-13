@@ -279,8 +279,8 @@ describe('CountQuantityWorkspace (e20-t06, hbfu)', () => {
     renderWorkspace()
 
     expect(await screen.findByText('حاسوب محمول')).toBeInTheDocument()
-    expect(screen.getByText(/أصل مسسلسيل/)).toBeInTheDocument()
-    expect(screen.getByText(/aa000000-0000-4000-8000-0000000000aa/)).toBeInTheDocument()
+    expect(screen.getByText(/أصل مسلسل/)).toBeInTheDocument()
+    expect(screen.queryByText(/aa000000-0000-4000-8000-0000000000aa/)).not.toBeInTheDocument()
     // No numeric quantity input for an asset line — presence toggle instead.
     expect(screen.queryByLabelText('الكمية الفعلية لـ حاسوب محمول')).toBeNull()
 

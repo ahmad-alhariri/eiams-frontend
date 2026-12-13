@@ -16,7 +16,7 @@ describe('WarehouseInitializationBadge', () => {
     const badge = screen.getByTestId('warehouse-initialization-badge')
     expect(badge.getAttribute('data-status')).toBe('Initialized')
     expect(badge.textContent).toContain('مهيأ (بحركة)')
-    expect(badge.textContent).toContain('2026-01-01')
+    expect(badge.textContent).toContain('١ يناير ٢٠٢٦')
   })
 
   it('renders the "ZeroStock" chip when the warehouse was initialized via the zero-stock path', () => {
@@ -29,6 +29,21 @@ describe('WarehouseInitializationBadge', () => {
     render(<WarehouseInitializationBadge status="Reversed" />)
     const badge = screen.getByTestId('warehouse-initialization-badge')
     expect(badge.textContent).toContain('معكوس')
+  })
+
+  it('renders a loading chip instead of nothing while the state is being read', () => {
+    render(<WarehouseInitializationBadge status={undefined} isLoading />)
+    const badge = screen.getByTestId('warehouse-initialization-badge')
+    expect(badge.getAttribute('data-state')).toBe('loading')
+    expect(badge.textContent).toContain('جارٍ التحقق من حالة التهيئة')
+  })
+
+  it('renders an Arabic error chip with a retry action when the state read failed', () => {
+    render(<WarehouseInitializationBadge status={undefined} isError onRetry={() => {}} />)
+    const badge = screen.getByTestId('warehouse-initialization-badge')
+    expect(badge.getAttribute('data-state')).toBe('error')
+    expect(badge.textContent).toContain('تعذّر التحقق من حالة التهيئة')
+    expect(screen.getByRole('button', { name: 'إعادة المحاولة' })).toBeInTheDocument()
   })
 
   it('renders nothing when the status is missing', () => {

@@ -18,10 +18,11 @@ describe('issueResponsibilityPreview', () => {
     }
   })
 
-  it('maps External to Operational custody', () => {
-    const preview = issueResponsibilityPreview('External', 'مؤسسة الشام')
-    expect(preview.custodyKind).toBe('Operational')
-    expect(preview.messageAr).toContain('مؤسسة الشام')
+  it('renders no preview for External — it is not an issue recipient write value', () => {
+    expect(issueResponsibilityPreview('External', 'مؤسسة الشام')).toEqual({
+      custodyKind: null,
+      messageAr: null,
+    })
   })
 
   it('falls back to the recipient-type label when no display name is captured yet', () => {

@@ -209,7 +209,7 @@ export function CountQuantityWorkspace({
               <CountMaterialName materialId={row.original.materialId} />
               {isAssetCountLine(row.original) ? (
                 <span className="inline-flex w-fit items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
-                  أصل مسسلسيل · {row.original.assetId}
+                  أصل مسلسل
                 </span>
               ) : null}
             </div>

@@ -14,13 +14,15 @@ import { useDocumentListQuery } from '@/shared/documents/use-document-queries'
 import { usePermission } from '@/modules/auth/hooks/use-permission'
 import type { OptionLoader } from '@/shared/selectors/selector-adapter'
 import type { DocumentWarehouseSelectorBinding } from '@/shared/documents/document-header-form'
-import { StatusBadge } from '@/shared/feedback/status-badge'
+import { DOCUMENT_STATUS_LABELS_AR, StatusBadge } from '@/shared/feedback/status-badge'
+import { useDebounce } from '@/shared/hooks/use-debounce'
 import { useServerPagination } from '@/shared/hooks/use-server-pagination'
 import { ContentCard } from '@/shared/layout/content-card'
 import { PageHeader } from '@/shared/layout/page-header'
 import { AsyncSelect } from '@/shared/ui/async-select'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
+import { Input } from '@/shared/ui/input'
 import { dataTableFeatures } from '@/shared/ui/data-table'
 import { DataTableServer } from '@/shared/ui/data-table-server'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
@@ -48,6 +50,14 @@ export interface DocumentListPageProps {
    * empty list because no module service is bound here.
    */
   warehouseSelector?: DocumentWarehouseSelectorBinding
+  /**
+   * Optional id → display-name map for the warehouse column. The document list
+   * projection carries only `warehouseId`, so a seam that already loads
+   * warehouses (receiving does) can resolve a readable label here. Pages that
+   * supply no map keep the previous raw-id fallback — the server never sends a
+   * display reference on this projection.
+   */
+  warehouseDisplayNameById?: Readonly<Record<string, string>>
 }
 
 /**
@@ -56,15 +66,6 @@ export interface DocumentListPageProps {
  * `useScopedWarehouseSelector()`'s full result (which also carries `options`).
  */
 const UNBOUND_WAREHOUSE_OPTIONS: OptionLoader<Warehouse> = async () => []
-
-const DOCUMENT_STATUS_LABELS_AR: Readonly<Record<DocumentStatus, string>> = {
-  Draft: 'مسودة',
-  Submitted: 'بانتظار الترحيل',
-  Posted: 'مرحّل',
-  Reversed: 'معكوس',
-  Cancelled: 'ملغي',
-  Rejected: 'مرفوض',
-}
 
 const documentColumnHelper = createColumnHelper<
   typeof dataTableFeatures,
@@ -77,7 +78,11 @@ const documentColumnHelper = createColumnHelper<
  * type detail route. The table is a contract-backed server-side list (search,
  * status filter, warehouse filter, pagination) — no client-side data.
  */
-function DocumentListPage({ entry: explicitEntry, warehouseSelector }: DocumentListPageProps = {}) {
+function DocumentListPage({
+  entry: explicitEntry,
+  warehouseDisplayNameById,
+  warehouseSelector,
+}: DocumentListPageProps = {}) {
   const location = useLocation()
   const routeEntry = explicitEntry ?? DOCUMENT_LIST_ROUTE_ENTRIES[location.pathname]
   const documentType = routeEntry?.documentType
@@ -85,6 +90,8 @@ function DocumentListPage({ entry: explicitEntry, warehouseSelector }: DocumentL
   const { page: currentPage, pageSize, setPage, setPageSize } = useServerPagination()
   const { has } = usePermission()
   const [search, setSearch] = useState('')
+  const [paperSearch, setPaperSearch] = useState('')
+  const debouncedPaperSearch = useDebounce(paperSearch)
   const [status, setStatus] = useState<DocumentStatus | undefined>()
   const [warehouseId, setWarehouseId] = useState<string | undefined>()
 
@@ -100,6 +107,18 @@ function DocumentListPage({ entry: explicitEntry, warehouseSelector }: DocumentL
   const handleSearchChange = useCallback(
     (query: string) => {
       setSearch(query)
+      setPage(1)
+    },
+    [setPage],
+  )
+
+  // The paper-number box is independent of the system-reference box the table
+  // renders: it shares the same 300ms remote-search debounce and reset-to-page-1
+  // rule, but owns a separate filter value so the wire keeps the backend's AND
+  // semantics (two `Contains` predicates) rather than conflating them.
+  const handlePaperSearchChange = useCallback(
+    (query: string) => {
+      setPaperSearch(query)
       setPage(1)
     },
     [setPage],
@@ -122,21 +141,24 @@ function DocumentListPage({ entry: explicitEntry, warehouseSelector }: DocumentL
   )
 
   // The list route has no free-text `search`: it exposes `systemReferenceNumber`
-  // and `paperDocumentNumber` as two independent `Contains` filters, so the box
-  // searches the system reference number and says so rather than claiming to
-  // search both. `page` is one-based on both sides of this boundary —
-  // `useServerPagination` and `toWireOneBasedPaginationParams` agree, so no ±1
-  // conversion happens here.
+  // and `paperDocumentNumber` as two independent `Contains` filters, each with
+  // its own input. Both are sent (when set) in the same request, preserving the
+  // backend's AND semantics. `page` is one-based on both sides of this boundary
+  // — `useServerPagination` and `toWireOneBasedPaginationParams` agree, so no
+  // ±1 conversion happens here.
   const filters = useMemo<DocumentListFilters>(
     () => ({
       page: currentPage,
       pageSize,
       ...(documentType === undefined ? {} : { documentType }),
       ...(search.trim() === '' ? {} : { systemReferenceNumber: search.trim() }),
+      ...(debouncedPaperSearch.trim() === ''
+        ? {}
+        : { paperDocumentNumber: debouncedPaperSearch.trim() }),
       ...(status === undefined ? {} : { documentStatus: status }),
       ...(warehouseId === undefined ? {} : { warehouseId }),
     }),
-    [currentPage, documentType, pageSize, search, status, warehouseId],
+    [currentPage, debouncedPaperSearch, documentType, pageSize, search, status, warehouseId],
   )
 
   const documentListQuery = useDocumentListQuery(filters, {
@@ -206,14 +228,20 @@ function DocumentListPage({ entry: explicitEntry, warehouseSelector }: DocumentL
             documentColumnHelper.accessor('warehouseId', {
               id: 'warehouse',
               header: 'المستودع',
-              // The list projection identifies a warehouse by id only; there is no
-              // display reference to render, so the id is shown rather than a label
-              // the server did not send.
-              cell: ({ getValue }) => (
-                <span dir="ltr" className="break-all font-mono text-xs">
-                  {getValue()}
-                </span>
-              ),
+              cell: ({ getValue }) => {
+                const warehouseId = getValue()
+                // The list projection identifies a warehouse by id only: a label
+                // exists solely when a seam passes its resolved warehouse data.
+                // When the lookup has no entry (scope-limited reference data or a
+                // failed read) show an Arabic placeholder — a raw UUID is not a
+                // user-facing warehouse name.
+                const displayName = warehouseDisplayNameById?.[warehouseId]
+                return displayName === undefined ? (
+                  <span className="text-muted-foreground">غير معروف</span>
+                ) : (
+                  <span>{displayName}</span>
+                )
+              },
             }),
             documentColumnHelper.accessor('documentStatus', {
               id: 'documentStatus',
@@ -226,7 +254,7 @@ function DocumentListPage({ entry: explicitEntry, warehouseSelector }: DocumentL
               cell: ({ getValue }) => formatDateTime(getValue()),
             }),
           ]),
-    [routeEntry],
+    [routeEntry, warehouseDisplayNameById],
   )
 
   if (routeEntry === undefined) {
@@ -278,6 +306,10 @@ function DocumentListPage({ entry: explicitEntry, warehouseSelector }: DocumentL
                 value={warehouseId ?? null}
                 onValueChange={handleWarehouseChange}
                 loadOptions={warehouseFilterSelector.loadOptions}
+                // This filter alone lists warehouses from the first character;
+                // AsyncSelect's global default (2) is left untouched for every
+                // other selector in the app.
+                minQueryLength={0}
                 disabled={!warehouseFilterSelector.scopeReady}
                 placeholder="تصفية حسب المستودع..."
                 inputProps={{ 'aria-label': 'تصفية حسب المستودع' }}
@@ -289,8 +321,21 @@ function DocumentListPage({ entry: explicitEntry, warehouseSelector }: DocumentL
 
       <ContentCard
         title="قائمة السندات"
-        description="ابحث برقم المرجع النظامي، وصفِّ النتائج حسب الحالة أو المستودع. تُنفَّذ النتائج والترقيم في الخادم."
+        description="ابحث برقم المرجع النظامي أو رقم السند الورقي في حقلين منفصلين، وصفِّ النتائج حسب الحالة أو المستودع. تُجرى البحوث والتصفية والترقيم في الخادم."
       >
+        <div className="flex flex-col gap-2">
+          <label className="flex min-w-44 flex-col gap-2">
+            <span className="text-sm font-medium text-foreground">رقم السند الورقي</span>
+            <Input
+              type="search"
+              aria-label="البحث برقم السند الورقي"
+              placeholder="ابحث برقم السند الورقي..."
+              autoComplete="off"
+              value={paperSearch}
+              onChange={(event) => handlePaperSearchChange(event.currentTarget.value)}
+            />
+          </label>
+        </div>
         <DataTableServer
           columns={columns}
           data={pageRows(documentListQuery.data, documentListQuery.isError)}
@@ -310,7 +355,7 @@ function DocumentListPage({ entry: explicitEntry, warehouseSelector }: DocumentL
           onPageSizeChange={setPageSize}
           searchQuery={search}
           onSearchChange={handleSearchChange}
-          searchPlaceholder="ابحث برقم المرجع النظامي..."
+          searchPlaceholder="ابحث برقم المرجع النظامي فقط..."
         />
       </ContentCard>
     </div>

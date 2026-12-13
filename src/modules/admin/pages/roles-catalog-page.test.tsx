@@ -7,6 +7,7 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HttpResponse, http } from 'msw'
 
+import { ROLE_SCOPE_TYPE_LABELS_AR, type RoleScopeType } from '@/shared/types/scope.types'
 import { authSessionQueryKey } from '@/modules/auth/services/session-lifecycle'
 import {
   createPermissionCatalogEntry,
@@ -26,6 +27,11 @@ vi.mock('@/modules/auth/hooks/use-active-scope-context', () => ({
 import RolesCatalogPage from './roles-catalog-page'
 
 const API_BASE_URL = '/api/v1'
+
+const ALL_SCOPE_TYPES: readonly RoleScopeType[] = ['Enterprise', 'Site', 'Warehouse']
+const ALL_SCOPE_LABELS_AR = ALL_SCOPE_TYPES.map(
+  (scopeType) => ROLE_SCOPE_TYPE_LABELS_AR[scopeType],
+).join('، ')
 
 function createWrapper(permissionCodes?: readonly string[]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -66,10 +72,41 @@ describe('RolesCatalogPage', () => {
     ).toBeInTheDocument()
     expect(await screen.findByText(role.nameAr)).toBeInTheDocument()
     expect(screen.getByText(role.name)).toBeInTheDocument()
-    expect(screen.getByText('2 صلاحية')).toBeInTheDocument()
+    // The count goes through the shared number formatter: Arabic-Indic digits,
+    // like every other count in the app — never Latin digits.
+    expect(screen.getByText('٢ صلاحية')).toBeInTheDocument()
+    expect(screen.queryByText('2 صلاحية')).not.toBeInTheDocument()
     expect(await screen.findByText(permission.nameAr)).toBeInTheDocument()
     expect(screen.getByText(permission.code)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /إضافة|تعديل|حفظ/ })).not.toBeInTheDocument()
+  })
+
+  it('describes the role list by permission count without claiming a role status is shown', async () => {
+    server.use(
+      http.get(`${API_BASE_URL}/admin/roles`, () => okPageJson([])),
+      http.get(`${API_BASE_URL}/admin/permissions`, () => okPageJson([])),
+    )
+
+    render(<RolesCatalogPage />, { wrapper: createWrapper() })
+
+    expect(
+      await screen.findByText('تعرض القائمة عدد الصلاحيات المسندة إلى كل دور.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/حالة كل دور/)).not.toBeInTheDocument()
+  })
+
+  it('renders role assignment scopes from the shared Arabic map without raw English enum names', async () => {
+    const role = createRoleProjection({ allowedScopeTypes: ALL_SCOPE_TYPES })
+    server.use(
+      http.get(`${API_BASE_URL}/admin/roles`, () => okPageJson([role])),
+      http.get(`${API_BASE_URL}/admin/permissions`, () => okPageJson([])),
+    )
+
+    render(<RolesCatalogPage />, { wrapper: createWrapper() })
+
+    const scopeCell = await screen.findByText(ALL_SCOPE_LABELS_AR)
+    expect(scopeCell).toBeInTheDocument()
+    expect(scopeCell).not.toHaveTextContent(/Enterprise|Site|Warehouse/u)
   })
 
   it('retries a failed roles request from the Arabic error state without affecting the permission catalog', async () => {

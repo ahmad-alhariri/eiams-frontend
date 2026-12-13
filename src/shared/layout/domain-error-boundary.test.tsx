@@ -1,7 +1,7 @@
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { DomainErrorBoundary } from '@/shared/layout/domain-error-boundary'
 
@@ -9,10 +9,14 @@ function HealthyPage() {
   return <p>صفحة سليمة</p>
 }
 
+const ENGLISH_ERROR_MESSAGE = 'Synthetic render failure thrown by the boundary test page'
+
 let recovered = false
 function ErrorCrash() {
   if (!recovered) {
-    throw new Error('خطأ تجريبي من داخل الصفحة')
+    // Deliberately English: the boundary must never render a raw thrown
+    // message inside the Arabic product.
+    throw new Error(ENGLISH_ERROR_MESSAGE)
   }
   return <p>تعافى العرض بعد إعادة المحاولة</p>
 }
@@ -22,6 +26,15 @@ function resetRecovery() {
 }
 
 describe('DomainErrorBoundary', () => {
+  let consoleErrorSpy: ReturnType<typeof vi.spyOn>
+
+  beforeEach(() => {
+    consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    consoleErrorSpy.mockRestore()
+  })
   it('renders children normally and exposes the boundary slot', async () => {
     resetRecovery()
     const router = createMemoryRouter(
@@ -63,7 +76,17 @@ describe('DomainErrorBoundary', () => {
 
     expect(screen.getByRole('alert')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'تعذر عرض الصفحة' })).toBeInTheDocument()
-    expect(screen.getByText(/خطأ تجريبي من داخل الصفحة/)).toBeInTheDocument()
+    // Fixed Arabic description only — the thrown English message is logged to
+    // the console, never displayed.
+    expect(
+      screen.getByText(
+        'حدث خطأ غير متوقع أثناء عرض هذه الصفحة. أعد محاولة العرض أو انتقل إلى قسم آخر من النظام.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(new RegExp(ENGLISH_ERROR_MESSAGE))).not.toBeInTheDocument()
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ message: ENGLISH_ERROR_MESSAGE }),
+    )
 
     recovered = true
     await user.click(screen.getByRole('button', { name: 'إعادة المحاولة' }))

@@ -19,6 +19,8 @@ export type {
   EmployeeUpdateRequest,
   SetEmployeeStatusRequest,
   EmployeePage,
+  EmployeeSortField,
+  SortDirection,
   ExternalParty,
   CreateExternalPartyRequest,
   UpdateExternalPartyRequest,

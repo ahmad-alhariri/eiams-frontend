@@ -9,16 +9,16 @@ import {
  *
  * PRD 12.3 business rules: issuing to an `Employee` automatically opens
  * `Personal` custody; issuing to an `OrganizationalUnit` or a `Site` opens
- * `Operational` custody pending personal assignment. `External` follows the
- * operational pattern (the receiving party holds the asset operationally).
+ * `Operational` custody pending personal assignment.
  *
  * The mapping below is presentation guidance only: custody creation is
  * server-owned on posting and this model never persists anything.
  *
  * The two vocabularies are the LIVE backend ones, not the frozen snapshot's:
- * `IssueRecipientType` is the issue form's `PartyType` quartet
- * (`Domain/Common/PartyType.cs`) and `CustodyKind` is the custody module's
- * handwritten `Domain.Common.CustodyKind`
+ * `IssueRecipientType` is the issue form's writable `PartyType` subset
+ * (`Domain/Common/PartyType.cs` minus `External`, which the issue counterpart
+ * lookup never serves) and `CustodyKind` is the custody module's handwritten
+ * `Domain.Common.CustodyKind`
  * (`src/modules/custody/types/custody.types.ts`).
  */
 
@@ -33,7 +33,6 @@ const CUSTODY_KIND_BY_RECIPIENT_TYPE: Readonly<Record<IssueRecipientType, Custod
   Employee: 'Personal',
   OrganizationalUnit: 'Operational',
   Site: 'Operational',
-  External: 'Operational',
 }
 
 const RESPONSIBILITY_MESSAGE_AR: Readonly<Record<CustodyKind, string>> = {

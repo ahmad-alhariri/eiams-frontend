@@ -123,9 +123,37 @@ describe('StockMovementsPage', () => {
     const postedOn = new Date(today.getFullYear(), today.getMonth(), 15)
     await user.click(screen.getByRole('button', { name: 'من تاريخ الترحيل' }))
     await user.click(screen.getByRole('button', { name: formatArabicDate(postedOn) }))
+
+    // A half-filled range is never sent (the server's DateRangeLimits 400s on
+    // it); the missing bound is named inline, as on the audit explorer.
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'حدّد «من تاريخ الترحيل» و«إلى تاريخ الترحيل» معًا.',
+      ),
+    )
+    expect(requests.every((query) => !('fromUtc' in query) && !('toUtc' in query))).toBe(true)
+    expect(screen.getByRole('button', { name: 'إلى تاريخ الترحيل' })).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    )
+
+    const postedTo = new Date(today.getFullYear(), today.getMonth(), 20)
+    await user.click(screen.getByRole('button', { name: 'إلى تاريخ الترحيل' }))
+    await user.click(screen.getByRole('button', { name: formatArabicDate(postedTo) }))
     await waitFor(() => {
       expect(requests.at(-1)?.['page']).toBe('1')
       expect(requests.at(-1)?.['fromUtc']).toBe(postedOn.toISOString())
+      expect(requests.at(-1)?.['toUtc']).toBe(
+        new Date(
+          postedTo.getFullYear(),
+          postedTo.getMonth(),
+          postedTo.getDate(),
+          23,
+          59,
+          59,
+          999,
+        ).toISOString(),
+      )
     })
 
     expect(screen.queryByRole('button', { name: 'مرجع المستند' })).not.toBeInTheDocument()
@@ -171,6 +199,90 @@ describe('StockMovementsPage', () => {
     expect(screen.getByText(`${arMonthName(today)} ${today.getFullYear()}`)).toBeInTheDocument()
     expect(screen.getByText('سبت')).toBeInTheDocument()
     expect(screen.queryByText(/mm\/dd\/yyyy/)).not.toBeInTheDocument()
+  })
+
+  it('includes a movement posted at 10:00 on the picked «to» day by sending the local end-of-day as toUtc', async () => {
+    const user = userEvent.setup()
+    const today = new Date()
+    const pickedDay = new Date(today.getFullYear(), today.getMonth(), 15)
+    const movement = createMovement({
+      postedAtUtc: new Date(
+        pickedDay.getFullYear(),
+        pickedDay.getMonth(),
+        pickedDay.getDate(),
+        10,
+      ).toISOString(),
+    })
+    const requests: Record<string, string>[] = []
+    server.use(
+      http.get(`${API_BASE_URL}/inventory/movements`, ({ request }) => {
+        const query = Object.fromEntries(new URL(request.url).searchParams)
+        requests.push(query)
+        // Emulate the server's half-open [fromUtc, toUtc) range filter.
+        const postedMs = Date.parse(movement.postedAtUtc)
+        const inRange =
+          (query['fromUtc'] === undefined || postedMs >= Date.parse(query['fromUtc'])) &&
+          (query['toUtc'] === undefined || postedMs < Date.parse(query['toUtc']))
+        return okPageJson(inRange ? [movement] : [])
+      }),
+    )
+
+    render(<StockMovementsPage />, { wrapper: createWrapper() })
+    await screen.findByText('المستودع المركزي')
+
+    await user.click(screen.getByRole('button', { name: 'من تاريخ الترحيل' }))
+    await user.click(screen.getByRole('button', { name: formatArabicDate(pickedDay) }))
+    await user.click(screen.getByRole('button', { name: 'إلى تاريخ الترحيل' }))
+    await user.click(screen.getByRole('button', { name: formatArabicDate(pickedDay) }))
+
+    await waitFor(() =>
+      expect(requests.at(-1)).toMatchObject({
+        fromUtc: pickedDay.toISOString(),
+        toUtc: new Date(
+          pickedDay.getFullYear(),
+          pickedDay.getMonth(),
+          pickedDay.getDate(),
+          23,
+          59,
+          59,
+          999,
+        ).toISOString(),
+      }),
+    )
+    expect(await screen.findByText('المستودع المركزي')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('never sends an inverted date range and says which bound has to move', async () => {
+    const user = userEvent.setup()
+    const requests: Record<string, string>[] = []
+    server.use(
+      http.get(`${API_BASE_URL}/inventory/movements`, ({ request }) => {
+        requests.push(Object.fromEntries(new URL(request.url).searchParams))
+        return okPageJson([createMovement()])
+      }),
+    )
+
+    render(<StockMovementsPage />, { wrapper: createWrapper() })
+    await screen.findByText('المستودع المركزي')
+
+    const today = new Date()
+    const later = new Date(today.getFullYear(), today.getMonth(), 20)
+    const earlier = new Date(today.getFullYear(), today.getMonth(), 10)
+    await user.click(screen.getByRole('button', { name: 'من تاريخ الترحيل' }))
+    await user.click(screen.getByRole('button', { name: formatArabicDate(later) }))
+    await user.click(screen.getByRole('button', { name: 'إلى تاريخ الترحيل' }))
+    await user.click(screen.getByRole('button', { name: formatArabicDate(earlier) }))
+
+    await waitFor(() => expect(requests.length).toBeGreaterThan(0))
+    expect(requests.every((query) => !('fromUtc' in query) && !('toUtc' in query))).toBe(true)
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('يجب أن يكون «إلى تاريخ الترحيل» بعد «من تاريخ الترحيل».')
+    expect(screen.getByRole('button', { name: /إلى تاريخ الترحيل/ })).toHaveAttribute(
+      'aria-invalid',
+      'true',
+    )
   })
 
   it('renders the shared session-expired copy for a 401 instead of a connection message', async () => {

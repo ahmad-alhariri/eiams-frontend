@@ -1,5 +1,5 @@
 ﻿import { createColumnHelper } from '@tanstack/react-table'
-import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useId, useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 
 import { ROUTE_PATHS } from '@/config/routes'
@@ -19,6 +19,11 @@ import { DataTableServer } from '@/shared/ui/data-table-server'
 import { DatePicker } from '@/shared/ui/date-picker'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { normalizeApiError } from '@/shared/services/api-error'
+import {
+  endOfLocalDayIso,
+  localDateRangeError,
+  startOfLocalDayIso,
+} from '@/shared/utils/date-range'
 import { pageRows } from '@/shared/utils/table-data'
 import { formatDateTime, formatIdentifier, formatNumber, formatUuid } from '@/shared/utils/format'
 import type { StockMovement } from '@/modules/inventory/types/inventory.types'
@@ -59,30 +64,6 @@ function isMovementSortField(value: string): value is StockMovementSortField {
   return (MOVEMENT_SORT_FIELDS as readonly string[]).includes(value)
 }
 
-function startOfLocalDayIso(date: Date | undefined): string | undefined {
-  if (date === undefined) {
-    return undefined
-  }
-
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).toISOString()
-}
-
-function endOfLocalDayIso(date: Date | undefined): string | undefined {
-  if (date === undefined) {
-    return undefined
-  }
-
-  return new Date(
-    date.getFullYear(),
-    date.getMonth(),
-    date.getDate(),
-    23,
-    59,
-    59,
-    999,
-  ).toISOString()
-}
-
 function formatSignedDelta(quantityDelta: number): string {
   const formatted = formatNumber(quantityDelta, { maxFractionDigits: 3 })
   return quantityDelta > 0 ? `+${formatted}` : formatted
@@ -91,13 +72,20 @@ function formatSignedDelta(quantityDelta: number): string {
 type FilterFieldProps = {
   children: ReactNode
   label: string
+  /** Inline Arabic error shown under the control (the repo's field-error style). */
+  error?: { id: string; messageAr: string } | undefined
 }
 
-function FilterField({ children, label }: FilterFieldProps) {
+function FilterField({ children, label, error }: FilterFieldProps) {
   return (
     <div className="flex min-w-44 flex-col gap-2 text-sm font-medium text-foreground">
       <span>{label}</span>
       {children}
+      {error ? (
+        <p id={error.id} role="alert" className="text-sm font-medium text-destructive">
+          {error.messageAr}
+        </p>
+      ) : null}
     </div>
   )
 }
@@ -119,6 +107,23 @@ function StockMovementsPage() {
   const [sortDirection, setSortDirection] = useState<SortDirection>('Descending')
   const warehouseSelector = useScopedWarehouseSelector()
   const materialSelector = useScopedMaterialSelector(true)
+  const rangeErrorId = useId()
+
+  /**
+   * The server refuses a range that is half filled, inverted or longer than
+   * 366 days (`DateRangeLimits.IsValid`, also enforced by the stock-movements
+   * query validator) with a 400 the list cannot explain, so the pair is
+   * checked here first — with the same shared rule and Arabic wording as the
+   * audit explorer — and a broken range is never sent.
+   */
+  const rangeError = useMemo(
+    () =>
+      localDateRangeError(
+        { from: postedFrom, to: postedTo },
+        { fromLabelAr: 'من تاريخ الترحيل', toLabelAr: 'إلى تاريخ الترحيل' },
+      ),
+    [postedFrom, postedTo],
+  )
   const dateFrom = startOfLocalDayIso(postedFrom)
   const dateTo = endOfLocalDayIso(postedTo)
 
@@ -134,8 +139,8 @@ function StockMovementsPage() {
       ...(warehouseId === undefined ? {} : { warehouseId }),
       ...(materialId === undefined ? {} : { materialId }),
       ...(movementType === undefined ? {} : { movementType }),
-      ...(dateFrom === undefined ? {} : { fromUtc: dateFrom }),
-      ...(dateTo === undefined ? {} : { toUtc: dateTo }),
+      ...(rangeError !== null || dateFrom === undefined ? {} : { fromUtc: dateFrom }),
+      ...(rangeError !== null || dateTo === undefined ? {} : { toUtc: dateTo }),
     }),
     [
       currentPage,
@@ -144,6 +149,7 @@ function StockMovementsPage() {
       materialId,
       movementType,
       pageSize,
+      rangeError,
       sortBy,
       sortDirection,
       warehouseId,
@@ -325,6 +331,7 @@ function StockMovementsPage() {
                 value={materialId ?? null}
                 onValueChange={(value) => handleMaterialChange(value)}
                 loadOptions={materialSelector.loadOptions}
+                minQueryLength={0}
                 disabled={!materialSelector.scopeReady}
                 placeholder="ابحث عن مادة..."
                 inputProps={{ 'aria-label': 'تصفية حسب المادة' }}
@@ -349,17 +356,37 @@ function StockMovementsPage() {
                 </SelectContent>
               </Select>
             </FilterField>
-            <FilterField label="من تاريخ الترحيل">
+            <FilterField
+              label="من تاريخ الترحيل"
+              error={
+                rangeError?.field === 'from'
+                  ? { id: rangeErrorId, messageAr: rangeError.messageAr }
+                  : undefined
+              }
+            >
               <DatePicker
                 key={`posted-from-${pickerResetKey}`}
                 ariaLabel="من تاريخ الترحيل"
+                {...(rangeError?.field === 'from'
+                  ? { 'aria-invalid': true, 'aria-describedby': rangeErrorId }
+                  : {})}
                 onChange={handleDateFromChange}
               />
             </FilterField>
-            <FilterField label="إلى تاريخ الترحيل">
+            <FilterField
+              label="إلى تاريخ الترحيل"
+              error={
+                rangeError?.field === 'to'
+                  ? { id: rangeErrorId, messageAr: rangeError.messageAr }
+                  : undefined
+              }
+            >
               <DatePicker
                 key={`posted-to-${pickerResetKey}`}
                 ariaLabel="إلى تاريخ الترحيل"
+                {...(rangeError?.field === 'to'
+                  ? { 'aria-invalid': true, 'aria-describedby': rangeErrorId }
+                  : {})}
                 onChange={handleDateToChange}
               />
             </FilterField>

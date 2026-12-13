@@ -36,7 +36,7 @@ function assetDetails(overrides: Partial<AssetDetails> = {}): AssetDetails {
 }
 
 describe('AcquisitionProvenancePanel', () => {
-  it('renders the receipt document, its line and the acquisition/warranty dates', () => {
+  it('renders the receipt document and the acquisition/warranty dates', () => {
     render(
       <AcquisitionProvenancePanel
         asset={assetDetails({
@@ -50,7 +50,10 @@ describe('AcquisitionProvenancePanel', () => {
     )
 
     expect(screen.getByText('EIAMS-RCV-2026-0001')).toBeInTheDocument()
-    expect(screen.getByText('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')).toBeInTheDocument()
+    // The raw receipt line/document ids have no human meaning and are not printed.
+    expect(screen.queryByText('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')).not.toBeInTheDocument()
+    expect(screen.queryByText('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb')).not.toBeInTheDocument()
+    expect(screen.queryByText('بند الاستلام')).not.toBeInTheDocument()
     // The DateOnly fields go through the shared date formatter, like every
     // other date surface in the module.
     expect(screen.getByText(formatDate('2024-03-01'))).toBeInTheDocument()
@@ -59,7 +62,7 @@ describe('AcquisitionProvenancePanel', () => {
     expect(document.body.textContent).not.toContain('2027-03-01')
   })
 
-  it('renders em-dash placeholders for the receipt fields the server sends as null', () => {
+  it('renders an em-dash placeholder for a null warranty expiry', () => {
     render(
       <AcquisitionProvenancePanel
         asset={assetDetails({
@@ -71,23 +74,28 @@ describe('AcquisitionProvenancePanel', () => {
       />,
     )
 
-    // The receipt line and the warranty expiry placeholders.
-    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(2)
+    expect(screen.getAllByText('—')).toHaveLength(1)
     expect(screen.getByText('EIAMS-RCV-2026-0001')).toBeInTheDocument()
     expect(screen.getByText('سند الاستلام المرجعي')).toBeInTheDocument()
+    expect(screen.getByText(formatDate('2024-03-01'))).toBeInTheDocument()
   })
 
-  it('shows the empty-state note when the server recorded no receipt at all', () => {
+  it('shows the acquisition/warranty dates even without a receipt reference', () => {
     render(
       <AcquisitionProvenancePanel
         asset={assetDetails({
           receiptLineId: null,
           receiptDocumentId: null,
           receiptDocumentReference: null,
+          acquisitionDate: '2024-03-01',
+          warrantyExpiry: '2027-03-01',
         })}
       />,
     )
 
-    expect(screen.getByText('لا توجد بيانات اقتناء مسجّلة لهذا الأصل.')).toBeInTheDocument()
+    expect(screen.getByText(formatDate('2024-03-01'))).toBeInTheDocument()
+    expect(screen.getByText(formatDate('2027-03-01'))).toBeInTheDocument()
+    expect(screen.queryByText('سند الاستلام المرجعي')).not.toBeInTheDocument()
+    expect(screen.queryByText('لا توجد بيانات اقتناء مسجّلة لهذا الأصل.')).not.toBeInTheDocument()
   })
 })

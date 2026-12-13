@@ -12,9 +12,6 @@ import { queryKeys, RESOURCES, type ScopeCacheKey } from '@/shared/services/quer
 
 const RECEIVING_RESOURCE = RESOURCES.receiving
 
-/** The contract's minimum suggestion query length; AsyncSelect enforces it too. */
-export const SUPPLIER_SEARCH_MIN_LENGTH = 2
-
 /** The contract's maximum suggestion query length (`GetSupplierSuggestionsQueryValidator`). */
 const SUPPLIER_SEARCH_MAX_LENGTH = 200
 
@@ -38,9 +35,11 @@ export interface ReceivingSuppliersLoaderResult {
 /**
  * Scope-bound supplier suggestions for the receiving petal.
  *
- * AsyncSelect owns debouncing (300ms) and the two-character trigger; this
- * loader guards both defensively and stays inert until a session scope is
- * active, so the petal never offers suppliers outside the active scope.
+ * AsyncSelect owns debouncing (300ms); this loader stays inert until a session
+ * scope is active, so the petal never offers suppliers outside the active
+ * scope. The endpoint has no minimum search length (the validator caps only
+ * the maximum), so an empty query is valid and returns the first page of
+ * distinct names — the petal's `minQueryLength=0` picker browses on open.
  *
  * Each suggestion carries the supplier NAME the draft write stores as
  * `supplier_ref`; the combobox commits that name, and a typed name binds the
@@ -57,8 +56,10 @@ export function useReceivingSuppliersLoader(): ReceivingSuppliersLoaderResult {
   const loadOptions = useCallback<OptionLoader<SupplierSuggestion>>(
     async (query) => {
       // Capped at the contract's maximum: a longer query is a guaranteed 400.
+      // An empty query is valid: the endpoint treats it as unfiltered, which
+      // powers browsing the picker on open (the petal sets minQueryLength=0).
       const trimmed = query.trim().slice(0, SUPPLIER_SEARCH_MAX_LENGTH)
-      if (activeScopeCacheKey === undefined || trimmed.length < SUPPLIER_SEARCH_MIN_LENGTH) {
+      if (activeScopeCacheKey === undefined) {
         return []
       }
       const suppliers = await queryClient.fetchQuery({

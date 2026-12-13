@@ -18,6 +18,7 @@ import { DataTableServer } from '@/shared/ui/data-table-server'
 import { DatePicker } from '@/shared/ui/date-picker'
 import { Input } from '@/shared/ui/input'
 import { pageRows } from '@/shared/utils/table-data'
+import { endOfLocalDayIso, startOfLocalDayIso } from '@/shared/utils/date-range'
 import { formatDateTime, formatUuid } from '@/shared/utils/format'
 
 const auditColumnHelper = createColumnHelper<typeof dataTableFeatures, AuditLogHeader>()
@@ -89,8 +90,11 @@ function AuditLogExplorerPageImpl() {
     [dateFrom, dateTo],
   )
 
-  const dateFromIso = dateFrom ? dateFrom.toISOString() : undefined
-  const dateToIso = dateTo ? dateTo.toISOString() : undefined
+  // The server's range is half-open `[fromUtc, toUtc)`, so the picked upper
+  // day must be sent as its local END (`23:59:59.999`); its midnight would
+  // silently exclude the whole chosen day.
+  const dateFromIso = startOfLocalDayIso(dateFrom)
+  const dateToIso = endOfLocalDayIso(dateTo)
   const query = useMemo<ListAuditLogsQuery>(
     () => ({
       // The wire page is ONE-based (`PaginationQueryParameters.Page`), and the

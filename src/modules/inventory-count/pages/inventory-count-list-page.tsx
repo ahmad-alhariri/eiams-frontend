@@ -15,6 +15,7 @@ import { ROUTE_METADATA, ROUTE_PATHS } from '@/config/routes'
 import { CountWarehouseName } from '@/modules/inventory-count/components/count-name-fields'
 import { usePermission } from '@/modules/auth/hooks/use-permission'
 import type { InventoryCountListItem } from '@/modules/inventory-count/types/inventory-count.types'
+import { StatusBadge } from '@/shared/feedback/status-badge'
 import { ContentCard } from '@/shared/layout/content-card'
 import { PageHeader } from '@/shared/layout/page-header'
 import { useServerPagination } from '@/shared/hooks/use-server-pagination'
@@ -86,9 +87,11 @@ export default function InventoryCountListPage() {
           id: 'status',
           header: 'الحالة',
           cell: ({ getValue }) => (
-            <span className="inline-flex rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium">
-              {INVENTORY_COUNT_STATUS_LABELS_AR[getValue()]}
-            </span>
+            <StatusBadge
+              entity="inventory-count"
+              status={getValue()}
+              label={INVENTORY_COUNT_STATUS_LABELS_AR[getValue()]}
+            />
           ),
         }),
         columnHelper.accessor('plannedAtUtc', {

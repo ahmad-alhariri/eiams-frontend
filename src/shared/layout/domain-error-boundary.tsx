@@ -19,6 +19,11 @@ type DomainErrorBoundaryProps = {
  * Note: after a failed chunk import, retrying re-attempts the same rejected
  * lazy promise; a reload remains the fallback for chunk errors. Render-time
  * errors recover immediately.
+ *
+ * The raw error is deliberately NOT rendered: an arbitrary thrown error's
+ * message is implementation detail (and may be English), so it goes to
+ * `console.error` only while the user sees fixed Arabic copy (as in
+ * `app-chrome-boundary.tsx`).
  */
 function DomainErrorBoundary({ children }: DomainErrorBoundaryProps) {
   const location = useLocation()
@@ -27,10 +32,13 @@ function DomainErrorBoundary({ children }: DomainErrorBoundaryProps) {
     <div data-slot="domain-error-boundary">
       <ErrorBoundary
         key={location.key}
-        fallback={(error, resetErrorBoundary) => (
+        onError={(error) => {
+          console.error(error)
+        }}
+        fallback={(_error, resetErrorBoundary) => (
           <ErrorState
             title="تعذر عرض الصفحة"
-            description={error.message || 'حدث خطأ غير متوقع أثناء عرض هذه الصفحة.'}
+            description="حدث خطأ غير متوقع أثناء عرض هذه الصفحة. أعد محاولة العرض أو انتقل إلى قسم آخر من النظام."
             action={
               <Button type="button" variant="outline" onClick={resetErrorBoundary}>
                 إعادة المحاولة

@@ -349,7 +349,10 @@ export default function CountPlanningFormPage() {
                   >
                     <SelectTrigger id="count-domain" aria-label="مجال المواد">
                       <SelectValue placeholder="اختر مجال المواد...">
-                        {field.value === '' ? 'اختر مجال المواد...' : field.value}
+                        {field.value === ''
+                          ? 'اختر مجال المواد...'
+                          : (domainsQuery.data?.items.find((domain) => domain.id === field.value)
+                              ?.name ?? 'اختر مجال المواد...')}
                       </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
@@ -379,6 +382,7 @@ export default function CountPlanningFormPage() {
               <AsyncSelect
                 value={null}
                 loadOptions={materialSelector.loadOptions}
+                minQueryLength={0}
                 onValueChange={(_value, option) => {
                   if (option === undefined) {
                     return

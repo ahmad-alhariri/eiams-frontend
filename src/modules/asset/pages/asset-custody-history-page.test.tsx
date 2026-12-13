@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { okJson } from '@/test/msw/envelope'
+import { okJson, okPageJson } from '@/test/msw/envelope'
 import { render, screen } from '@testing-library/react'
 import { http } from 'msw'
 import { MemoryRouter, Route, Routes } from 'react-router'
@@ -79,15 +79,27 @@ describe('AssetCustodyHistoryPage (e19-t08)', () => {
     renderPage()
 
     // Live timeline row exposes holderType + holderId only (no embedded
-    // display name); the page surfaces both as a typed id pair until the
-    // counterpart lookup pipeline is added.
-    expect(await screen.findByText(/Employee:/)).toBeInTheDocument()
-    expect(screen.getByText(/OrganizationalUnit:/)).toBeInTheDocument()
+    // display name); the shared presenter renders the Arabic holder type with
+    // a shortened id, keeping the full GUID in the cell's `title`.
+    expect(await screen.findByText(/موظف/)).toBeInTheDocument()
+    expect(screen.getByText(/وحدة تنظيمية/)).toBeInTheDocument()
+    // formatCustodyHolder: Arabic type is the label, the shortened id is the
+    // secondary text, and the full GUID appears only in `title`.
+    const employeeHolder = screen.getByText('موظف')
+    expect(employeeHolder).toHaveAttribute('title', fixtureUuid(15))
+    expect(employeeHolder.textContent).toBe('موظف — 00000000…')
+    const unitHolder = screen.getByText('وحدة تنظيمية')
+    expect(unitHolder).toHaveAttribute('title', fixtureUuid(21))
+    expect(unitHolder.textContent).toBe('وحدة تنظيمية — 00000000…')
+    expect(document.body.textContent).not.toContain(fixtureUuid(15))
+    expect(document.body.textContent).not.toContain(fixtureUuid(21))
+    expect(document.body.textContent).not.toContain('Employee:')
+    expect(document.body.textContent).not.toContain('OrganizationalUnit:')
     // Newest first: the Personal row (Aug) precedes the Operational row (Jul).
     const rows = screen.getAllByRole('row')
     const bodyText = rows.map((row) => row.textContent ?? '')
-    const personalIndex = bodyText.findIndex((text) => text.includes('Employee:'))
-    const operationalIndex = bodyText.findIndex((text) => text.includes('OrganizationalUnit:'))
+    const personalIndex = bodyText.findIndex((text) => text.includes('موظف'))
+    const operationalIndex = bodyText.findIndex((text) => text.includes('وحدة تنظيمية'))
     expect(personalIndex).toBeGreaterThan(-1)
     expect(operationalIndex).toBeGreaterThan(-1)
     expect(personalIndex).toBeLessThan(operationalIndex)
@@ -99,9 +111,46 @@ describe('AssetCustodyHistoryPage (e19-t08)', () => {
     useCustodyTimelineHandler()
     renderPage()
 
-    await screen.findByText(/Employee:/)
+    await screen.findByText(/موظف/)
     expect(screen.getByText(/للقراءة فقط ولا يجوز تعديله أو حذفه/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'تكليف موظف' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'مبادلة المسؤولية' })).toBeNull()
+  })
+
+  it('reports a capped walk instead of claiming the timeline is complete', async () => {
+    // The service walks at most ten pages. Serve eleven so the walk stops at
+    // the cap and the page must show its bounded-result notice rather than
+    // presenting the first ten rows as the whole history.
+    server.use(
+      http.get(`${API_BASE_URL}/assets/:assetId/custody-timeline`, ({ request }) => {
+        const page = Number(new URL(request.url).searchParams.get('page') ?? '1')
+        return okPageJson(
+          [
+            {
+              assetId: ASSET_ID,
+              custodyId: fixtureUuid(70 + page),
+              custodyKind: 'Personal',
+              fromUtc: '2026-08-01T08:00:00.000Z',
+              toUtc: null,
+              holderId: fixtureUuid(15),
+              holderType: 'Employee',
+              issueDocumentId: fixtureUuid(155),
+              returnDocumentId: null,
+              rowVersion: 1,
+              status: 'Active',
+            },
+          ],
+          { page, pageSize: 100, totalCount: 1100, totalPages: 11 },
+        )
+      }),
+    )
+    renderPage()
+
+    // The notice renders both as the card description and as the
+    // role="status" paragraph, so a single-text query matches twice. Assert
+    // at least one match is the status paragraph (its accessible name is not
+    // taken from content, so findByRole({ name }) cannot select it).
+    const notices = await screen.findAllByText(/عُرضت أول ١٠ من ١٬١٠٠ سطرًا/)
+    expect(notices.some((el) => el.getAttribute('role') === 'status')).toBe(true)
   })
 })

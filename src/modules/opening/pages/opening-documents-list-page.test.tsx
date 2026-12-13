@@ -67,9 +67,30 @@ describe('OpeningDocumentsListPage', () => {
     expect(
       await screen.findByRole('link', { name: document.systemReferenceNumber }),
     ).toHaveAttribute('href', `/documents/opening/${document.documentId}`)
-    // The list projection identifies a warehouse by id only — it carries no display
-    // reference — so the row renders the id the server actually sent.
-    expect(screen.getByText(document.warehouse.id)).toBeInTheDocument()
+    // The list projection carries only the warehouse id; the page resolves it
+    // through the bounded warehouse lookup, so the row shows the name.
+    expect(screen.getByText(warehouse.name)).toBeInTheDocument()
+    expect(screen.queryByText(document.warehouse.id)).not.toBeInTheDocument()
+  })
+
+  it('falls back to the Arabic unknown label when the warehouse lookup has no entry', async () => {
+    const document = createWarehouseDocument({
+      documentStatus: 'Draft',
+      documentType: 'Opening',
+    })
+
+    server.use(
+      http.get(`${API_BASE_URL}/warehouse-documents`, () =>
+        okPageJson([wireDocumentSummary(document)]),
+      ),
+      http.get(`${API_BASE_URL}/warehouses`, () => okJson([])),
+    )
+
+    render(<OpeningDocumentsListPage />, { wrapper: createWrapper() })
+
+    await screen.findByText(document.systemReferenceNumber)
+    expect(await screen.findByText('غير معروف')).toBeInTheDocument()
+    expect(screen.queryByText(document.warehouse.id)).not.toBeInTheDocument()
   })
 
   it('shows the Arabic error state and retries the opening-document request', async () => {

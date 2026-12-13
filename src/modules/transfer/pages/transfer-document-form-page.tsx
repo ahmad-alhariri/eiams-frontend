@@ -1,8 +1,8 @@
 ﻿import { zodResolver } from '@hookform/resolvers/zod'
-import { useMemo, type FormEvent } from 'react'
+import { useMemo, useRef, type FormEvent } from 'react'
 import type { DeepPartial, Resolver } from 'react-hook-form'
 import { FormProvider, useForm, useWatch } from 'react-hook-form'
-import { useNavigate } from 'react-router'
+import { useBlocker, useNavigate } from 'react-router'
 import { z } from 'zod'
 
 import { TransferDestinationSection } from '@/modules/transfer/components/transfer-destination-section'
@@ -33,6 +33,7 @@ import {
 } from '@/shared/documents/use-document-draft-mutations'
 import { PageHeader } from '@/shared/layout/page-header'
 import { Button } from '@/shared/ui/button'
+import { ConfirmDialog } from '@/shared/ui/confirm-dialog'
 import { formatNumber } from '@/shared/utils/format'
 
 /**
@@ -50,12 +51,17 @@ import { formatNumber } from '@/shared/utils/format'
  * with a retry and also blocks persistence (e24-t10 / B3) — never as a zero
  * balance.
  */
+const EMPTY_LINES_MESSAGE_AR = 'أضف بنداً واحداً على الأقل.'
+
 const transferDocumentFormSchema = z.object({
   header: documentHeaderSchema,
   petal: transferPetalFormSchema.shape.petal,
-  lines: z.array(quantityLineSchema).refine(linesHaveUniqueMaterials, {
-    message: 'لا يجوز تكرار المادة نفسها في أكثر من بند.',
-  }),
+  lines: z
+    .array(quantityLineSchema)
+    .min(1, EMPTY_LINES_MESSAGE_AR)
+    .refine(linesHaveUniqueMaterials, {
+      message: 'لا يجوز تكرار المادة نفسها في أكثر من بند.',
+    }),
 })
 
 export type TransferDocumentFormValues = z.infer<typeof transferDocumentFormSchema>
@@ -77,6 +83,12 @@ const DEFAULT_VALUES: DeepPartial<TransferDocumentFormValues> = {
 /** Stable fallback so the useWatch result never invalidates the memos below. */
 const EMPTY_LINES: TransferDocumentFormValues['lines'] = []
 
+const DISCARD_CHANGES_TITLE_AR = 'إلغاء التغييرات غير المحفوظة'
+const DISCARD_CHANGES_MESSAGE_AR =
+  'لديك تغييرات غير محفوظة في هذا السند. سيؤدي الإلغاء إلى فقدان جميع البيانات التي أدخلتها. هل تريد المتابعة؟'
+const CONFIRM_DISCARD_LABEL_AR = 'تأكيد الإلغاء'
+const KEEP_EDITING_LABEL_AR = 'متابعة التحرير'
+
 /**
  * New transfer draft page (epic e17, beads e17-t04/t05/t06): composes the
  * contract spine (source warehouse + paper number/year), the TransferInfo
@@ -94,6 +106,18 @@ export default function TransferDocumentFormPage() {
     mode: 'onChange',
   })
   const isSubmitting = form.formState.isSubmitting
+  // One guard governs every in-app exit: the Cancel button's navigate and any
+  // other route change (sidebar, breadcrumb, back) while the draft is dirty.
+  // `skipBlockRef` lets a successful save navigate to the detail page without
+  // being intercepted by the unsaved-changes confirmation. (Same pattern as
+  // the Issue/Receiving forms; neither adds a `beforeunload` guard, so
+  // Transfer does not either.)
+  const isDirty = form.formState.isDirty
+  const skipBlockRef = useRef(false)
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      !skipBlockRef.current && isDirty && currentLocation.pathname !== nextLocation.pathname,
+  )
   const warehouseSelector = useScopedWarehouseSelector()
   const submitErrorMessage =
     createMutation.error === null ? null : documentDraftMutationError(createMutation.error)
@@ -140,8 +164,19 @@ export default function TransferDocumentFormPage() {
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    // Mirror the Issue/Receiving forms' empty-lines guard: a zero-line
+    // Transfer must never reach the server, where the error reads
+    // confusingly. This runs before `handleSubmit` (and the schema `.min(1)`
+    // above), so no create request fires; the editor renders the Arabic
+    // message under the lines.
+    if (form.getValues().lines.length === 0) {
+      void form.trigger().then(() => {
+        form.setError('lines', { type: 'manual', message: EMPTY_LINES_MESSAGE_AR })
+      })
+      return
+    }
     form.clearErrors('lines')
-    void form.handleSubmit((values) => {
+    void form.handleSubmit(async (values) => {
       const request = buildCompleteDraftRequest<'Transfer'>({
         documentType: 'Transfer',
         header: values.header,
@@ -150,20 +185,33 @@ export default function TransferDocumentFormPage() {
           transferInfo: buildTransferPetal(values.petal),
         },
       })
-      createMutation.mutate(
-        {
-          request,
-          paperReference: {
-            paperDocumentNumber: values.header.paperDocumentNumber,
-            paperDocumentYear: values.header.paperDocumentYear,
+      try {
+        // `mutate` would be fire-and-forget: `handleSubmit` would settle — and
+        // `isSubmitting` would turn false, re-enabling Save — before the create
+        // request finishes, so a rapid second click could send a second create.
+        // Awaiting `mutateAsync` keeps the guard active until the mutation
+        // settles. The rejection is consumed here to avoid an unhandled promise
+        // rejection; the mutation's error state still drives the banner below.
+        await createMutation.mutateAsync(
+          {
+            request,
+            paperReference: {
+              paperDocumentNumber: values.header.paperDocumentNumber,
+              paperDocumentYear: values.header.paperDocumentYear,
+            },
           },
-        },
-        {
-          onSuccess: (document) => {
-            navigate(ROUTE_PATHS.documentTransferDetail.replace(':documentId', document.id))
+          {
+            onSuccess: (document) => {
+              // The save owns this navigation; clear the guard so the detail
+              // route is never held back by the unsaved-changes confirmation.
+              skipBlockRef.current = true
+              navigate(ROUTE_PATHS.documentTransferDetail.replace(':documentId', document.id))
+            },
           },
-        },
-      )
+        )
+      } catch {
+        // Error feedback is rendered from `createMutation.error`.
+      }
     })(event)
   }
 
@@ -211,9 +259,11 @@ export default function TransferDocumentFormPage() {
             </p>
           ) : null}
           {balancesFailed ? <BalanceReadError onRetry={retryBalances} /> : null}
-          <p className="text-sm text-muted-foreground" aria-live="polite">
-            جارٍ التحقق من أرصدة المستودع المصدر للبنود المختارة...
-          </p>
+          {balancesLoading ? (
+            <p className="text-sm text-muted-foreground" aria-live="polite">
+              جارٍ التحقق من أرصدة المستودع المصدر للبنود المختارة...
+            </p>
+          ) : null}
           {submitErrorMessage !== null ? (
             <p role="alert" className="text-sm text-destructive">
               {submitErrorMessage}
@@ -234,6 +284,19 @@ export default function TransferDocumentFormPage() {
           </div>
         </form>
       </FormProvider>
+      <ConfirmDialog
+        open={blocker.state === 'blocked'}
+        title={DISCARD_CHANGES_TITLE_AR}
+        message={DISCARD_CHANGES_MESSAGE_AR}
+        confirmLabel={CONFIRM_DISCARD_LABEL_AR}
+        cancelLabel={KEEP_EDITING_LABEL_AR}
+        onOpenChange={(open) => {
+          if (!open && blocker.state === 'blocked') blocker.reset()
+        }}
+        onConfirm={() => {
+          if (blocker.state === 'blocked') blocker.proceed()
+        }}
+      />
     </div>
   )
 }

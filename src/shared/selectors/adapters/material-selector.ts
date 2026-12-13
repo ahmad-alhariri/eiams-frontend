@@ -11,9 +11,12 @@ import {
 export type MaterialLoader = EntityLoader<Material>
 
 /**
- * Material selector adapter: label = Arabic name, hint = code (carried in the
- * payload), and inactive materials are disabled. Typed against the full
- * `Material` contract entity — no dedicated MaterialReference type exists.
+ * Material selector adapter: the option label shows BOTH the Arabic name and
+ * the catalog code, so a user who knows a material by its code can recognise it
+ * in the dropdown (and the typed-code substring is highlighted by AsyncSelect).
+ * The full entity stays in `payload` for the editors' derived fields, and
+ * inactive materials are disabled. Typed against the full `Material` contract
+ * entity — no dedicated MaterialReference type exists.
  *
  * `value` is the catalog entity id, `id`; `materialId` was the frozen generated
  * snapshot's fiction and no catalog projection carries it.
@@ -21,7 +24,7 @@ export type MaterialLoader = EntityLoader<Material>
 const materialAdapter: EntitySelectorAdapter<Material> = createEntitySelectorAdapter<Material>({
   toOption: (material) => ({
     value: material.id,
-    label: material.nameAr,
+    label: `${material.nameAr} (${material.code})`,
     disabled: material.status !== 'Active',
     payload: material,
   }),

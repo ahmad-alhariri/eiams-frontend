@@ -35,7 +35,6 @@ import {
   versionConflictProblem,
 } from '@/test/msw/warehouse-document-handlers'
 import { wireDocumentDetails, wireDocumentHistory } from '@/test/msw/document-wire-fixtures'
-import { toArabicDigits } from '@/shared/utils/format'
 import { server } from '@/test/msw/server'
 
 const activeScope = vi.hoisted(() => ({
@@ -161,11 +160,16 @@ describe('DocumentDetailPage', () => {
     expect(heading).toHaveTextContent('EIAMS-DOC-2026-0300')
 
     expect(screen.getAllByText('مرحّل').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('إيصال استلام').length).toBeGreaterThan(0)
-    expect(screen.getAllByText('الإصدار: ٢').length).toBeGreaterThan(0)
-    // The detail read carries the poster as a user id, not a display reference,
-    // so the field states the id rather than a name the server never sent.
-    expect(screen.getByText('00000000-0000-4000-8000-00000000000a')).toBeInTheDocument()
+    // The header MetaRow is the single visible source for the document type and
+    // its version: the top «تفاصيل السند» card keeps only the status badge and
+    // no longer restates either value.
+    expect(screen.getAllByText('نوع المستند')).toHaveLength(1)
+    expect(screen.getAllByText('إيصال استلام')).toHaveLength(1)
+    expect(screen.getAllByText('الإصدار: ٢')).toHaveLength(1)
+    // The detail read carries the poster as a raw user id the UI must not
+    // surface unexplained; only the posting date stays visible.
+    expect(screen.queryByText('رصدها')).not.toBeInTheDocument()
+    expect(screen.queryByText('00000000-0000-4000-8000-00000000000a')).not.toBeInTheDocument()
     expect(screen.queryByText('مدير المستودع')).not.toBeInTheDocument()
     expect(screen.getAllByText(/يناير ٢٠٢٦/).length).toBeGreaterThan(0)
 
@@ -190,6 +194,43 @@ describe('DocumentDetailPage', () => {
       'href',
       '/documents/receiving',
     )
+  })
+
+  it('exposes every detail section as a level-2 heading and a named region', async () => {
+    const document = createWarehouseDocument({
+      documentId: DOCUMENT_ID,
+      documentType: 'Receiving',
+      documentStatus: 'Posted',
+    })
+
+    server.use(
+      ...createWarehouseDocumentDetailHandler(document),
+      ...createWarehouseDocumentHistoryHandler(deriveLifecycleEvents(document)),
+      ...createWarehouseDocumentPolicyHandler(document),
+    )
+
+    render(<DocumentDetailPage />, {
+      wrapper: createWrapper(`/documents/receiving/${DOCUMENT_ID}`),
+    })
+
+    await screen.findByRole('heading', { level: 1, name: /EIAMS-DOC-2024-0001/ })
+
+    // Assistive-tech section navigation: each stacked ContentCard is a named
+    // region labelled by its own level-2 heading (document details, header
+    // data, lines, attachments, lifecycle/timeline).
+    for (const sectionName of [
+      'تفاصيل السند',
+      'بيانات المستند',
+      'بنود السند',
+      'المرفقات',
+      'دورة حياة السند',
+    ]) {
+      const heading = screen.getByRole('heading', { level: 2, name: sectionName })
+      const region = screen.getByRole('region', { name: sectionName })
+      expect(region).toContainElement(heading)
+      expect(region).toHaveAttribute('aria-labelledby', heading.id)
+      expect(heading.id).not.toBe('')
+    }
   })
 
   it('shows per-status lifecycle actions, blockers as Arabic alerts, and a read-only attachments panel', async () => {
@@ -463,13 +504,13 @@ describe('DocumentDetailPage', () => {
     })
 
     expect(await screen.findByText('الأصول المرتبطة — العدد: ٢')).toBeInTheDocument()
-    for (const assetId of issuedAssetIds) {
-      // The link label is the id rendered in Arabic-Indic digits.
-      expect(screen.getByRole('link', { name: toArabicDigits(assetId) })).toHaveAttribute(
-        'href',
-        `/assets/${assetId}`,
-      )
-    }
+    // The link label is a stable Arabic caption; the raw id stays out of the
+    // accessible name and only survives in the href.
+    const assetLinks = screen.getAllByRole('link', { name: 'فتح بطاقة الأصل' })
+    expect(assetLinks).toHaveLength(issuedAssetIds.length)
+    expect(assetLinks.map((link) => link.getAttribute('href'))).toEqual(
+      issuedAssetIds.map((assetId) => `/assets/${assetId}`),
+    )
     expect(screen.queryByText('لم تُسجل أرقام أصول على بنود هذا السند.')).not.toBeInTheDocument()
   })
 
@@ -1032,7 +1073,10 @@ describe('DocumentDetailPage', () => {
       wrapper: createWrapper(`/documents/opening/${DOCUMENT_ID}`),
     })
 
-    expect(await screen.findByText(/2026-01-01/)).toBeInTheDocument()
+    // The detail query resolves asynchronously: await the field rather than
+    // querying while the page is still in its loading state.
+    const openingAsOfField = (await screen.findByText('تاريخ الرصيد الافتتاحي')).closest('div')
+    expect(openingAsOfField).toHaveTextContent('١ يناير ٢٠٢٦')
     expect(screen.getByText('تاريخ الرصيد الافتتاحي')).toBeInTheDocument()
     expect(screen.getByText('تهيئة بدون حركة')).toBeInTheDocument()
   })

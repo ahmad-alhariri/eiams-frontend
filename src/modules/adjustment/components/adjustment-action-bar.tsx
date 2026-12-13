@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { IconInfoCircle } from '@tabler/icons-react'
 
 import {
   usePostAdjustmentAction,
@@ -16,6 +17,7 @@ import type {
   DocumentPolicyBlocker,
 } from '@/shared/documents/types/document-wire.types'
 import { Button } from '@/shared/ui/button'
+import { Input } from '@/shared/ui/input'
 
 /**
  * Manager-owned adjustment action bar (e21-t06). Composes the server policy —
@@ -92,6 +94,33 @@ export function AdjustmentActionBar({
   const alertedBlockers = blockers.filter((blocker) => !isSignedOriginalBlocker(blocker))
   const hasBlockers = alertedBlockers.length > 0
 
+  // A Disabled action's reason used to live only in the button `title`
+  // (hover-only). State it in the body too, like the shared lifecycle bar:
+  // skip a sentence the blocker alert already prints, and print each distinct
+  // reason once.
+  const blockerMessagesAr = new Set(
+    blockers
+      .map((blocker) => policyBlockerMessageAr(blocker))
+      .filter((messageAr): messageAr is string => messageAr !== null),
+  )
+  const presentedActions = [
+    canSeePost ? postAvailability : undefined,
+    canSeeReverse ? reverseAvailability : undefined,
+  ].filter((availability): availability is DocumentActionAvailability => availability !== undefined)
+  const disabledReasonsAr: string[] = []
+  for (const availability of presentedActions) {
+    if (availability.presentation !== 'Disabled') continue
+    const reasonAr = actionAvailabilityReasonAr(availability)
+    if (
+      reasonAr === null ||
+      blockerMessagesAr.has(reasonAr) ||
+      disabledReasonsAr.includes(reasonAr)
+    ) {
+      continue
+    }
+    disabledReasonsAr.push(reasonAr)
+  }
+
   if (!canSeePost && !canSeeReverse && status !== 'Draft' && status !== 'Posted') {
     return null
   }
@@ -155,8 +184,8 @@ export function AdjustmentActionBar({
         {/* Reversal requires a documented reason (D-ADJ-01 reasoned action). */}
         {canSeeReverse && showReverseForm ? (
           <div className="flex w-full flex-col gap-2 rounded-md border border-border p-3 sm:flex-row sm:items-center">
-            <input
-              className="h-10 w-full min-w-0 flex-1 rounded-md border border-input bg-popover px-3 py-2 text-base text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring"
+            <Input
+              className="w-full min-w-0 flex-1"
               value={reverseReason}
               onChange={(event) => setReverseReason(event.target.value)}
               placeholder="سبب العكس (إلزامي)"
@@ -186,6 +215,24 @@ export function AdjustmentActionBar({
           </div>
         ) : null}
       </div>
+      {disabledReasonsAr.length > 0 ? (
+        <ul
+          data-slot="disabled-action-reasons"
+          className="flex flex-col gap-1"
+          aria-label="أسباب تعذّر تنفيذ الإجراءات"
+        >
+          {disabledReasonsAr.map((reasonAr) => (
+            <li
+              key={reasonAr}
+              data-slot="disabled-action-reason"
+              className="flex items-start gap-2 text-xs text-muted-foreground"
+            >
+              <IconInfoCircle aria-hidden className="mt-0.5 shrink-0" />
+              <span>{reasonAr}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   )
 }

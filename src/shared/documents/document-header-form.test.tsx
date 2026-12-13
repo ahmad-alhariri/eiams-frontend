@@ -85,6 +85,29 @@ describe('DocumentHeaderSection', () => {
     expect(screen.getByText('الإصدار: ٣')).toBeInTheDocument()
   })
 
+  it('normalizes Arabic-Indic digits typed into the paper number and year inputs', async () => {
+    const { host } = createTestHost()
+    render(host(() => <DocumentHeaderSection documentType="Receiving" />))
+
+    const numberInput = screen.getByLabelText('رقم المستند الورقي')
+    await userEvent.type(numberInput, '٢٠٢٤/١٢٣')
+    expect(numberInput).toHaveValue('2024/123')
+
+    const yearInput = screen.getByLabelText('السنة الورقية')
+    await userEvent.type(yearInput, '٢٠٢٤')
+    expect(yearInput).toHaveValue('2024')
+    expect(yearInput).not.toHaveValue('')
+  })
+
+  it('normalizes mixed digits typed by an Arabic-first user', async () => {
+    const { host } = createTestHost()
+    render(host(() => <DocumentHeaderSection documentType="Receiving" />))
+
+    const numberInput = screen.getByLabelText('رقم المستند الورقي')
+    await userEvent.type(numberInput, '2٠24/١2٣')
+    expect(numberInput).toHaveValue('2024/123')
+  })
+
   it('disables the warehouse control until the active scope is ready', () => {
     activeScope.key = undefined
     const { host } = createTestHost()
@@ -152,7 +175,7 @@ describe('DocumentHeaderSection', () => {
       }),
     )
 
-    await userEvent.type(screen.getByLabelText('رقم المستند الورقي'), '٣٤٥')
+    await userEvent.type(screen.getByLabelText('رقم المستند الورقي'), 'abc')
     await form!.trigger('header.paperDocumentNumber')
 
     await waitFor(() => expect(screen.getByText(/استخدم أرقاماً إنجليزية فقط/)).toBeInTheDocument())

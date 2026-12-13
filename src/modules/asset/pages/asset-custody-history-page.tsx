@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router'
 
 import { useAssetCustodyTimelineQuery } from '@/modules/asset/hooks/use-asset-queries'
 import type { AssetCustodyTimelineRow } from '@/modules/asset/types/asset.types'
+import { formatCustodyHolder } from '@/modules/custody/utils/custody-holder-display'
 import { ROUTE_PATHS } from '@/config/routes'
 import { ErrorState } from '@/shared/feedback/error-state'
 import { LoadingSpinner } from '@/shared/feedback/loading-spinner'
@@ -13,7 +14,7 @@ import { PageHeader } from '@/shared/layout/page-header'
 import { dataTableFeatures } from '@/shared/ui/data-table'
 import { DataTable } from '@/shared/ui/data-table'
 import { Button } from '@/shared/ui/button'
-import { formatDateTime } from '@/shared/utils/format'
+import { formatDateTime, formatNumber } from '@/shared/utils/format'
 
 /**
  * Immutable custody history for one asset (e19-t08 / PRD §12.8 step 3):
@@ -37,27 +38,41 @@ export default function AssetCustodyHistoryPage() {
   // every render.
   const sorted = useMemo(
     () =>
-      [...(timelineQuery.data ?? [])].sort((a, b) =>
+      [...(timelineQuery.data?.items ?? [])].sort((a, b) =>
         a.fromUtc < b.fromUtc ? 1 : a.fromUtc > b.fromUtc ? -1 : 0,
       ),
     [timelineQuery.data],
   )
 
+  const timeline = timelineQuery.data
+  const isTruncated = timeline?.isTruncated ?? false
+  const truncationNotice =
+    isTruncated && timeline !== undefined
+      ? timeline.totalItems === null
+        ? `عُرضت أول ${formatNumber(sorted.length)} سطرًا من سجل العهدة، ويوجد المزيد.`
+        : `عُرضت أول ${formatNumber(sorted.length)} من ${formatNumber(timeline.totalItems)} سطرًا.`
+      : null
+
   const columns = useMemo(
     () =>
       columnHelper.columns([
-        // Live row carries `holderType` + `holderId` only — no display name. The
-        // counterpart lookup would be a separate request per row; for a
-        // read-only ledger the wire values (with a leading type label) are
-        // enough until the lookup pipeline is added.
-        columnHelper.accessor((row) => `${row.holderType}:${row.holderId}`, {
+        // Live row carries `holderType` + `holderId` only — no display name.
+        // The shared presenter renders the Arabic type with a shortened
+        // identifier; inventing a per-row lookup is out of scope.
+        columnHelper.display({
           id: 'holder',
           header: 'الحائز',
-          cell: ({ getValue }) => (
-            <span dir="ltr" className="font-mono text-xs">
-              {getValue()}
-            </span>
-          ),
+          cell: ({ row }) => {
+            const holder = formatCustodyHolder(row.original)
+            return (
+              <span title={holder.title} className="text-sm">
+                {holder.label}
+                {holder.secondary !== undefined ? (
+                  <span className="text-muted-foreground"> — {holder.secondary}</span>
+                ) : null}
+              </span>
+            )
+          },
         }),
         columnHelper.accessor('custodyKind', {
           id: 'custodyKind',
@@ -95,10 +110,10 @@ export default function AssetCustodyHistoryPage() {
         title="سجل العهدة غير القابل للتعديل"
         subtitle={
           <Link
-            className="font-mono text-sm underline-offset-4 hover:underline"
+            className="text-sm underline-offset-4 hover:underline"
             to={ROUTE_PATHS.assetDetail.replace(':assetId', assetId ?? '')}
           >
-            <span dir="ltr">عودة إلى تفاصيل الأصل</span>
+            عودة إلى تفاصيل الأصل
           </Link>
         }
       />
@@ -122,8 +137,16 @@ export default function AssetCustodyHistoryPage() {
       ) : (
         <ContentCard
           title="سجل العهدة"
-          description="جميع سطور العهدة المسجلة لهذا الأصل بترتيب تنازلي زمنياً. السجل للقراءة فقط ولا يجوز تعديله أو حذفه."
+          description={
+            truncationNotice ??
+            'جميع سطور العهدة المسجلة لهذا الأصل بترتيب تنازلي زمنياً. السجل للقراءة فقط ولا يجوز تعديله أو حذفه.'
+          }
         >
+          {truncationNotice !== null ? (
+            <p role="status" className="mb-4 text-sm text-muted-foreground">
+              {truncationNotice}
+            </p>
+          ) : null}
           <DataTable
             columns={columns}
             data={sorted}

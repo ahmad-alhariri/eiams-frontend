@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { HttpResponse, http } from 'msw'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { delay, HttpResponse, http } from 'msw'
+import { createMemoryRouter, RouterProvider } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 
 import TransferDocumentFormPage from './transfer-document-form-page'
@@ -181,7 +181,7 @@ async function fillPetal(user: ReturnType<typeof userEvent.setup>) {
 
 async function fillLine(user: ReturnType<typeof userEvent.setup>) {
   const materialInput = [...document.querySelectorAll('form input')].find(
-    (input) => input instanceof HTMLInputElement && input.placeholder === 'ابحث عن مادة...',
+    (input) => input instanceof HTMLInputElement && input.placeholder === 'ابحث بالاسم أو الرمز...',
   )
   if (!(materialInput instanceof HTMLInputElement)) throw new Error('material input not found')
   await user.click(materialInput)
@@ -193,21 +193,32 @@ async function fillLine(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText('الكمية'), '10')
 }
 
+/**
+ * `useBlocker` (the dirty-exit guard) needs a data router, so the page is
+ * mounted through `createMemoryRouter`. The list stub lets Cancel's
+ * navigation be asserted; the detail stub covers successful saves.
+ */
 function renderPage(permissionCodes: readonly string[] = ['document.view', 'document.create']) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(authSessionQueryKey, sessionWith(permissionCodes))
+  const router = createMemoryRouter(
+    [
+      { path: '/documents/transfer/new', element: <TransferDocumentFormPage /> },
+      {
+        path: '/documents/transfer/:documentId',
+        element: <span data-testid="detail-stub">DETAIL-LANDING</span>,
+      },
+      {
+        path: '/documents/transfer',
+        element: <span data-testid="list-stub">LIST-LANDING</span>,
+      },
+    ],
+    { initialEntries: ['/documents/transfer/new'] },
+  )
   return render(
-    <MemoryRouter initialEntries={['/documents/transfer/new']}>
-      <QueryClientProvider client={client}>
-        <Routes>
-          <Route path="/documents/transfer/new" element={<TransferDocumentFormPage />} />
-          <Route
-            path="/documents/transfer/:documentId"
-            element={<span data-testid="detail-stub">DETAIL-LANDING</span>}
-          />
-        </Routes>
-      </QueryClientProvider>
-    </MemoryRouter>,
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
   )
 }
 
@@ -374,4 +385,162 @@ describe('TransferDocumentFormPage (e17-t04/t05/t06)', () => {
     expect(screen.getByRole('button', { name: 'حفظ المسودة' })).toBeDisabled()
     expect(postedBody).toBeUndefined()
   }, 40000)
+
+  // FE-UI-002. The balance-check copy announces the in-flight read; outside
+  // that state it must not sit on the page permanently.
+  it('shows the balance-check copy only while balances are loading', async () => {
+    useHandlers()
+    server.use(
+      http.get(`${API_BASE_URL}/inventory/balances`, async () => {
+        await delay(600)
+        return okPageJson([])
+      }),
+    )
+    const user = userEvent.setup()
+    renderPage()
+
+    await screen.findByText('سند تحويل جديد')
+    // Nothing selected yet: no balance read is in flight.
+    expect(
+      screen.queryByText('جارٍ التحقق من أرصدة المستودع المصدر للبنود المختارة...'),
+    ).not.toBeInTheDocument()
+
+    await fillHeader(user)
+    await fillLine(user)
+
+    expect(
+      await screen.findByText('جارٍ التحقق من أرصدة المستودع المصدر للبنود المختارة...'),
+    ).toBeInTheDocument()
+
+    await waitFor(
+      () => {
+        expect(
+          screen.queryByText('جارٍ التحقق من أرصدة المستودع المصدر للبنود المختارة...'),
+        ).not.toBeInTheDocument()
+      },
+      { timeout: 8000 },
+    )
+  }, 30000)
+
+  // FE-UI-002 parity with Issue/Receiving: a dirty draft must not be left
+  // silently. Cancel goes through `useBlocker`; dismiss keeps editing,
+  // confirm leaves to the transfer list.
+  it('asks before leaving a dirty form and keeps the page and values on dismiss', async () => {
+    useHandlers()
+    const user = userEvent.setup()
+    renderPage()
+
+    await screen.findByText('سند تحويل جديد')
+    const paperNumber = screen.getByLabelText('رقم المستند الورقي')
+    await user.type(paperNumber, '2026/999')
+    await user.click(screen.getByRole('button', { name: 'إلغاء' }))
+
+    expect(await screen.findByText('إلغاء التغييرات غير المحفوظة')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        /لديك تغييرات غير محفوظة في هذا السند. سيؤدي الإلغاء إلى فقدان جميع البيانات التي أدخلتها. هل تريد المتابعة؟/,
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByTestId('list-stub')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'متابعة التحرير' }))
+
+    expect(screen.queryByText('إلغاء التغييرات غير المحفوظة')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('list-stub')).not.toBeInTheDocument()
+    expect(paperNumber).toHaveValue('2026/999')
+  }, 30000)
+
+  it('navigates to the list after confirming the dirty cancel', async () => {
+    useHandlers()
+    const user = userEvent.setup()
+    renderPage()
+
+    await screen.findByText('سند تحويل جديد')
+    await user.type(screen.getByLabelText('رقم المستند الورقي'), '2026/998')
+    await user.click(screen.getByRole('button', { name: 'إلغاء' }))
+    expect(await screen.findByText('إلغاء التغييرات غير المحفوظة')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'تأكيد الإلغاء' }))
+
+    await waitFor(() => expect(screen.getByTestId('list-stub')).toBeInTheDocument())
+    expect(screen.queryByText('إلغاء التغييرات غير المحفوظة')).not.toBeInTheDocument()
+  }, 30000)
+
+  it('navigates immediately on cancel when the form is clean', async () => {
+    useHandlers()
+    const user = userEvent.setup()
+    renderPage()
+
+    await screen.findByText('سند تحويل جديد')
+    await user.click(screen.getByRole('button', { name: 'إلغاء' }))
+
+    await waitFor(() => expect(screen.getByTestId('list-stub')).toBeInTheDocument())
+    expect(screen.queryByText('إلغاء التغييرات غير المحفوظة')).not.toBeInTheDocument()
+  }, 30000)
+
+  // FE-UI-002b. The submit path awaits `mutateAsync` (as Issue does), so
+  // `isSubmitting` — and with it Save's disabled state — stays active until
+  // the create request settles. With fire-and-forget `mutate`, handleSubmit
+  // settled immediately and a second click could fire a duplicate create.
+  it('keeps Save disabled while the create request is in flight and posts once', async () => {
+    useHandlers()
+    let createCalls = 0
+    server.use(
+      http.post(`${API_BASE_URL}/warehouse-documents/complete-draft`, async ({ request }) => {
+        createCalls += 1
+        postedBody = (await request.json()) as Record<string, unknown>
+        await delay(800)
+        return okJson(
+          wireDocumentDetails(
+            createWarehouseDocument({
+              documentId: RETURN_DOC_ID,
+              documentType: 'Transfer',
+              documentStatus: 'Draft',
+              systemReferenceNumber: 'EIAMS-TRF-2026-0001',
+            }),
+          ),
+        )
+      }),
+    )
+    const user = userEvent.setup()
+    renderPage()
+
+    await screen.findByText('سند تحويل جديد')
+    await fillHeader(user)
+    await fillPetal(user)
+    await fillLine(user)
+
+    await user.click(screen.getByRole('button', { name: 'حفظ المسودة' }))
+
+    // In flight: the button shows the saving copy and stays disabled.
+    const savingButton = await screen.findByRole('button', { name: 'جارٍ الحفظ...' })
+    expect(savingButton).toBeDisabled()
+    await user.click(savingButton)
+
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('detail-stub')).toBeInTheDocument()
+      },
+      { timeout: 8000 },
+    )
+    expect(createCalls).toBe(1)
+  }, 40000)
+
+  // FE-UI-002 parity check #4: Issue/Receiving block a zero-line submit
+  // client-side; Transfer must not send an empty line list to the server.
+  it('blocks a zero-line submit with the Arabic empty-lines message', async () => {
+    useHandlers()
+    const user = userEvent.setup()
+    renderPage()
+
+    await screen.findByText('سند تحويل جديد')
+    await fillHeader(user)
+    await fillPetal(user)
+    await user.click(screen.getByRole('button', { name: /إزالة البند/ }))
+    await user.click(screen.getByRole('button', { name: 'حفظ المسودة' }))
+
+    expect(await screen.findByText('أضف بنداً واحداً على الأقل.')).toBeInTheDocument()
+    expect(postedBody).toBeUndefined()
+    expect(screen.queryByTestId('detail-stub')).not.toBeInTheDocument()
+  }, 30000)
 })

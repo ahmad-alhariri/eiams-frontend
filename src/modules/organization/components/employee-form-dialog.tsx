@@ -13,6 +13,7 @@ import type { Employee } from '@/modules/organization/types/organization.types'
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/shared/forms/form'
 import { submitWithServerErrors } from '@/shared/forms/server-errors'
 import { MAX_WIRE_PAGE_SIZE } from '@/shared/api/pagination'
+import { ReferenceLimitNote } from '@/shared/feedback/reference-limit-note'
 import { Button } from '@/shared/ui/button'
 import {
   Dialog,
@@ -271,6 +272,11 @@ export function EmployeeFormDialog({
                     </SelectContent>
                   </Select>
                   <FormMessage />
+                  <ReferenceLimitNote
+                    loadedCount={unitsQuery.data?.items.length}
+                    totalCount={unitsQuery.data?.totalItems}
+                    hint="تُعرض الوحدات التنظيمية النشطة من أول مئة وحدة فقط."
+                  />
                 </FormItem>
               )}
             />

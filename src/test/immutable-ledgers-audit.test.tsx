@@ -489,7 +489,14 @@ describe('the cross-module ledger graph is consumable through the production ser
     expect(balances.items).toEqual(ledgers.balances)
     expect(stockMovements.items).toEqual(ledgers.stockMovements)
     expect(assetMovements.items).toEqual(ledgers.assetMovements)
-    expect(custodies).toEqual(ledgers.custodies)
+    // The custody walk returns a bounded result envelope, not a bare array.
+    // An unpaginated reply vouches for a single page only.
+    expect(custodies.items).toEqual(ledgers.custodies)
+    expect(custodies).toMatchObject({
+      totalItems: null,
+      totalPages: null,
+      isTruncated: false,
+    })
     // The wire page is ONE-based (`PaginationQueryParameters.Page`), so the
     // first page is `1` — `pageIndex` is not a parameter the server binds.
     expect(requested).toEqual(['1'])
@@ -742,10 +749,10 @@ describe('the custody timeline surfaces a closed row end time', () => {
     )
     renderTimeline()
 
-    // Live row carries holderType + holderId; the page surfaces them as a typed
-    // id pair (D-INT-02). Counterpart display name is added back when the
-    // counterpart lookup pipeline is wired in.
-    expect(await screen.findByText(/OrganizationalUnit:/)).toBeInTheDocument()
+    // Live row carries holderType + holderId; the shared presenter surfaces
+    // the Arabic holder type with a shortened id (D-INT-02). Counterpart
+    // display name is added back when the counterpart lookup is wired in.
+    expect(await screen.findByText(/وحدة تنظيمية/)).toBeInTheDocument()
     expect(screen.getByText(formatDateTime(CLOSED_TO_TS))).toBeInTheDocument()
     expect(screen.queryByText(CLOSED_TO_TS)).not.toBeInTheDocument()
     expect(screen.getByText(formatDateTime(closed.fromUtc))).toBeInTheDocument()
@@ -757,7 +764,7 @@ describe('the custody timeline surfaces a closed row end time', () => {
     )
     renderTimeline()
 
-    const activeRow = (await screen.findByText(/Employee:/)).closest('tr')
+    const activeRow = (await screen.findByText(/موظف/)).closest('tr')
     expect(activeRow?.textContent).toContain('—')
     expect(activeRow?.textContent).not.toContain(formatDateTime(closed.toUtc as string))
   })
@@ -781,7 +788,7 @@ describe('the custody timeline surfaces a closed row end time', () => {
       'button',
     )
     await user.click(screen.getByRole('button', { name: 'إعادة المحاولة' }))
-    expect(await screen.findByText(/OrganizationalUnit:/)).toBeInTheDocument()
+    expect(await screen.findByText(/وحدة تنظيمية/)).toBeInTheDocument()
     expect(
       screen.queryByRole('button', { name: /تكليف|مبادلة|حفظ|تعديل|حذف/ }),
     ).not.toBeInTheDocument()

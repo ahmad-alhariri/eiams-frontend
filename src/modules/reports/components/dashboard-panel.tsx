@@ -1,5 +1,7 @@
 import { useMemo } from 'react'
 
+import { normalizeApiError } from '@/shared/services/api-error'
+import { Button } from '@/shared/ui/button'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { useDashboardReportQuery } from '@/modules/reports/hooks/use-reports-queries'
 import { KpiGrid } from '@/modules/reports/components/kpi-grid'
@@ -24,7 +26,11 @@ import { toDashboardKpis } from '@/modules/reports/dashboard-kpis.model'
  * never render in a partial state.
  */
 export function DashboardPanel() {
-  const { data, isLoading, isError, error } = useDashboardReportQuery({})
+  const { data, isLoading, isError, error, isFetching, refetch } = useDashboardReportQuery({})
+
+  // The wire's `error.message` is English and is never user-facing copy. The
+  // shared normalizer resolves the code/status to approved Arabic title/detail.
+  const apiError = isError ? normalizeApiError(error) : null
 
   const generatedAt = data?.generatedAtUtc
   const kpis = useMemo(() => (data === undefined ? [] : toDashboardKpis(data)), [data])
@@ -50,13 +56,12 @@ export function DashboardPanel() {
             <Skeleton key={i} className="h-36 rounded-xl" />
           ))}
         </div>
-      ) : isError ? (
+      ) : apiError !== null ? (
         <ErrorCard
-          message={
-            error instanceof Error
-              ? error.message
-              : 'فشل تحميل بيانات لوحة المؤشرات. يرجى المحاولة لاحقاً.'
-          }
+          titleAr={apiError.titleAr}
+          detailAr={apiError.detailAr}
+          isRetrying={isFetching}
+          onRetry={() => void refetch()}
         />
       ) : (
         <KpiGrid kpis={kpis} />
@@ -76,14 +81,29 @@ export function DashboardPanel() {
   )
 }
 
-function ErrorCard({ message }: { message: string }) {
+interface ErrorCardProps {
+  readonly titleAr: string
+  readonly detailAr: string | null
+  readonly isRetrying: boolean
+  readonly onRetry: () => void
+}
+
+function ErrorCard({ titleAr, detailAr, isRetrying, onRetry }: ErrorCardProps) {
   return (
     <div
-      className="flex min-h-40 items-center justify-center rounded-xl border border-destructive/40 bg-destructive/5 p-8"
+      className="flex min-h-40 flex-col items-center justify-center gap-3 rounded-xl border border-destructive/40 bg-destructive/5 p-8"
       role="alert"
       aria-live="assertive"
     >
-      <p className="text-sm text-destructive">{message}</p>
+      <div className="text-center">
+        <p className="text-sm font-medium text-destructive">{titleAr}</p>
+        {detailAr === null ? null : (
+          <p className="mt-1 text-sm text-muted-foreground">{detailAr}</p>
+        )}
+      </div>
+      <Button type="button" variant="outline" size="sm" loading={isRetrying} onClick={onRetry}>
+        إعادة المحاولة
+      </Button>
     </div>
   )
 }

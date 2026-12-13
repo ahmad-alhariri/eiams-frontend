@@ -3,9 +3,10 @@ import { configure, fireEvent, getConfig, render, screen, waitFor } from '@testi
 import { apiJson, errJson, okJson, okPageJson } from '@/test/msw/envelope'
 import userEvent from '@testing-library/user-event'
 import { HttpResponse, http } from 'msw'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
+import { ROUTE_PATHS } from '@/config/routes'
 import { ASSET_STATUS_LABELS_AR } from '@/modules/asset/asset-status-labels'
 import AssetDisposalFormPage from '@/modules/adjustment/pages/asset-disposal-form-page'
 import type { DisposalEligibleAsset } from '@/modules/adjustment/types/adjustment.types'
@@ -107,14 +108,18 @@ function renderForm(permissions = manager) {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   client.setQueryData(authSessionQueryKey, createSession({ permissionCodes: permissions }))
+  // `useBlocker` (the dirty-exit guard) requires a data router; a plain
+  // MemoryRouter throws. The list stub lets the Cancel navigation be asserted.
+  const router = createMemoryRouter(
+    [
+      { path: ROUTE_PATHS.assetDisposalNew, element: <AssetDisposalFormPage /> },
+      { path: ROUTE_PATHS.adjustments, element: <p>تم حفظ المسودة</p> },
+    ],
+    { initialEntries: [ROUTE_PATHS.assetDisposalNew] },
+  )
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/adjustments/disposal/new']}>
-        <Routes>
-          <Route path="/adjustments/disposal/new" element={<AssetDisposalFormPage />} />
-          <Route path="/adjustments" element={<p>تم حفظ المسودة</p>} />
-        </Routes>
-      </MemoryRouter>
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   )
   return userEvent.setup()

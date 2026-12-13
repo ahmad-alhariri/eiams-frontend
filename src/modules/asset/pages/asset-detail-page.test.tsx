@@ -169,8 +169,11 @@ describe('AssetDetailPage', () => {
     renderPage()
 
     expect(await screen.findByText('قيد العهدة')).toBeInTheDocument()
-    // The live projection carries the holder TYPE and ID only.
-    expect(screen.getByText('Employee/55555555-5555-4555-8555-555555555555')).toBeInTheDocument()
+    // The live projection carries the holder TYPE and ID only; the shared
+    // presenter shows the Arabic type with a shortened id (full id in `title`).
+    const currentHolder = screen.getByText('موظف')
+    expect(currentHolder).toHaveAttribute('title', '55555555-5555-4555-8555-555555555555')
+    expect(currentHolder.textContent).toBe('موظف — 55555555…')
     expect(screen.getByText('حفظ شخصي')).toBeInTheDocument()
     expect(screen.getByText('صرف')).toBeInTheDocument()
     expect(screen.getByText(formatDateTime('2026-08-24T10:00:00.000Z'))).toBeInTheDocument()
@@ -180,7 +183,15 @@ describe('AssetDetailPage', () => {
     useDetailHandlers()
     renderPage()
 
-    expect(await screen.findByText(/الحائز: OrganizationalUnit/)).toBeInTheDocument()
+    const timelineHolder = await screen.findByText(/الحائز: وحدة تنظيمية/)
+    expect(timelineHolder).toBeInTheDocument()
+    expect(timelineHolder).toHaveAttribute(
+      'title',
+      '55555555-5555-4555-8555-555555555555',
+    )
+    expect(timelineHolder.textContent).toContain('55555555…')
+    expect(document.body.textContent).not.toContain('55555555-5555-4555-8555-555555555555')
+    expect(document.body.textContent).not.toContain('OrganizationalUnit:')
     expect(screen.getByText('حفظ تشغيلي')).toBeInTheDocument()
     expect(screen.getByText('نشطة')).toBeInTheDocument()
   })
@@ -226,7 +237,7 @@ describe('AssetDetailPage', () => {
     )
     renderPage()
 
-    await screen.findByText(/الحائز: OrganizationalUnit/)
+    await screen.findByText(/الحائز: وحدة تنظيمية/)
 
     expect(screen.getByText(formatDateTime(fromUtc))).toBeInTheDocument()
     expect(screen.getByText('نهاية العهدة:')).toBeInTheDocument()
@@ -257,7 +268,7 @@ describe('AssetDetailPage', () => {
     )
     renderPage()
 
-    await screen.findByText(/الحائز: OrganizationalUnit/)
+    await screen.findByText(/الحائز: وحدة تنظيمية/)
     expect(screen.queryByText('نهاية العهدة:')).not.toBeInTheDocument()
   })
 
@@ -302,7 +313,7 @@ describe('AssetDetailPage', () => {
     custodyShouldFail = false
     fireEvent.click(within(error).getByRole('button', { name: 'إعادة المحاولة' }))
 
-    expect(await screen.findByText(/الحائز: OrganizationalUnit/)).toBeInTheDocument()
+    expect(await screen.findByText(/الحائز: وحدة تنظيمية/)).toBeInTheDocument()
     expect(screen.queryByText('تعذّر تحميل سجل العهدة')).not.toBeInTheDocument()
     expect(custodyRequests).toBeGreaterThan(1)
   })

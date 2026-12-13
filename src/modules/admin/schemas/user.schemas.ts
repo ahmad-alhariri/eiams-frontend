@@ -5,6 +5,40 @@ import { isUuidLike } from '@/shared/utils/uuid'
 import type { CreateUserRequest, UpdateUserRequest } from '@/modules/admin/types/user.types'
 
 /**
+ * Create-mode password policy, in exact parity with the backend
+ * `CreateUserCommandValidator` (`Application/Users/Create`). Every fluent rule
+ * there has exactly one counterpart here — no extra restriction is added. Each
+ * carries its own Arabic message so the operator is told precisely which rule a
+ * value broke. The server remains the authority and re-checks on submit.
+ */
+const CREATE_PASSWORD_RULES: ReadonlyArray<{
+  isValid: (password: string) => boolean
+  message: string
+}> = [
+  { isValid: (password) => password.length >= 8, message: 'يجب ألّا تقل كلمة المرور عن 8 محارف.' },
+  {
+    isValid: (password) => password.length <= 128,
+    message: 'يجب ألّا تتجاوز كلمة المرور 128 محرفاً.',
+  },
+  {
+    isValid: (password) => /[A-Z]/.test(password),
+    message: 'يجب أن تحتوي كلمة المرور على حرف كبير واحد على الأقل.',
+  },
+  {
+    isValid: (password) => /[a-z]/.test(password),
+    message: 'يجب أن تحتوي كلمة المرور على حرف صغير واحد على الأقل.',
+  },
+  {
+    isValid: (password) => /[0-9]/.test(password),
+    message: 'يجب أن تحتوي كلمة المرور على رقم واحد على الأقل.',
+  },
+  {
+    isValid: (password) => /[^a-zA-Z0-9]/.test(password),
+    message: 'يجب أن تحتوي كلمة المرور على رمز خاص واحد على الأقل.',
+  },
+]
+
+/**
  * One form shape for both account operations.
  *
  * Creation and metadata editing overlap on four fields and differ on four
@@ -54,12 +88,10 @@ export function userFormSchema(isCreate: boolean) {
   }
 
   return base.superRefine((values, context) => {
-    if (values.password.length < 8) {
-      context.addIssue({
-        code: 'custom',
-        message: 'يجب ألّا تقل كلمة المرور عن 8 محارف.',
-        path: ['password'],
-      })
+    for (const rule of CREATE_PASSWORD_RULES) {
+      if (!rule.isValid(values.password)) {
+        context.addIssue({ code: 'custom', message: rule.message, path: ['password'] })
+      }
     }
     if (!isUuidLike(values.roleId)) {
       context.addIssue({ code: 'custom', message: 'يجب اختيار دور صالح.', path: ['roleId'] })

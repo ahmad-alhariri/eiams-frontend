@@ -139,7 +139,10 @@ function InventoryBalanceReportTableImpl() {
               <ExportButton
                 reportType="inventory"
                 requiredPermission="inventory.view"
-                filters={warehouseId !== undefined ? { warehouseId } : undefined}
+                filters={{
+                  ...(warehouseId === undefined ? {} : { warehouseId }),
+                  ...(search.trim() === '' ? {} : { search: search.trim() }),
+                }}
                 label="تصدير تقرير أرصدة المخزون"
               />
             </div>

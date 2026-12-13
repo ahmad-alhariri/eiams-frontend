@@ -1,7 +1,7 @@
 ﻿import { zodResolver } from '@hookform/resolvers/zod'
-import { useCallback, useMemo, type FormEvent } from 'react'
+import { useCallback, useMemo, useRef, type FormEvent } from 'react'
 import { FormProvider, useForm, useWatch, Controller, type Resolver } from 'react-hook-form'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { Link, useBlocker, useNavigate, useSearchParams } from 'react-router'
 
 import { AdjustmentLineEditor } from '@/modules/adjustment/components/adjustment-line-editor'
 import { useCreateAdjustmentMutation } from '@/modules/adjustment/hooks/use-adjustment-queries'
@@ -34,9 +34,16 @@ import { ContentCard } from '@/shared/layout/content-card'
 import { PageHeader } from '@/shared/layout/page-header'
 import { AsyncSelect } from '@/shared/ui/async-select'
 import { Button, buttonVariants } from '@/shared/ui/button'
+import { ConfirmDialog } from '@/shared/ui/confirm-dialog'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
+
+const DISCARD_CHANGES_TITLE_AR = 'إلغاء التغييرات غير المحفوظة'
+const DISCARD_CHANGES_MESSAGE_AR =
+  'لديك تغييرات غير محفوظة في هذا السند. سيؤدي الإلغاء إلى فقدان جميع البيانات التي أدخلتها. هل تريد المتابعة؟'
+const CONFIRM_DISCARD_LABEL_AR = 'تأكيد الإلغاء'
+const KEEP_EDITING_LABEL_AR = 'متابعة التحرير'
 
 /**
  * New adjustment draft page (e21-t04/t05). Manager-owned Draft capture shaped
@@ -267,6 +274,15 @@ function AdjustmentDraftForm({
   })
   const isSubmitting = form.formState.isSubmitting || createMutation.isPending
   const watchedPurpose = useWatch({ control: form.control, name: 'header.purpose' })
+  // Same unsaved-changes guard as the shared document draft forms: every
+  // in-app exit is intercepted while the draft is dirty, and a successful save
+  // releases the guard before navigating to the list.
+  const isDirty = form.formState.isDirty
+  const skipBlockRef = useRef(false)
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      !skipBlockRef.current && isDirty && currentLocation.pathname !== nextLocation.pathname,
+  )
 
   const onSubmit = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
@@ -275,6 +291,9 @@ function AdjustmentDraftForm({
       void form.handleSubmit((values) => {
         createMutation.mutate(toAdjustmentDraftRequest(values), {
           onSuccess: () => {
+            // The save owns this navigation; release the guard so the list
+            // route is not held back by the unsaved-changes confirmation.
+            skipBlockRef.current = true
             void navigate(ROUTE_PATHS.adjustments)
           },
         })
@@ -418,6 +437,19 @@ function AdjustmentDraftForm({
           </Button>
         </div>
       </form>
+      <ConfirmDialog
+        open={blocker.state === 'blocked'}
+        title={DISCARD_CHANGES_TITLE_AR}
+        message={DISCARD_CHANGES_MESSAGE_AR}
+        confirmLabel={CONFIRM_DISCARD_LABEL_AR}
+        cancelLabel={KEEP_EDITING_LABEL_AR}
+        onOpenChange={(open) => {
+          if (!open && blocker.state === 'blocked') blocker.reset()
+        }}
+        onConfirm={() => {
+          if (blocker.state === 'blocked') blocker.proceed()
+        }}
+      />
     </FormProvider>
   )
 }

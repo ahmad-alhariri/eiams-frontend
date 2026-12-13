@@ -44,7 +44,7 @@ function wireSite(overrides: Partial<Site> = {}): Site {
     name: 'المقر الرئيسي',
     code: 'DAM-HQ',
     location: 'دمشق',
-    governorateCode: 'DIM',
+    governorateCode: 'DAM',
     status: 'Active',
     ...overrides,
   }

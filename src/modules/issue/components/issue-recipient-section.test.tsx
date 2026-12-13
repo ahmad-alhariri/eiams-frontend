@@ -110,13 +110,17 @@ describe('IssueRecipientSection', () => {
     expect(screen.queryByLabelText('الجهة المستلمة')).not.toBeInTheDocument()
   })
 
-  it('offers the four contract recipient types through the type selector', async () => {
+  it('offers the three writable recipient types and never External', async () => {
     const user = userEvent.setup()
     render(<IssueRecipientSection />, { wrapper: createWrapper() })
 
     await user.click(screen.getByLabelText('نوع الجهة المستلمة'))
     for (const [, labelAr] of Object.entries(ISSUE_RECIPIENT_TYPE_LABELS_AR)) {
-      expect(await screen.findByRole('option', { name: labelAr })).toBeInTheDocument()
+      if (labelAr === 'جهة خارجية') {
+        expect(screen.queryByRole('option', { name: labelAr })).not.toBeInTheDocument()
+      } else {
+        expect(await screen.findByRole('option', { name: labelAr })).toBeInTheDocument()
+      }
     }
   })
 
@@ -221,17 +225,69 @@ describe('IssueRecipientSection', () => {
     render(<IssueRecipientSection />, { wrapper: createWrapper() })
 
     await user.click(screen.getByLabelText('نوع الجهة المستلمة'))
-    await user.click(await screen.findByRole('option', { name: 'جهة خارجية' }))
+    await user.click(await screen.findByRole('option', { name: 'موقع' }))
     await user.type(screen.getByLabelText('سبب الصرف'), 'صرف بدون تحديد جهة')
     await user.click(screen.getByRole('button', { name: 'حفظ' }))
 
     expect(await screen.findByText('يجب اختيار الجهة المستلمة من القائمة.')).toBeInTheDocument()
   })
 
+  it('rejects a submission whose recipientType was injected as External', async () => {
+    useCounterpartHandler()
+    let submitted: IssuePetalFormValues | undefined
+    const user = userEvent.setup()
+
+    // Harness: an External value smuggled into the form state (bypassing the
+    // select, which no longer offers it) must fail Zod and never reach onSubmit.
+    function Harness() {
+      const form = useForm<IssuePetalFormValues>({
+        resolver: zodResolver(issuePetalFormSchema) as Resolver<IssuePetalFormValues>,
+        defaultValues: {
+          petal: {
+            issueTo: {
+              recipientType: 'External',
+              recipientId: RECIPIENT.id,
+              issueReason: 'صرف لجهة خارجية',
+            } as unknown as IssuePetalFormValues['petal']['issueTo'],
+            issueToDisplayName: 'مؤسسة الشام',
+          },
+        },
+      })
+      return (
+        <QueryClientProvider client={createQueryClient()}>
+          <FormProvider {...form}>
+            <form
+              onSubmit={(event) => void form.handleSubmit((values) => (submitted = values))(event)}
+              noValidate
+            >
+              <IssueRecipientSection />
+              <button type="submit">حفظ</button>
+            </form>
+          </FormProvider>
+        </QueryClientProvider>
+      )
+    }
+
+    render(<Harness />)
+    await user.click(screen.getByRole('button', { name: 'حفظ' }))
+
+    expect(await screen.findByText('يجب اختيار نوع الجهة المستلمة.')).toBeInTheDocument()
+    expect(submitted).toBeUndefined()
+  })
+
   it('caps the reason textarea at the 200-character domain limit', () => {
     render(<IssueRecipientSection />, { wrapper: createWrapper() })
 
     expect(screen.getByLabelText('سبب الصرف')).toHaveAttribute('maxlength', '200')
+  })
+
+  it('counts reason characters against the limit as the user types', async () => {
+    const user = userEvent.setup()
+    render(<IssueRecipientSection />, { wrapper: createWrapper() })
+
+    expect(screen.getByText('الحروف: ٠/٢٠٠')).toBeInTheDocument()
+    await user.type(screen.getByLabelText('سبب الصرف'), 'سبب')
+    expect(screen.getByText('الحروف: ٣/٢٠٠')).toBeInTheDocument()
   })
 
   it('disables every control while disabled', () => {

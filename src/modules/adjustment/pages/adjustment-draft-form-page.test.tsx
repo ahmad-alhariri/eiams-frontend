@@ -4,9 +4,10 @@ import userEvent from '@testing-library/user-event'
 import { http } from 'msw'
 import { okJson, okPageJson } from '@/test/msw/envelope'
 import { countNameHandlers } from '@/test/msw/count-wire-fixtures'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { createMemoryRouter, RouterProvider } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 
+import { ROUTE_PATHS } from '@/config/routes'
 import AdjustmentDraftFormPage from '@/modules/adjustment/pages/adjustment-draft-form-page'
 import { authSessionQueryKey } from '@/modules/auth/services/session-lifecycle'
 import { server } from '@/test/msw/server'
@@ -253,22 +254,26 @@ function useCreateHandler() {
   )
 }
 
-function renderForm(initialEntry = '/adjustments/new') {
+function renderForm(initialEntry: string = ROUTE_PATHS.adjustmentNew) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(
     authSessionQueryKey,
     sessionWith(['document.view', 'document.create', 'document.post']),
   )
+  // `useBlocker` (the dirty-exit guard) requires a data router; a plain
+  // MemoryRouter throws. The list/count stubs let navigation be asserted.
+  const router = createMemoryRouter(
+    [
+      { path: ROUTE_PATHS.adjustmentNew, element: <AdjustmentDraftFormPage /> },
+      { path: ROUTE_PATHS.adjustments, element: <p>القائمة</p> },
+      { path: ROUTE_PATHS.countDetail, element: <p>جلسة الجرد المطلوبة</p> },
+    ],
+    { initialEntries: [initialEntry] },
+  )
   return render(
-    <MemoryRouter initialEntries={[initialEntry]}>
-      <QueryClientProvider client={client}>
-        <Routes>
-          <Route path="/adjustments/new" element={<AdjustmentDraftFormPage />} />
-          <Route path="/adjustments" element={<p>القائمة</p>} />
-          <Route path="/counts/:countId" element={<p>جلسة الجرد المطلوبة</p>} />
-        </Routes>
-      </QueryClientProvider>
-    </MemoryRouter>,
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
   )
 }
 
@@ -281,7 +286,7 @@ async function fillAndSubmitValidDirectCorrection(user: ReturnType<typeof userEv
   const reason = screen.getByLabelText('سبب التسوية')
   await user.type(reason, 'تصحيح خطأ إدخال')
 
-  await user.type(screen.getByRole('combobox', { name: 'مادة البند 1' }), 'حاسوب')
+  await user.type(screen.getByRole('combobox', { name: 'مادة البند ١' }), 'حاسوب')
   await user.click(await screen.findByRole('option', { name: /حاسوب مكتبي/ }))
 
   // jsdom sanitizes per-keystroke values on <input type=number>; set directly.
@@ -474,14 +479,14 @@ describe('AdjustmentDraftFormPage (e21-t04)', () => {
   it('denies keepers with document.create but without document.post', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     client.setQueryData(authSessionQueryKey, sessionWith(['document.view', 'document.create']))
+    const router = createMemoryRouter(
+      [{ path: ROUTE_PATHS.adjustmentNew, element: <AdjustmentDraftFormPage /> }],
+      { initialEntries: [ROUTE_PATHS.adjustmentNew] },
+    )
     render(
-      <MemoryRouter initialEntries={['/adjustments/new']}>
-        <QueryClientProvider client={client}>
-          <Routes>
-            <Route path="/adjustments/new" element={<AdjustmentDraftFormPage />} />
-          </Routes>
-        </QueryClientProvider>
-      </MemoryRouter>,
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
     )
 
     expect(screen.getByText('غير مصرّح')).toBeInTheDocument()
@@ -535,9 +540,9 @@ describe('AdjustmentDraftFormPage (e21-t04)', () => {
     const user = userEvent.setup()
 
     await user.click(screen.getByRole('button', { name: 'إضافة بند' }))
-    expect(screen.getByLabelText('مادة البند 2')).toBeInTheDocument()
+    expect(screen.getByLabelText('مادة البند ٢')).toBeInTheDocument()
 
     await user.click(screen.getAllByRole('button', { name: /إزالة البند/ })[1]!)
-    expect(screen.queryByLabelText('مادة البند 2')).toBeNull()
+    expect(screen.queryByLabelText('مادة البند ٢')).toBeNull()
   })
 })

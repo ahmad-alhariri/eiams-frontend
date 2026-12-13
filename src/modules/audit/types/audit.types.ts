@@ -4,6 +4,13 @@
  * The wire response DTOs live in `audit.api-types.ts`; this file holds what
  * the module ASKS the server for.
  */
+import {
+  localDateRangeError,
+  MAX_DATE_RANGE_DAYS,
+  type DateRangeError,
+  type DateRangeField,
+  type LocalDateRange,
+} from '@/shared/utils/date-range'
 
 /**
  * `GET /audit-logs` query — the live parameters and NOTHING else.
@@ -52,38 +59,22 @@ export type AuditEntityFilter = Required<Pick<ListAuditLogsQuery, 'entityId' | '
  *
  * The browser asks with the same rule, because a half-filled range is a
  * normal thing for a user to be in the middle of: sending it turns the filter
- * into a 400 the list cannot explain.
+ * into a 400 the list cannot explain. The rule itself lives in the shared
+ * `date-range` helper (also used by the stock-movements ledger, whose
+ * endpoint enforces the same server limit), evaluated on the EFFECTIVE
+ * bounds that will be sent — local start-of-day for `from` and local
+ * end-of-day for `to` — so picking the same calendar day for both bounds is
+ * a valid one-day range. This wrapper only binds the audit field labels.
  */
-
 /** The server's `DateRangeLimits.MaximumRange` (`TimeSpan.FromDays(366)`). */
-export const AUDIT_MAX_RANGE_DAYS = 366
-
-const MAX_RANGE_MS = AUDIT_MAX_RANGE_DAYS * 24 * 60 * 60 * 1000
+export const AUDIT_MAX_RANGE_DAYS = MAX_DATE_RANGE_DAYS
 
 /** Which of the two filters a message belongs to. */
-export type AuditRangeField = 'from' | 'to'
+export type AuditRangeField = DateRangeField
 
-export type AuditRangeProblem =
-  /** The lower bound is missing while the upper one is set. */
-  | 'missing-lower-bound'
-  /** The upper bound is missing while the lower one is set. */
-  | 'missing-upper-bound'
-  /** The lower bound is not before the upper one. */
-  | 'reversed'
-  /** The span is longer than the server's maximum. */
-  | 'too-long'
+export type AuditDateRange = LocalDateRange
 
-export interface AuditDateRange {
-  readonly from: Date | undefined
-  readonly to: Date | undefined
-}
-
-export interface AuditRangeError {
-  /** The filter the message is shown under. */
-  readonly field: AuditRangeField
-  /** The Arabic message shown under that filter. */
-  readonly messageAr: string
-}
+export type AuditRangeError = DateRangeError
 
 /**
  * Reports why a range would be refused by the server, or `null` when it is
@@ -94,35 +85,9 @@ export interface AuditRangeError {
  * long — that one has to move for the range to become valid.
  */
 export function auditRangeError(range: AuditDateRange): AuditRangeError | null {
-  const { from, to } = range
-  if (from === undefined && to === undefined) {
-    return null
-  }
-  if (from === undefined) {
-    return {
-      field: 'from',
-      messageAr: 'حدّد «من تاريخ الإنشاء» و«إلى تاريخ الإنشاء» معًا.',
-    }
-  }
-  if (to === undefined) {
-    return {
-      field: 'to',
-      messageAr: 'حدّد «من تاريخ الإنشاء» و«إلى تاريخ الإنشاء» معًا.',
-    }
-  }
-  const fromMs = from.getTime()
-  const toMs = to.getTime()
-  if (fromMs >= toMs) {
-    return {
-      field: 'to',
-      messageAr: 'يجب أن يكون «إلى تاريخ الإنشاء» بعد «من تاريخ الإنشاء».',
-    }
-  }
-  if (toMs - fromMs > MAX_RANGE_MS) {
-    return {
-      field: 'to',
-      messageAr: `نطاق «من تاريخ الإنشاء» و«إلى تاريخ الإنشاء» لا يتجاوز ${AUDIT_MAX_RANGE_DAYS} يومًا.`,
-    }
-  }
-  return null
+  return localDateRangeError(
+    range,
+    { fromLabelAr: 'من تاريخ الإنشاء', toLabelAr: 'إلى تاريخ الإنشاء' },
+    AUDIT_MAX_RANGE_DAYS,
+  )
 }

@@ -1,6 +1,6 @@
 import { QueryClientProvider } from '@tanstack/react-query'
 import { userEvent } from '@testing-library/user-event'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { http } from 'msw'
 import type { PropsWithChildren } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -171,6 +171,72 @@ describe('DraftPaperReferenceEditor', () => {
     await userEvent.click(screen.getByRole('button', { name: 'حفظ الرقم الورقي' }))
 
     expect(await screen.findByText('رقم المستند الورقي مطلوب.')).toBeInTheDocument()
+    expect(updated).not.toHaveBeenCalled()
+  })
+
+  it('normalizes Arabic-Indic paper number and year before saving', async () => {
+    const fixture = createWarehouseDocument({
+      documentId: DOCUMENT_ID,
+      documentType: 'Return',
+      documentStatus: 'Draft',
+      rowVersion: 1,
+    })
+    const saved: { paperDocumentNumber: string; paperDocumentYear: number | null } = {
+      paperDocumentNumber: '',
+      paperDocumentYear: null,
+    }
+    server.use(
+      ...createPaperReferenceHandler({
+        initialDocument: fixture,
+        onDocumentUpdated: (document) => {
+          saved.paperDocumentNumber = document.paperDocumentNumber
+          saved.paperDocumentYear = document.paperDocumentYear
+        },
+      }),
+    )
+
+    renderEditor(fixture)
+
+    const numberInput = screen.getByLabelText('رقم المستند الورقي')
+    await userEvent.clear(numberInput)
+    await userEvent.type(numberInput, '٢٠٢٤/١٢٣')
+    expect(numberInput).toHaveValue('2024/123')
+
+    const yearInput = screen.getByLabelText('السنة الورقية')
+    // A paste of a full Arabic year replaces the pre-filled 2024 in one event.
+    fireEvent.change(yearInput, { target: { value: '٢٠٢٦' } })
+    expect(yearInput).toHaveValue('2026')
+
+    await userEvent.click(screen.getByRole('button', { name: 'حفظ الرقم الورقي' }))
+
+    await waitFor(() => {
+      expect(saved.paperDocumentNumber).toBe('2024/123')
+    })
+    expect(saved.paperDocumentYear).toBe(2026)
+  })
+
+  it('rejects an invalid Arabic-typed paper number with the existing Arabic message', async () => {
+    const fixture = createWarehouseDocument({
+      documentId: DOCUMENT_ID,
+      documentStatus: 'Draft',
+      rowVersion: 1,
+    })
+    const updated = vi.fn()
+    server.use(
+      ...createPaperReferenceHandler({ initialDocument: fixture, onDocumentUpdated: updated }),
+    )
+
+    renderEditor(fixture)
+
+    const numberInput = screen.getByLabelText('رقم المستند الورقي')
+    await userEvent.clear(numberInput)
+    await userEvent.type(numberInput, '٢٠٢٤/abc')
+    expect(numberInput).toHaveValue('2024/abc')
+    await userEvent.click(screen.getByRole('button', { name: 'حفظ الرقم الورقي' }))
+
+    expect(
+      await screen.findByText('صيغة غير صحيحة؛ استخدم أرقاماً إنجليزية فقط مثل 2024/000123.'),
+    ).toBeInTheDocument()
     expect(updated).not.toHaveBeenCalled()
   })
 })

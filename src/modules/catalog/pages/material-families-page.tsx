@@ -263,7 +263,20 @@ function MaterialFamiliesPage() {
               ? 'أضف أول عائلة مادة بعد إعداد التصنيفات.'
               : 'لم يتم العثور على عائلات تطابق عبارة البحث ضمن هذه الصفحة.'
           }
-          emptyAction={canManage ? <Button onClick={openCreate}>إضافة عائلة</Button> : undefined}
+          emptyAction={
+            search === '' ? (
+              canManage ? (
+                <Button onClick={openCreate}>إضافة عائلة</Button>
+              ) : undefined
+            ) : (
+              // The search hid every row on this page; the honest action is to
+              // clear it, not to offer only "add" as though the directory were
+              // empty. Adding stays reachable from the toolbar.
+              <Button type="button" variant="outline" onClick={() => handleSearchChange('')}>
+                مسح البحث
+              </Button>
+            )
+          }
           page={currentPage}
           pageSize={pageSize}
           totalCount={totalCount}
@@ -274,6 +287,15 @@ function MaterialFamiliesPage() {
           onSearchChange={handleSearchChange}
           searchPlaceholder="ابحث في الصفحة الحالية بالاسم أو الرمز..."
         />
+        {search === '' ? null : (
+          // The family list does not bind `search`, so the rows above are a
+          // page-local filter while the range/pager still reflect the server's
+          // unfiltered total. Say so rather than implying the filter was global.
+          <p role="status" className="text-sm text-muted-foreground">
+            النتائج الظاهرة من الصفحة الحالية فقط، والعدّاد يُظهر إجمالي العائلات المسجّلة في
+            الخادم.
+          </p>
+        )}
         <ReferenceLimitNote
           loadedCount={categoriesReference?.items.length}
           totalCount={categoriesReference?.totalItems}

@@ -4,6 +4,7 @@ import { useCallback, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
 
 import { ROUTE_PATHS } from '@/config/routes'
+import { useActiveScopeContext } from '@/modules/auth/hooks/use-active-scope-context'
 import { usePermission } from '@/modules/auth/hooks/use-permission'
 import { EmployeeFormDialog } from '@/modules/organization/components/employee-form-dialog'
 import {
@@ -18,7 +19,11 @@ import {
   useOrganizationalUnitsQuery,
   useSitesQuery,
 } from '@/modules/organization/hooks/use-organization-queries'
-import type { ListEmployeesQuery } from '@/modules/organization/types/organization.types'
+import type {
+  EmployeeSortField,
+  ListEmployeesQuery,
+  SortDirection,
+} from '@/modules/organization/types/organization.types'
 import {
   toCreateEmployeeRequest,
   toUpdateEmployeeRequest,
@@ -43,14 +48,24 @@ import type { Employee, RecordStatus } from '@/modules/organization/types/organi
 const employeeColumnHelper = createColumnHelper<typeof dataTableFeatures, Employee>()
 
 /**
- * The sites/org-units lookups below are JOINS, not lists: they exist so a flat
- * `orgUnitId` can be shown as a name and so the site filter has names. The
+ * The sites/org-units lookups below are reference lists, not the employee
+ * directory: they supply names for the site filter (and for the site pinned by
+ * a Site/Warehouse scope) and let a flat `orgUnitId` be shown as a name. The
  * backend caps `pageSize` at 100 (`MAX_WIRE_PAGE_SIZE`), so these ask for the
  * maximum one page can hold and the screen admits it with
  * `ReferenceLimitNote` when the directory is longer than that — the unit
  * column would otherwise fall back to `—` past row 100 without saying why.
  */
 const REFERENCE_PAGE = { page: 1, pageSize: MAX_WIRE_PAGE_SIZE } as const
+
+/** The only sort field the `GET /employees` allowlist accepts. */
+const EMPLOYEE_SORT_FIELD: EmployeeSortField = 'FullName'
+
+const CLEAR_FILTERS_LABEL = 'مسح جميع المرشحات'
+
+function isSortDirection(value: string | null): value is SortDirection {
+  return value === 'Ascending' || value === 'Descending'
+}
 
 function isRecordStatus(value: string | null): value is RecordStatus {
   return value === 'Active' || value === 'Inactive'
@@ -61,25 +76,52 @@ function isRecordStatus(value: string | null): value is RecordStatus {
  *
  * The employee projection carries a FLAT `orgUnitId` and no nested `orgUnit` or
  * `site` reference objects, so this screen joins the organizational-unit name
- * from the org-units list. It deliberately renders NO site column: the API
- * filters employees by `siteId`, but an employee record cannot supply a site
- * name, and the site filter dropdown above already offers the site names the
- * directory knows about. Inventing one here would mean joining org unit → site,
- * which only holds when the unit list is complete — so the column was removed
- * rather than faked.
+ * from the org-units list. It deliberately renders NO site column: the API now
+ * filters by `siteId` (through Employee → OrgUnit.SiteId, intersected with the
+ * caller's allowed OU scope), but an employee record cannot supply a site name.
+ * Joining unit → site would only hold for a complete unit list, so the column
+ * stays out rather than being faked. The site filter above sends the real wire
+ * key; for a Site/Warehouse session that key is pinned by the server-owned scope.
  */
 function EmployeesListPage() {
   const navigate = useNavigate()
   const { has } = usePermission()
+  const { activeScope } = useActiveScopeContext()
   const canManage = has('organization.manage')
   const pagination = useServerPagination()
   const { page: currentPage, pageSize, setPage, setPageSize } = pagination
   const [search, setSearch] = useState('')
   const [siteId, setSiteId] = useState<string | undefined>()
+  const [orgUnitId, setOrgUnitId] = useState<string | undefined>()
   const [status, setStatus] = useState<RecordStatus | undefined>()
+  const [sortDirection, setSortDirection] = useState<SortDirection>('Ascending')
   const [dialogEmployee, setDialogEmployee] = useState<Employee | null | undefined>(undefined)
   const [statusTarget, setStatusTarget] = useState<Employee | null>(null)
   const [lifecycleTarget, setLifecycleTarget] = useState<Employee | null>(null)
+
+  const sitesQuery = useSitesQuery({ ...REFERENCE_PAGE, status: 'Active' })
+
+  /**
+   * The scope is server-assigned. While the session is unhydrated `activeScope` is undefined, so
+   * a single site coming back from `GET /sites` must NOT be pinned: that would silently narrow an
+   * Enterprise caller's directory before its scope is known. The site filter shows a loading
+   * placeholder until the scope resolves. Once resolved, a Site/Warehouse session is pinned to
+   * ONE site (`GET /sites` is itself scope-enforced, so the single site its scoped query returns
+   * is the bound one); a Site scope additionally carries that id, and a mismatch or zero/multiple
+   * sites is ambiguous and sends NOTHING. The backend stays the final authority on visibility.
+   */
+  const isScopeResolved = activeScope !== undefined
+  const isFixedSiteScope = activeScope !== undefined && activeScope.scopeType !== 'Enterprise'
+  const boundSite = useMemo(() => {
+    if (!isFixedSiteScope || activeScope === undefined) return undefined
+    const scopedSites = sitesQuery.data?.items ?? []
+    if (scopedSites.length !== 1) return undefined
+    const candidate = scopedSites[0]
+    if (candidate === undefined) return undefined
+    if (activeScope.scopeType === 'Site' && activeScope.scopeId !== candidate.id) return undefined
+    return candidate
+  }, [activeScope, isFixedSiteScope, sitesQuery.data])
+  const effectiveSiteId = !isScopeResolved ? undefined : isFixedSiteScope ? boundSite?.id : siteId
 
   const employeesQueryInput = useMemo<ListEmployeesQuery>(
     () => ({
@@ -90,15 +132,20 @@ function EmployeesListPage() {
       // 400 REQUEST_VALIDATION_FAILED.
       page: currentPage,
       pageSize,
+      sortBy: EMPLOYEE_SORT_FIELD,
+      sortDirection,
       ...(search === '' ? {} : { search }),
-      ...(siteId === undefined ? {} : { siteId }),
+      ...(effectiveSiteId === undefined ? {} : { siteId: effectiveSiteId }),
+      ...(orgUnitId === undefined ? {} : { orgUnitId }),
       ...(status === undefined ? {} : { status }),
     }),
-    [currentPage, pageSize, search, siteId, status],
+    [currentPage, effectiveSiteId, orgUnitId, pageSize, search, sortDirection, status],
   )
   const employeesQuery = useEmployeesQuery(employeesQueryInput)
-  const sitesQuery = useSitesQuery({ ...REFERENCE_PAGE, status: 'Active' })
-  const unitsQuery = useOrganizationalUnitsQuery(REFERENCE_PAGE)
+  const unitsQuery = useOrganizationalUnitsQuery({
+    ...REFERENCE_PAGE,
+    ...(effectiveSiteId === undefined ? {} : { siteId: effectiveSiteId }),
+  })
   const createMutation = useCreateEmployeeMutation()
   const updateMutation = useUpdateEmployeeMutation()
   const statusMutation = useSetEmployeeStatusMutation()
@@ -123,7 +170,19 @@ function EmployeesListPage() {
   const handleSiteChange = useCallback(
     (value: string | null) => {
       setPage(1)
-      setSiteId(value === null || value === 'all' ? undefined : value)
+      const nextSiteId = value === null || value === 'all' ? undefined : value
+      setSiteId(nextSiteId)
+      // An org unit belongs to one site: clearing the site also clears a unit
+      // chosen from another site so the two filters cannot contradict.
+      setOrgUnitId(undefined)
+    },
+    [setPage],
+  )
+
+  const handleOrgUnitChange = useCallback(
+    (value: string | null) => {
+      setPage(1)
+      setOrgUnitId(value === null || value === 'all' ? undefined : value)
     },
     [setPage],
   )
@@ -135,6 +194,31 @@ function EmployeesListPage() {
     },
     [setPage],
   )
+
+  const handleSortChange = useCallback(
+    (value: string | null) => {
+      if (!isSortDirection(value)) return
+      setPage(1)
+      setSortDirection(value)
+    },
+    [setPage],
+  )
+
+  const hasActiveFilters =
+    search !== '' ||
+    siteId !== undefined ||
+    orgUnitId !== undefined ||
+    status !== undefined ||
+    sortDirection !== 'Ascending'
+
+  const handleClearFilters = useCallback(() => {
+    setPage(1)
+    setSearch('')
+    setSiteId(undefined)
+    setOrgUnitId(undefined)
+    setStatus(undefined)
+    setSortDirection('Ascending')
+  }, [setPage])
 
   const openCreate = useCallback(() => setDialogEmployee(null), [])
   const openEdit = useCallback((employee: Employee) => setDialogEmployee(employee), [])
@@ -325,20 +409,60 @@ function EmployeesListPage() {
   return (
     <OrganizationPageShell
       titleAr="الموظفون"
-      subtitle="دليل الموظفين ضمن نطاق العمل الحالي، للعرض والبحث فقط."
+      subtitle="دليل الموظفين ضمن نطاق العمل الحالي."
       actions={
-        <div className="grid w-full gap-3 sm:w-auto sm:grid-cols-2">
+        <div className="grid w-full gap-3 sm:w-auto sm:grid-cols-2 xl:grid-cols-6">
           <div className="flex min-w-44 flex-col gap-2">
             <span className="text-sm font-medium text-foreground">الموقع</span>
-            <Select value={siteId ?? 'all'} onValueChange={handleSiteChange}>
-              <SelectTrigger aria-label="تصفية حسب الموقع">
-                <SelectValue>{siteId === undefined ? 'كل المواقع' : undefined}</SelectValue>
+            {!isScopeResolved ? (
+              // No scope yet: never infer a site from the pre-hydration /sites response.
+              // The filter is disabled with an explicit "resolving scope" placeholder.
+              <Select disabled>
+                <SelectTrigger aria-label="تصفية حسب الموقع" disabled>
+                  <SelectValue>جارٍ تحديد النطاق</SelectValue>
+                </SelectTrigger>
+                <SelectContent />
+              </Select>
+            ) : isFixedSiteScope ? (
+              // The bound site comes from the server-owned scope, never from a
+              // dropdown: a Site/Warehouse user cannot browse another site.
+              <Select value={boundSite?.id} disabled>
+                <SelectTrigger aria-label="الموقع الملزم للنطاق" disabled>
+                  <SelectValue>{boundSite?.name ?? 'تعذّر تحديد الموقع الملزم'}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {boundSite ? (
+                    <SelectItem value={boundSite.id}>{boundSite.name}</SelectItem>
+                  ) : null}
+                </SelectContent>
+              </Select>
+            ) : (
+              <Select value={siteId ?? 'all'} onValueChange={handleSiteChange}>
+                <SelectTrigger aria-label="تصفية حسب الموقع">
+                  <SelectValue>{siteId === undefined ? 'كل المواقع' : undefined}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">كل المواقع</SelectItem>
+                  {sitesQuery.data?.items.map((site) => (
+                    <SelectItem key={site.id} value={site.id}>
+                      {site.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          </div>
+          <div className="flex min-w-44 flex-col gap-2">
+            <span className="text-sm font-medium text-foreground">الوحدة التنظيمية</span>
+            <Select value={orgUnitId ?? 'all'} onValueChange={handleOrgUnitChange}>
+              <SelectTrigger aria-label="تصفية حسب الوحدة التنظيمية">
+                <SelectValue>{orgUnitId === undefined ? 'كل الوحدات' : undefined}</SelectValue>
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">كل المواقع</SelectItem>
-                {sitesQuery.data?.items.map((site) => (
-                  <SelectItem key={site.id} value={site.id}>
-                    {site.name}
+                <SelectItem value="all">كل الوحدات</SelectItem>
+                {unitsQuery.data?.items.map((unit) => (
+                  <SelectItem key={unit.id} value={unit.id}>
+                    {unit.name}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -359,6 +483,28 @@ function EmployeesListPage() {
               </SelectContent>
             </Select>
           </div>
+          <div className="flex min-w-44 flex-col gap-2">
+            <span className="text-sm font-medium text-foreground">الترتيب</span>
+            <Select value={sortDirection} onValueChange={handleSortChange}>
+              <SelectTrigger aria-label="ترتيب الموظفين">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="Ascending">الاسم (تصاعدي)</SelectItem>
+                <SelectItem value="Descending">الاسم (تنازلي)</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            className="self-end"
+            aria-label={CLEAR_FILTERS_LABEL}
+            disabled={!hasActiveFilters}
+            onClick={handleClearFilters}
+          >
+            {CLEAR_FILTERS_LABEL}
+          </Button>
           {canManage ? (
             <Button type="button" className="self-end" onClick={openCreate}>
               <IconPlus aria-hidden data-icon="inline-start" />
@@ -370,7 +516,7 @@ function EmployeesListPage() {
     >
       <ContentCard
         title="قائمة الموظفين"
-        description="ابحث بالاسم أو الرقم الوظيفي، وصفِّ النتائج حسب الموقع أو الحالة، ثم تنقّل بين صفحات الخادم."
+        description="ابحث بالاسم أو الرقم الوظيفي، وصفِّ حسب الموقع أو الوحدة التنظيمية أو الحالة، ورتّب بالاسم، ثم تنقّل بين صفحات الخادم."
       >
         <DataTableServer
           columns={columns}
@@ -381,8 +527,19 @@ function EmployeesListPage() {
           onRetry={() => void employeesQuery.refetch()}
           errorTitle="تعذّر تحميل الموظفين"
           errorMessage="تعذّر جلب قائمة الموظفين. حاول مرة أخرى."
-          emptyTitle="لا يوجد موظفون"
-          emptyDescription="لم يتم العثور على موظفين يطابقون معايير البحث الحالية."
+          emptyTitle={hasActiveFilters ? 'لا توجد نتائج' : 'لا يوجد موظفون'}
+          emptyDescription={
+            hasActiveFilters
+              ? 'لم يتم العثور على موظفين يطابقون المرشّحات الحالية.'
+              : 'لا يوجد موظفون ضمن نطاق العمل الحالي.'
+          }
+          emptyAction={
+            hasActiveFilters ? (
+              <Button type="button" variant="outline" size="sm" onClick={handleClearFilters}>
+                {CLEAR_FILTERS_LABEL}
+              </Button>
+            ) : undefined
+          }
           page={currentPage}
           pageSize={pageSize}
           totalCount={page?.totalItems}
@@ -396,7 +553,7 @@ function EmployeesListPage() {
         <ReferenceLimitNote
           loadedCount={unitsQuery.data?.items.length}
           totalCount={unitsQuery.data?.totalItems}
-          hint="وحدات إضافية قد لا تظهر في عمود الوحدة التنظيمية."
+          hint="وحدات إضافية قد لا تظهر في عمود الوحدة التنظيمية أو في مرشّح الوحدة."
         />
       </ContentCard>
       <EmployeeFormDialog

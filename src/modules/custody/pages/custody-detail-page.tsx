@@ -2,9 +2,17 @@ import { Link, useParams } from 'react-router'
 
 import { TransferCustodyDialog } from '@/modules/custody/components/transfer-custody-dialog'
 import { CustodyStatusBadge } from '@/modules/custody/components/custody-status-badge'
-import { useCustodyRowQuery } from '@/modules/custody/hooks/use-custody-row-query'
-import { MATERIAL_KIND_LABELS } from '@/shared/catalog/material-kind-labels'
+import {
+  CUSTODY_ROW_SCAN_FAILURE_MESSAGES_AR,
+  useCustodyRowQuery,
+} from '@/modules/custody/hooks/use-custody-row-query'
+import { custodyMaterialKindLabelAr } from '@/modules/custody/custody-status-labels'
+import {
+  custodyHolderTypeLabelAr,
+  formatCustodyHolder,
+} from '@/modules/custody/utils/custody-holder-display'
 import { isMaterialKind, policyDescription } from '@/shared/catalog/material-kind-policy'
+import { Button } from '@/shared/ui/button'
 import { ROUTE_METADATA, ROUTE_PATHS } from '@/config/routes'
 import { arabicCopyForCode } from '@/shared/api/error-copy-ar'
 import { ErrorState } from '@/shared/feedback/error-state'
@@ -46,9 +54,19 @@ export default function CustodyDetailPage() {
       arabicCopyForCode('CUSTODIES_NOT_FOUND')?.titleAr ??
       'تعذّر تحميل العهدة')
     : 'تعذّر تحميل العهدة'
-  const custodyErrorDescription = isNotFound
-    ? (custodyError?.detailAr ?? 'لا توجد عهدة بهذا المعرّف ضمن نطاق العمل الحالي.')
-    : 'تعذّر جلب تفاصيل هذه العهدة. حاول مرة أخرى.'
+  // A bounded-scan failure carries its own specific Arabic sentence; it is
+  // neither "not found" nor a generic load failure.
+  const scanFailureMessage =
+    rowQuery.error instanceof Error &&
+    CUSTODY_ROW_SCAN_FAILURE_MESSAGES_AR.includes(rowQuery.error.message)
+      ? rowQuery.error.message
+      : null
+  const custodyErrorDescription =
+    scanFailureMessage ??
+    (isNotFound
+      ? (custodyError?.detailAr ?? 'لا توجد عهدة بهذا المعرّف ضمن نطاق العمل الحالي.')
+      : 'تعذّر جلب تفاصيل هذه العهدة. حاول مرة أخرى.')
+  const holder = row ? formatCustodyHolder(row) : null
 
   return (
     <div dir="rtl" className="min-w-0">
@@ -57,7 +75,7 @@ export default function CustodyDetailPage() {
         subtitle={
           row === undefined || row === null
             ? undefined
-            : `${row.assetNumber ?? row.materialNameAr} — ${row.holderDisplayName}`
+            : `${row.assetNumber ?? row.materialNameAr} — ${formatCustodyHolder(row).label}`
         }
         toolbar={
           row === undefined || row === null ? null : <CustodyStatusBadge status={row.status} />
@@ -71,13 +89,13 @@ export default function CustodyDetailPage() {
           title={custodyErrorTitle}
           description={custodyErrorDescription}
           action={
-            <button
+            <Button
               type="button"
-              className="rounded-md border border-border px-4 py-2 text-sm"
+              variant="outline"
               onClick={() => void rowQuery.refetch()}
             >
               إعادة المحاولة
-            </button>
+            </Button>
           }
         />
       ) : (
@@ -96,17 +114,22 @@ export default function CustodyDetailPage() {
                   </Link>
                 )}
               </DetailField>
-              <DetailField label="الحائز">{row.holderDisplayName}</DetailField>
-              <DetailField label="نوع الحائز" ltr>
-                {row.holderType}
+              <DetailField label="الحائز">
+                <span title={holder?.title}>
+                  {holder?.label}
+                  {holder?.secondary !== undefined ? (
+                    <span className="text-muted-foreground"> — {holder.secondary}</span>
+                  ) : null}
+                </span>
+              </DetailField>
+              <DetailField label="نوع الحائز">
+                {custodyHolderTypeLabelAr(row.holderType)}
               </DetailField>
               <DetailField label="نوع الحفظ">
                 {row.custodyKind === 'Personal' ? 'حفظ شخصي' : 'حفظ تشغيلي'}
               </DetailField>
               <DetailField label="تصنيف المادة">
-                {isMaterialKind(materialKind)
-                  ? MATERIAL_KIND_LABELS[materialKind]
-                  : row.materialKind}
+                {custodyMaterialKindLabelAr(row.materialKind)}
               </DetailField>
               <DetailField label="بداية العهدة" ltr>
                 {formatDateTime(row.fromUtc)}

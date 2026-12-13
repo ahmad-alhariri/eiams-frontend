@@ -1,8 +1,8 @@
 ﻿import { zodResolver } from '@hookform/resolvers/zod'
-import { useMemo, type FormEvent } from 'react'
+import { useCallback, useMemo, useRef, useState, type FormEvent } from 'react'
 import type { DeepPartial, Resolver } from 'react-hook-form'
 import { FormProvider, useForm, useWatch } from 'react-hook-form'
-import { useNavigate } from 'react-router'
+import { useBlocker, useNavigate } from 'react-router'
 import { z } from 'zod'
 
 import { ROUTE_METADATA, ROUTE_PATHS } from '@/config/routes'
@@ -15,7 +15,10 @@ import {
 import { IssueResponsibilityPreview } from '@/modules/issue/components/issue-responsibility-preview'
 import { useIssueLineBalances } from '@/modules/issue/hooks/use-issue-line-balances'
 import { toIssueInfo } from '@/modules/issue/schemas/issue-info.schema'
-import { QuantityLineEditor } from '@/shared/documents/components/quantity-line-editor'
+import {
+  QuantityLineEditor,
+  type QuantityLineCapabilityGate,
+} from '@/shared/documents/components/quantity-line-editor'
 import { BalanceReadError } from '@/shared/documents/components/balance-read-error'
 import {
   buildCompleteDraftRequest,
@@ -31,11 +34,16 @@ import {
 } from '@/shared/documents/schemas/document-lines.schemas'
 import {
   documentDraftMutationError,
+  DraftPaperReferenceError,
+  DRAFT_PAPER_REFERENCE_FAILURE_AR,
   useCompleteDraftMutation,
+  useRetryPaperReferenceMutation,
 } from '@/shared/documents/use-document-draft-mutations'
 import { PageHeader } from '@/shared/layout/page-header'
 import { Button } from '@/shared/ui/button'
-import { formatNumber } from '@/shared/utils/format'
+import { ConfirmDialog } from '@/shared/ui/confirm-dialog'
+import { toast } from '@/shared/ui/toast-manager'
+import { formatNumber, toArabicDigits } from '@/shared/utils/format'
 
 /**
  * The form mirrors the RHF groups the shared sections register: the spine
@@ -45,9 +53,10 @@ import { formatNumber } from '@/shared/utils/format'
  * no display name, the server resolves the recipient itself — and the quantity
  * lines under `lines.*`.
  *
- * Issue carries no asset-capture container: Asset-kind lines on an issue move
- * existing assets, and the specific-asset reference is pending a contract
- * decision (bead eiams-frontend-9h27), so only quantity lines compose here.
+ * D-IAR-01: Asset-kind lines select EXISTING assets via
+ * `IssueLineAssetSelector` (mounted through `assetSlotForLine` below); the
+ * count of selected assets must equal the line quantity, enforced by
+ * `assetCountMismatchMessageAr` before the request fires.
  *
  * Live balance guards (e16-t04): every selected line's material is looked up
  * in the source warehouse via `useIssueLineBalances`; known balances render a
@@ -56,12 +65,17 @@ import { formatNumber } from '@/shared/utils/format'
  * is reported through the shared `BalanceReadError` line with a retry and also
  * blocks persistence (e24-t10 / B3) — never as a zero balance.
  */
+const EMPTY_LINES_MESSAGE_AR = 'أضف بنداً واحداً على الأقل.'
+
 const issueDocumentFormSchema = z.object({
   header: documentHeaderSchema,
   petal: issuePetalFormSchema.shape.petal,
-  lines: z.array(quantityLineSchema).refine(linesHaveUniqueMaterials, {
-    message: 'لا يجوز تكرار المادة نفسها في أكثر من بند.',
-  }),
+  lines: z
+    .array(quantityLineSchema)
+    .min(1, EMPTY_LINES_MESSAGE_AR)
+    .refine(linesHaveUniqueMaterials, {
+      message: 'لا يجوز تكرار المادة نفسها في أكثر من بند.',
+    }),
 })
 
 export type IssueDocumentFormValues = z.infer<typeof issueDocumentFormSchema>
@@ -85,6 +99,12 @@ const DEFAULT_VALUES: DeepPartial<IssueDocumentFormValues> = {
 /** Stable fallback so the useWatch result never invalidates the memos below. */
 const EMPTY_LINES: IssueDocumentFormValues['lines'] = []
 
+const DISCARD_CHANGES_TITLE_AR = 'إلغاء التغييرات غير المحفوظة'
+const DISCARD_CHANGES_MESSAGE_AR =
+  'لديك تغييرات غير محفوظة في هذا السند. سيؤدي الإلغاء إلى فقدان جميع البيانات التي أدخلتها. هل تريد المتابعة؟'
+const CONFIRM_DISCARD_LABEL_AR = 'تأكيد الإلغاء'
+const KEEP_EDITING_LABEL_AR = 'متابعة التحرير'
+
 /**
  * New issue draft page (epic e16, bead eiams-frontend-1mg5): composes the
  * contract spine (source warehouse + paper number/year), the polymorphic
@@ -97,15 +117,43 @@ const EMPTY_LINES: IssueDocumentFormValues['lines'] = []
 export default function IssueDocumentFormPage() {
   const navigate = useNavigate()
   const createMutation = useCompleteDraftMutation()
+  const [capabilityGate, setCapabilityGate] = useState<QuantityLineCapabilityGate>({
+    status: 'ready',
+  })
   const form = useForm<IssueDocumentFormValues>({
     resolver: zodResolver(issueDocumentFormSchema) as Resolver<IssueDocumentFormValues>,
     defaultValues: DEFAULT_VALUES,
     mode: 'onChange',
   })
   const isSubmitting = form.formState.isSubmitting
+  const isCapabilityUnverified = capabilityGate.status !== 'ready'
+  // One guard governs every in-app exit: the Cancel button's navigate and any
+  // other route change (sidebar, breadcrumb, back) while the draft is dirty.
+  // `skipBlockRef` lets a successful save navigate to the detail page without
+  // being intercepted by the unsaved-changes confirmation.
+  const isDirty = form.formState.isDirty
+  const skipBlockRef = useRef(false)
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      !skipBlockRef.current && isDirty && currentLocation.pathname !== nextLocation.pathname,
+  )
   const warehouseSelector = useScopedWarehouseSelector()
+  // A rejected paper-reference write is a PARTIAL failure: the draft already
+  // exists. Keep its id for the recovery surface instead of collapsing it into
+  // the generic "nothing was saved" banner.
+  const paperReferenceFailure =
+    createMutation.error instanceof DraftPaperReferenceError ? createMutation.error : null
+  const retryPaperReference = useRetryPaperReferenceMutation(
+    paperReferenceFailure?.createdDocument.id ?? null,
+  )
   const submitErrorMessage =
-    createMutation.error === null ? null : documentDraftMutationError(createMutation.error)
+    createMutation.error === null || paperReferenceFailure !== null
+      ? null
+      : documentDraftMutationError(createMutation.error)
+  const retryErrorMessage =
+    retryPaperReference.error === null
+      ? null
+      : documentDraftMutationError(retryPaperReference.error)
   const headerWarehouseId = useWatch({ control: form.control, name: 'header.warehouseId' })
   const lines = useWatch({ control: form.control, name: 'lines' }) ?? EMPTY_LINES
 
@@ -135,7 +183,7 @@ export default function IssueDocumentFormPage() {
       if ((quantities[index] ?? 0) > available) {
         // Same numeral policy as the per-line hint (`balanceHintAr` → formatNumber):
         // alert and hint sit on one screen, so the balance must read identically.
-        return `الكمية المطلوبة في البند ${index + 1} تتجاوز الرصيد المتاح (${formatNumber(available)}).`
+        return `الكمية المطلوبة في البند ${toArabicDigits(index + 1)} تتجاوز الرصيد المتاح (${formatNumber(available)}).`
       }
     }
     return null
@@ -148,7 +196,7 @@ export default function IssueDocumentFormPage() {
       if (line?.materialKind !== 'Asset') continue
       const selected = line.assetIds ?? []
       if (selected.length !== (line.quantity ?? 0)) {
-        return `البند ${index + 1}: يجب أن يساوي عدد الأصول المحددة الكمية المطلوبة.`
+        return `البند ${toArabicDigits(index + 1)}: يجب أن يساوي عدد الأصول المحددة الكمية المطلوبة.`
       }
     }
     return null
@@ -159,15 +207,62 @@ export default function IssueDocumentFormPage() {
   // (AGENTS.md rule 3, D-LIFE-01: the server owns the balance decision).
   const saveDisabled =
     isSubmitting ||
+    isCapabilityUnverified ||
     balancesLoading ||
     balancesFailed ||
     overBalanceMessageAr !== null ||
     assetCountMismatchMessageAr !== null
+  const onCapabilityGateChange = useCallback((nextGate: QuantityLineCapabilityGate) => {
+    setCapabilityGate((currentGate) => {
+      if (currentGate.status === 'ready' && nextGate.status === 'ready') return currentGate
+      if (
+        currentGate.status !== 'ready' &&
+        nextGate.status !== 'ready' &&
+        currentGate.status === nextGate.status &&
+        currentGate.messageAr === nextGate.messageAr
+      ) {
+        return currentGate
+      }
+      return nextGate
+    })
+  }, [])
+
+  const goToCreatedDraft = (documentId: string) => {
+    // The form is still dirty; the save/recovery owns this navigation.
+    skipBlockRef.current = true
+    navigate(ROUTE_PATHS.documentIssueDetail.replace(':documentId', documentId))
+  }
+
+  const onRetryPaperReference = async () => {
+    if (paperReferenceFailure === null) return
+    try {
+      // Only the paper pair is rewritten — `complete-draft` is never repeated.
+      await retryPaperReference.mutateAsync(paperReferenceFailure.paperReference)
+      createMutation.reset()
+      toast.success({ title: 'تم حفظ الرقم الورقي.' })
+      goToCreatedDraft(paperReferenceFailure.createdDocument.id)
+    } catch {
+      // `retryPaperReference.error` renders the Arabic failure inline.
+    }
+  }
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    if (capabilityGate.status !== 'ready') {
+      return
+    }
+    // Mirror the receiving form's empty-lines guard: a zero-line Issue must
+    // never reach the server, where the error reads confusingly. This runs
+    // before `handleSubmit` (and the schema `.min(1)` above), so no create
+    // request fires; the editor renders the Arabic message under the lines.
+    if (form.getValues().lines.length === 0) {
+      void form.trigger().then(() => {
+        form.setError('lines', { type: 'manual', message: EMPTY_LINES_MESSAGE_AR })
+      })
+      return
+    }
     form.clearErrors('lines')
-    void form.handleSubmit((values) => {
+    void form.handleSubmit(async (values) => {
       const request = buildCompleteDraftRequest<'Issue'>({
         documentType: 'Issue',
         header: values.header,
@@ -176,20 +271,34 @@ export default function IssueDocumentFormPage() {
           issueTo: toIssueInfo(values.petal.issueTo),
         },
       })
-      createMutation.mutate(
-        {
-          request,
-          paperReference: {
-            paperDocumentNumber: values.header.paperDocumentNumber,
-            paperDocumentYear: values.header.paperDocumentYear,
+      try {
+        // `mutate` would be fire-and-forget: `handleSubmit` would settle — and
+        // `isSubmitting` would turn false, re-enabling Save — before the create
+        // request finishes, so a rapid second click could send a second create.
+        // Awaiting `mutateAsync` keeps the guard active until the mutation
+        // settles. The rejection is consumed here to avoid an unhandled promise
+        // rejection; the mutation's error state still drives the banner below.
+        await createMutation.mutateAsync(
+          {
+            request,
+            paperReference: {
+              paperDocumentNumber: values.header.paperDocumentNumber,
+              paperDocumentYear: values.header.paperDocumentYear,
+            },
           },
-        },
-        {
-          onSuccess: (document) => {
-            navigate(ROUTE_PATHS.documentIssueDetail.replace(':documentId', document.id))
+          {
+            onSuccess: (document) => {
+              toast.success({ title: 'تم إنشاء سند الصرف.' })
+              // The save owns this navigation; clear the guard so the detail
+              // route is never held back by the unsaved-changes confirmation.
+              skipBlockRef.current = true
+              navigate(ROUTE_PATHS.documentIssueDetail.replace(':documentId', document.id))
+            },
           },
-        },
-      )
+        )
+      } catch {
+        // Error feedback is rendered from `createMutation.error`.
+      }
     })(event)
   }
 
@@ -223,6 +332,7 @@ export default function IssueDocumentFormPage() {
               warehouseId={headerWarehouseId || undefined}
               disabled={isSubmitting}
               capabilityValidation={useWarehouseCapabilityValidation}
+              onCapabilityGateChange={onCapabilityGateChange}
               balanceForLine={(index) => balanceByMaterialId.get(materialIds[index] ?? '')}
               assetSlotForLine={(index) => (
                 <IssueLineAssetSelector
@@ -232,6 +342,16 @@ export default function IssueDocumentFormPage() {
               )}
             />
           </section>
+          {capabilityGate.status !== 'ready' ? (
+            <p
+              data-slot="issue-capability-notice"
+              role={capabilityGate.status === 'blocked' ? 'alert' : 'status'}
+              aria-live="polite"
+              className="rounded-md bg-muted/40 px-4 py-3 text-sm text-muted-foreground"
+            >
+              {capabilityGate.messageAr}
+            </p>
+          ) : null}
           {overBalanceMessageAr !== null ? (
             <p role="alert" className="text-sm text-destructive">
               {overBalanceMessageAr}
@@ -247,6 +367,42 @@ export default function IssueDocumentFormPage() {
             <p className="text-sm text-muted-foreground" aria-live="polite">
               جارٍ التحقق من أرصدة المستودع للبنود المختارة...
             </p>
+          ) : null}
+          {paperReferenceFailure !== null ? (
+            <div
+              data-slot="draft-paper-reference-recovery"
+              role="alert"
+              className="grid gap-2 rounded-md border border-border bg-muted p-4 text-sm"
+            >
+              <p className="font-medium text-foreground">{DRAFT_PAPER_REFERENCE_FAILURE_AR}</p>
+              <p className="text-muted-foreground">
+                رقم المسودة: {paperReferenceFailure.createdDocument.id}
+              </p>
+              <p className="text-muted-foreground">
+                {documentDraftMutationError(paperReferenceFailure.originalError)}
+              </p>
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  type="button"
+                  onClick={() => goToCreatedDraft(paperReferenceFailure.createdDocument.id)}
+                >
+                  عرض المسودة
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={retryPaperReference.isPending}
+                  onClick={() => void onRetryPaperReference()}
+                >
+                  {retryPaperReference.isPending
+                    ? 'جارٍ حفظ الرقم الورقي...'
+                    : 'إعادة حفظ الرقم الورقي'}
+                </Button>
+              </div>
+              {retryErrorMessage !== null ? (
+                <p className="text-destructive">{retryErrorMessage}</p>
+              ) : null}
+            </div>
           ) : null}
           {submitErrorMessage !== null ? (
             <p role="alert" className="text-sm text-destructive">
@@ -268,6 +424,19 @@ export default function IssueDocumentFormPage() {
           </div>
         </form>
       </FormProvider>
+      <ConfirmDialog
+        open={blocker.state === 'blocked'}
+        title={DISCARD_CHANGES_TITLE_AR}
+        message={DISCARD_CHANGES_MESSAGE_AR}
+        confirmLabel={CONFIRM_DISCARD_LABEL_AR}
+        cancelLabel={KEEP_EDITING_LABEL_AR}
+        onOpenChange={(open) => {
+          if (!open && blocker.state === 'blocked') blocker.reset()
+        }}
+        onConfirm={() => {
+          if (blocker.state === 'blocked') blocker.proceed()
+        }}
+      />
     </div>
   )
 }

@@ -1,17 +1,15 @@
-import { reportApiError, normalizeApiError } from '@/shared/services/api-error'
+import { reportApiError } from '@/shared/services/api-error'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { IconBuildingWarehouse, IconLock, IconShieldCheck, IconUser } from '@tabler/icons-react'
 import { useForm } from 'react-hook-form'
 
 import { useLoginMutation } from '@/modules/auth/hooks/use-login-mutation'
+import { useActiveOrganization } from '@/modules/organization/hooks/use-active-organization'
 import { loginSchema, type LoginFormValues } from '@/modules/auth/schemas/auth.schemas'
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/shared/forms/form'
-import { setFormServerErrors } from '@/shared/forms/server-errors'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { toast } from '@/shared/ui/toast-manager'
-
-const LOGIN_FIELD_KEYS = ['username', 'password'] as const
 
 /**
  * Public, standalone institutional entry surface. Authentication lifecycle
@@ -21,6 +19,10 @@ const LOGIN_FIELD_KEYS = ['username', 'password'] as const
  */
 function LoginPage() {
   const loginMutation = useLoginMutation()
+  // Anonymous-safe brand: the central hook reads the org record through the
+  // public projection, so this logged-out page needs no session and makes no
+  // protected /organizations or /auth/refresh call (login diagram card #7).
+  const organizationName = useActiveOrganization().data?.name ?? ''
   const form = useForm<LoginFormValues>({
     resolver: zodResolver(loginSchema),
     defaultValues: { username: '', password: '' },
@@ -34,11 +36,13 @@ function LoginPage() {
       form.resetField('password')
       toast.success({ title: 'تم التحقق من بيانات الدخول.' })
     } catch (error: unknown) {
-      // Credentials must not remain in the form after either outcome. Reset
-      // before mapping server feedback so a contract field error stays visible.
+      // Credentials must not remain in the form after either outcome.
       form.resetField('password')
-      const apiError = normalizeApiError(error)
-      setFormServerErrors(form, apiError.fieldErrors, { schemaKeys: LOGIN_FIELD_KEYS })
+      // Server feedback is presented ONCE by the shared Arabic error toast.
+      // Mapping the same generic message onto form fields as well rendered the
+      // failure twice (inline + toast) and announced it twice to screen readers.
+      // Client-side schema validation for empty/short fields is untouched:
+      // zodResolver still owns those inline messages.
       reportApiError(error)
     } finally {
       // Removes the observer's completed mutation state, including variables.
@@ -63,10 +67,7 @@ function LoginPage() {
               <IconBuildingWarehouse className="size-6" aria-hidden />
             </span>
             <div>
-              <p className="text-sm font-semibold tracking-wide text-ivory">
-                الجمهورية العربية السورية
-              </p>
-              <p className="text-xs text-ivory/75">الجهاز المركزي للرقابة والتفتيش</p>
+              <p className="text-sm font-semibold tracking-wide text-ivory">{organizationName}</p>
             </div>
           </div>
 

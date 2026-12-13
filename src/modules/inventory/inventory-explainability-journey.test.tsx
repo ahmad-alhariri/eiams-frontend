@@ -191,13 +191,19 @@ describe('inventory explainability journey', () => {
     expect(await screen.findByText(MOVEMENT.documentReferenceNumber)).toBeInTheDocument()
     expect(screen.getByText('تسوية بالنقص')).toBeInTheDocument()
     expect(screen.getByText('-٢٫١٢٥')).toBeInTheDocument()
-    expect(screen.getByText(MOVEMENT.documentId)).toBeInTheDocument()
-    expect(screen.getByText(MOVEMENT.lineId)).toBeInTheDocument()
-    expect(screen.getByText(MOVEMENT.id)).toBeInTheDocument()
-    // The posting user is a UUID string on the wire, so the detail page renders
-    // it as a string child without tripping React's object-child guard.
-    expect(screen.getByText(MOVEMENT.postedBy)).toBeInTheDocument()
-    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+    // Raw document/line ids are not printed; the adjustment document is
+    // reached through its existing detail route.
+    expect(screen.queryByText(MOVEMENT.documentId)).not.toBeInTheDocument()
+    expect(screen.queryByText(MOVEMENT.lineId)).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'عرض المستند' })).toHaveAttribute(
+      'href',
+      `/adjustments/${MOVEMENT.documentId}`,
+    )
+    // Neither the movement id nor the posting user's GUID is printed: the
+    // detail card has no technical-identifiers block and `postedBy` carries
+    // no resolvable display name.
+    expect(screen.queryByText(MOVEMENT.id)).not.toBeInTheDocument()
+    expect(screen.queryByText(MOVEMENT.postedBy)).not.toBeInTheDocument()
     expect(screen.queryByText(/نوع المستند/)).not.toBeInTheDocument()
   })
 })

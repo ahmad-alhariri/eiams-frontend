@@ -26,7 +26,7 @@ import type {
   ReturnDraftDetails,
   TransferDraftDetails,
 } from '@/shared/documents/types/document-wire.types'
-import { toArabicDigits } from '@/shared/utils/arabic-numbers'
+import { toArabicDigits, toLatinDigits } from '@/shared/utils/arabic-numbers'
 
 // The section is a component file by contract; the schema, labels, and draft
 // mapper it ships are deliberately co-located so domain modules import one unit.
@@ -69,17 +69,26 @@ const PAPER_DOCUMENT_NUMBER_MAX_LENGTH = 15
  */
 export const documentHeaderSchema = z.object({
   warehouseId: z.uuid('يجب اختيار مستودع صالح من القائمة.'),
+  // Arabic-Indic digits are normalized before the ASCII-only checks below, so
+  // `٢٠٢٤/١٢٣` validates and reaches the wire as `2024/123` rather than failing
+  // the pattern. The transform runs after `.trim()` and keeps the same string
+  // length, so the max-length check and all Arabic messages stay unchanged.
   paperDocumentNumber: z
     .string()
     .trim()
-    .min(1, 'رقم المستند الورقي مطلوب.')
-    .max(
-      PAPER_DOCUMENT_NUMBER_MAX_LENGTH,
-      `يجب ألا يتجاوز رقم المستند الورقي ${PAPER_DOCUMENT_NUMBER_MAX_LENGTH} محرفاً.`,
-    )
-    .regex(
-      PAPER_DOCUMENT_NUMBER_PATTERN,
-      'صيغة غير صحيحة؛ استخدم أرقاماً إنجليزية فقط مثل 2024/000123.',
+    .transform(toLatinDigits)
+    .pipe(
+      z
+        .string()
+        .min(1, 'رقم المستند الورقي مطلوب.')
+        .max(
+          PAPER_DOCUMENT_NUMBER_MAX_LENGTH,
+          `يجب ألا يتجاوز رقم المستند الورقي ${PAPER_DOCUMENT_NUMBER_MAX_LENGTH} محرفاً.`,
+        )
+        .regex(
+          PAPER_DOCUMENT_NUMBER_PATTERN,
+          'صيغة غير صحيحة؛ استخدم أرقاماً إنجليزية فقط مثل 2024/000123.',
+        ),
     ),
   paperDocumentYear: z
     .number('يجب إدخال سنة صحيحة.')
@@ -387,6 +396,7 @@ export function DocumentHeaderSection({
                     disabled={disabled}
                     maxLength={PAPER_DOCUMENT_NUMBER_MAX_LENGTH}
                     placeholder="مثال: 2024/000123"
+                    onChange={(event) => field.onChange(toLatinDigits(event.target.value))}
                   />
                 </FormControl>
                 <FormMessage />
@@ -408,7 +418,9 @@ export function DocumentHeaderSection({
                     placeholder={`مثال: ${CURRENT_YEAR}`}
                     value={field.value === undefined ? '' : String(field.value)}
                     onChange={(event) => {
-                      const digits = event.target.value.replace(/\D/g, '').slice(0, 4)
+                      const digits = toLatinDigits(event.target.value)
+                        .replace(/\D/g, '')
+                        .slice(0, 4)
                       field.onChange(digits === '' ? undefined : Number(digits))
                     }}
                   />

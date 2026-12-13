@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { employeeFormSchema } from './employee.schemas'
 import { externalPartySchema } from './external-party.schemas'
-import { siteFormSchema } from './site.schemas'
+import { GOVERNORATES, governorateLabelAr, siteFormSchema } from './site.schemas'
 
 const SITE_VALUES = {
   organizationId: '00000000-0000-4000-8000-000000000051',
@@ -27,7 +27,7 @@ describe('frontend validation limits aligned to backend validators (K-4)', () =>
     expect(
       siteFormSchema(true).safeParse({ ...SITE_VALUES, location: 'ع'.repeat(301) }).success,
     ).toBe(false)
-    expect(siteFormSchema(true).safeParse({ ...SITE_VALUES, governorateCode: 'DIM' }).success).toBe(
+    expect(siteFormSchema(true).safeParse({ ...SITE_VALUES, governorateCode: 'DAM' }).success).toBe(
       true,
     )
     expect(
@@ -38,6 +38,23 @@ describe('frontend validation limits aligned to backend validators (K-4)', () =>
     ).toBe(false)
     // A blank governorate is optional and must stay valid (backend validates only non-blank).
     expect(siteFormSchema(true).safeParse(SITE_VALUES).success).toBe(true)
+  })
+
+  it('Site: only the approved governorate codes are accepted by this UI', () => {
+    for (const { code } of GOVERNORATES) {
+      expect(
+        siteFormSchema(true).safeParse({ ...SITE_VALUES, governorateCode: code }).success,
+      ).toBe(true)
+    }
+    // Legacy codes the backend would still accept are rejected here, but the
+    // display helper keeps them visible instead of dropping the data.
+    expect(siteFormSchema(true).safeParse({ ...SITE_VALUES, governorateCode: 'DIM' }).success).toBe(
+      false,
+    )
+    expect(governorateLabelAr('DAM')).toBe('دمشق')
+    expect(governorateLabelAr('ALP')).toBe('حلب')
+    expect(governorateLabelAr('DIM')).toBe('DIM')
+    expect(governorateLabelAr(null)).toBeNull()
   })
 
   it('Employee: jobTitle max 100, fullName max 200, phone max 20', () => {

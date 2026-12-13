@@ -14,6 +14,7 @@ import type {
   CustodySubjectType,
   ListCustodiesQuery,
 } from '@/modules/custody/types/custody.types'
+import { formatCustodyHolder } from '@/modules/custody/utils/custody-holder-display'
 import { ROUTE_METADATA, ROUTE_PATHS } from '@/config/routes'
 import { ContentCard } from '@/shared/layout/content-card'
 import { PageHeader } from '@/shared/layout/page-header'
@@ -40,8 +41,12 @@ const CUSTODY_STATUS_FILTER_OPTIONS = (
  * The subject a custody row is about, rendered by subject kind: an Asset shows
  * its asset number, a TrackedUnit its serial number, and a MaterialQuantity its
  * material plus the quantity still held in custody.
+ *
+ * This cell carries the row's ONE link to the custody detail route. A missing
+ * identifier (a perpetual row's `—`) is plain text, never a dead link.
  */
 function SubjectCell({ row }: { row: Custody }) {
+  const detailPath = ROUTE_PATHS.custodyDetail.replace(':custodyId', row.custodyId)
   const typeLabel = (
     <span className="text-xs text-muted-foreground">
       {CUSTODY_SUBJECT_TYPE_LABELS_AR[row.subjectType]}
@@ -52,7 +57,12 @@ function SubjectCell({ row }: { row: Custody }) {
     return (
       <div className="flex flex-col gap-0.5">
         {typeLabel}
-        <span className="text-sm font-medium">{row.materialNameAr}</span>
+        <Link
+          className="text-sm font-medium text-foreground underline-offset-4 hover:underline"
+          to={detailPath}
+        >
+          {row.materialNameAr}
+        </Link>
         <span className="text-xs text-muted-foreground">
           المتبقي في العهدة: {formatNumber(row.activeQuantity, { maxFractionDigits: 3 })}
         </span>
@@ -65,9 +75,16 @@ function SubjectCell({ row }: { row: Custody }) {
   return (
     <div className="flex flex-col gap-0.5">
       {typeLabel}
-      <span dir="ltr" className="font-mono text-sm font-semibold text-foreground">
-        {identifier ?? '—'}
-      </span>
+      {identifier === null ? (
+        <span className="text-sm font-semibold text-foreground">—</span>
+      ) : (
+        <Link
+          className="font-mono text-sm font-semibold text-foreground underline-offset-4 hover:underline"
+          to={detailPath}
+        >
+          <span dir="ltr">{identifier}</span>
+        </Link>
+      )}
     </div>
   )
 }
@@ -136,18 +153,6 @@ export default function ActiveCustodyListPage() {
   const columns = useMemo(
     () =>
       columnHelper.columns([
-        columnHelper.accessor('assetNumber', {
-          id: 'assetNumber',
-          header: 'رقم الأصل',
-          cell: ({ getValue, row }) => (
-            <Link
-              className="font-mono text-sm font-semibold text-foreground underline-offset-4 hover:underline"
-              to={ROUTE_PATHS.custodyDetail.replace(':custodyId', row.original.custodyId)}
-            >
-              <span dir="ltr">{getValue() ?? '—'}</span>
-            </Link>
-          ),
-        }),
         columnHelper.display({
           id: 'subject',
           header: 'الموضوع',
@@ -156,6 +161,17 @@ export default function ActiveCustodyListPage() {
         columnHelper.accessor('holderDisplayName', {
           id: 'holderDisplayName',
           header: 'الحائز',
+          cell: ({ row }) => {
+            const holder = formatCustodyHolder(row.original)
+            return (
+              <span title={holder.title} className="flex flex-col gap-0.5">
+                <span>{holder.label}</span>
+                {holder.secondary !== undefined ? (
+                  <span className="text-xs text-muted-foreground">{holder.secondary}</span>
+                ) : null}
+              </span>
+            )
+          },
         }),
         columnHelper.accessor('custodyKind', {
           id: 'custodyKind',
@@ -175,18 +191,6 @@ export default function ActiveCustodyListPage() {
           id: 'status',
           header: 'الحالة',
           cell: ({ getValue }) => <CustodyStatusBadge status={getValue()} />,
-        }),
-        columnHelper.display({
-          id: 'detailLink',
-          header: '',
-          cell: ({ row }) => (
-            <Link
-              className="text-sm text-primary underline-offset-4 hover:underline"
-              to={ROUTE_PATHS.custodyDetail.replace(':custodyId', row.original.custodyId)}
-            >
-              عرض التفاصيل
-            </Link>
-          ),
         }),
       ]),
     [],

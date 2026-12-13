@@ -105,6 +105,16 @@ const STATUS_REGISTRY: Record<StatusEntity, Record<string, StatusMeta>> = {
 
 const UNKNOWN_LABEL = 'غير معروف'
 
+/**
+ * Arabic labels for the generic document lifecycle, derived from the very
+ * registry the badges render. Filter controls (the shared document list's
+ * status dropdown) reuse this instead of keeping a second copy that can drift;
+ * the visible labels stay byte-for-byte the ones `StatusBadge` shows.
+ */
+const DOCUMENT_STATUS_LABELS_AR: Readonly<Record<DocumentStatusValue, string>> = Object.fromEntries(
+  Object.entries(STATUS_REGISTRY.document).map(([status, meta]) => [status, meta.label]),
+) as Record<DocumentStatusValue, string>
+
 type StatusBadgeProps = {
   entity: StatusEntity
   icon?: boolean
@@ -127,4 +137,10 @@ function StatusBadge({ entity, icon = true, label, status, variant }: StatusBadg
   )
 }
 
-export { StatusBadge, type StatusBadgeProps, type StatusEntity, type StatusValue }
+export {
+  DOCUMENT_STATUS_LABELS_AR,
+  StatusBadge,
+  type StatusBadgeProps,
+  type StatusEntity,
+  type StatusValue,
+}

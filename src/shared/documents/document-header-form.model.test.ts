@@ -55,6 +55,38 @@ describe('documentHeaderSchema', () => {
     expect(result.success).toBe(true)
   })
 
+  it('accepts an Arabic-Indic paper number and stores it as Latin digits', () => {
+    const result = documentHeaderSchema.safeParse(validHeader({ paperDocumentNumber: '٢٠٢٤/١٢٣' }))
+    expect(result.success).toBe(true)
+    if (result.success) {
+      expect(result.data.paperDocumentNumber).toBe('2024/123')
+    }
+  })
+
+  it('normalizes Extended Arabic-Indic and mixed digits before validation', () => {
+    for (const [input, expected] of [
+      ['۲۰۲۴/۱۲۳', '2024/123'],
+      ['2٠24/١٢3', '2024/123'],
+      ['  ٢٠٢٤/١٢٣  ', '2024/123'],
+    ] as const) {
+      const result = documentHeaderSchema.safeParse(validHeader({ paperDocumentNumber: input }))
+      expect(result.success).toBe(true)
+      if (result.success) {
+        expect(result.data.paperDocumentNumber).toBe(expected)
+      }
+    }
+  })
+
+  it('rejects an invalid Arabic-typed paper number with the existing Arabic message', () => {
+    const result = documentHeaderSchema.safeParse(validHeader({ paperDocumentNumber: '٢٠٢٤/abc' }))
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.error.issues[0]?.message).toBe(
+        'صيغة غير صحيحة؛ استخدم أرقاماً إنجليزية فقط مثل 2024/000123.',
+      )
+    }
+  })
+
   it.each([
     ['', 'رقم المستند الورقي مطلوب.'],
     ['   ', 'رقم المستند الورقي مطلوب.'],

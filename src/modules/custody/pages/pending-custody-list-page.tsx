@@ -7,6 +7,7 @@ import { usePermission } from '@/modules/auth/hooks/use-permission'
 import { usePendingCustodiesQuery } from '@/modules/custody/hooks/use-custody-queries'
 import { AssignCustodyDialog } from '@/modules/custody/components/assign-custody-dialog'
 import type { PendingCustody } from '@/modules/custody/types/custody.types'
+import { formatCustodyHolder } from '@/modules/custody/utils/custody-holder-display'
 import { useScopedWarehouseSelector } from '@/shared/scopes/use-scoped-warehouse-selector'
 import { ROUTE_METADATA, ROUTE_PATHS } from '@/config/routes'
 import { ContentCard } from '@/shared/layout/content-card'
@@ -141,14 +142,20 @@ function PendingCustodyTable({
             </Link>
           ),
         }),
-        columnHelper.accessor((row) => `${row.holderType}:${row.holderId}`, {
+        columnHelper.display({
           id: 'holder',
           header: 'الجهة الحائزة (تشغيلي)',
-          cell: ({ getValue }) => (
-            <span dir="ltr" className="font-mono text-xs">
-              {getValue()}
-            </span>
-          ),
+          cell: ({ row }) => {
+            const holder = formatCustodyHolder(row.original)
+            return (
+              <span title={holder.title} className="text-sm">
+                {holder.label}
+                {holder.secondary !== undefined ? (
+                  <span className="text-muted-foreground"> — {holder.secondary}</span>
+                ) : null}
+              </span>
+            )
+          },
         }),
         columnHelper.accessor('fromUtc', {
           id: 'fromUtc',

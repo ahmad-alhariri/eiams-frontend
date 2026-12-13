@@ -92,6 +92,8 @@ function ServerSearchInput({
       <Input
         type="search"
         aria-label="بحث"
+        // A list filter is not an identity or contact field; no standard token fits.
+        autoComplete="off"
         placeholder={placeholder}
         value={inputValue}
         onChange={(event) => setInputValue(event.currentTarget.value)}

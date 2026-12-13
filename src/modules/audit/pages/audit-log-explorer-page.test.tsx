@@ -173,7 +173,17 @@ describe('AuditLogExplorerPage', () => {
         entityType: 'WarehouseDocument',
         entityId: '11111111-1111-4111-8111-111111111111',
         fromUtc: postedOn.toISOString(),
-        toUtc: toOn.toISOString(),
+        // The server range is half-open, so the picked upper day is sent as
+        // its local end-of-day, never as that day's midnight.
+        toUtc: new Date(
+          toOn.getFullYear(),
+          toOn.getMonth(),
+          toOn.getDate(),
+          23,
+          59,
+          59,
+          999,
+        ).toISOString(),
       }),
     )
     // The names the backend does not bind must never reach the wire.
@@ -287,6 +297,67 @@ describe('AuditLogExplorerPage', () => {
       'aria-invalid',
       'true',
     )
+  })
+
+  it('includes a record created at 10:00 on the picked «to» day by sending the local end-of-day as toUtc', async () => {
+    const user = userEvent.setup()
+    const today = new Date()
+    const pickedDay = new Date(today.getFullYear(), today.getMonth(), 15)
+    const atTenOnPickedDay = {
+      ...HEADER,
+      createdAtUtc: new Date(
+        pickedDay.getFullYear(),
+        pickedDay.getMonth(),
+        pickedDay.getDate(),
+        10,
+      ).toISOString(),
+    }
+    const requests: Record<string, string>[] = []
+    server.use(
+      http.get(`${API_BASE_URL}/audit-logs`, ({ request }) => {
+        const query = Object.fromEntries(new URL(request.url).searchParams)
+        requests.push(query)
+        // Emulate the server's half-open [fromUtc, toUtc) range filter.
+        const rows = [atTenOnPickedDay].filter((row) => {
+          const createdMs = Date.parse(row.createdAtUtc)
+          return (
+            (query['fromUtc'] === undefined || createdMs >= Date.parse(query['fromUtc'])) &&
+            (query['toUtc'] === undefined || createdMs < Date.parse(query['toUtc']))
+          )
+        })
+        return okPageJson(rows)
+      }),
+    )
+
+    render(<AuditLogExplorerPage />, { wrapper: createWrapper() })
+    await screen.findByText('تعديل')
+
+    await user.click(screen.getByRole('button', { name: 'من تاريخ الإنشاء' }))
+    await user.click(screen.getByRole('button', { name: formatArabicDate(pickedDay) }))
+    await user.click(screen.getByRole('button', { name: 'إلى تاريخ الإنشاء' }))
+    await user.click(screen.getByRole('button', { name: formatArabicDate(pickedDay) }))
+
+    await waitFor(() =>
+      expect(requests.at(-1)).toMatchObject({
+        fromUtc: pickedDay.toISOString(),
+        toUtc: new Date(
+          pickedDay.getFullYear(),
+          pickedDay.getMonth(),
+          pickedDay.getDate(),
+          23,
+          59,
+          59,
+          999,
+        ).toISOString(),
+      }),
+    )
+    // The 10:00 record is inside the sent range and reaches the page.
+    expect(
+      await screen.findByRole('link', {
+        name: `عرض تفاصيل سجل التدقيق: تعديل — WarehouseDocument ${HEADER.entityId} — ${formatDateTime(atTenOnPickedDay.createdAtUtc)}`,
+      }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   // eiams-frontend-050j / 919b. The column and the filters read `createdAtUtc`

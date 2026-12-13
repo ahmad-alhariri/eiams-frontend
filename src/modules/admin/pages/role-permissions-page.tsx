@@ -13,11 +13,13 @@ import { usePermissionsQuery, useRoleQuery } from '@/modules/admin/hooks/use-adm
 import {
   applyRolePermissionsServerError,
   classifyRolePermissionWriteError,
+  ROLE_STALE_VERSION_MESSAGE_AR,
   rolePermissionsSchema,
   toPermissionMatrixRows,
   toReplaceRolePermissionsRequest,
   type RolePermissionsFormValues,
 } from '@/modules/admin/schemas/role-permissions.schemas'
+import { ROLE_SCOPE_TYPE_LABELS_AR } from '@/modules/admin/types/role.types'
 import { ErrorState } from '@/shared/feedback/error-state'
 import { LoadingSpinner } from '@/shared/feedback/loading-spinner'
 import { Form } from '@/shared/forms/form'
@@ -30,12 +32,6 @@ import { Button } from '@/shared/ui/button'
 import { toast } from '@/shared/ui/toast-manager'
 
 const EMPTY_VALUES: RolePermissionsFormValues = { permissionCodes: [] }
-
-const SCOPE_TYPE_LABELS_AR: Readonly<Record<string, string>> = {
-  Enterprise: 'مستوى المؤسسة',
-  Site: 'موقع',
-  Warehouse: 'مستودع',
-}
 
 /**
  * Role permission replacement screen. Effective user permissions remain
@@ -76,20 +72,23 @@ function RolePermissionsPage() {
     if (!result.confirmed) return
 
     try {
-      await submitFeedback(async () => {
-        await replaceMutation.mutateAsync({
-          roleId: role.id,
-          request: toReplaceRolePermissionsRequest(values, role),
-        })
-        toast.success({ title: 'تم حفظ صلاحيات الدور.' })
-      })
+      await submitFeedback(
+        async () => {
+          await replaceMutation.mutateAsync({
+            roleId: role.id,
+            request: toReplaceRolePermissionsRequest(values, role),
+          })
+          toast.success({ title: 'تم حفظ صلاحيات الدور.' })
+        },
+        { conflictGuidanceAr: ROLE_STALE_VERSION_MESSAGE_AR },
+      )
     } catch (error: unknown) {
       const outcome = classifyRolePermissionWriteError(error)
 
       if (outcome.kind === 'stale-version') {
         // Someone changed this role after the form loaded. Reload instead of replaying:
         // the selected codes were chosen against a version that no longer exists.
-        reportApiError(error)
+        reportApiError(error, { conflictGuidanceAr: ROLE_STALE_VERSION_MESSAGE_AR })
         await roleQuery.refetch()
         return
       }
@@ -169,7 +168,7 @@ function RolePermissionsPage() {
             {role.allowedScopeTypes.length === 0
               ? 'غير محدد'
               : role.allowedScopeTypes
-                  .map((scopeType) => SCOPE_TYPE_LABELS_AR[scopeType] ?? scopeType)
+                  .map((scopeType) => ROLE_SCOPE_TYPE_LABELS_AR[scopeType] ?? scopeType)
                   .join('، ')}
           </DetailField>
         </dl>

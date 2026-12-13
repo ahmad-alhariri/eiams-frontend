@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http } from 'msw'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { createMemoryRouter, RouterProvider, useParams } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ROUTE_PATHS } from '@/config/routes'
@@ -14,6 +14,7 @@ import {
   fixtureUuid,
 } from '@/test/msw/factories'
 import { wireMaterial } from '@/test/msw/catalog-wire-fixtures'
+import { wireDocumentDetails } from '@/test/msw/document-wire-fixtures'
 import { errJson, okJson, okPageJson } from '@/test/msw/envelope'
 import { server } from '@/test/msw/server'
 import { createReceivingSuppliersHandler } from '@/test/msw/receiving-handlers'
@@ -23,8 +24,14 @@ const activeScope = vi.hoisted(() => ({
   key: { kind: 'enterprise' as const } as { kind: 'enterprise' } | undefined,
 }))
 
+const toastSuccess = vi.hoisted(() => vi.fn())
+
 vi.mock('@/modules/auth/hooks/use-active-scope-context', () => ({
   useActiveScopeContext: () => ({ activeScopeCacheKey: activeScope.key }),
+}))
+
+vi.mock('@/shared/ui/toast-manager', () => ({
+  toast: { success: toastSuccess },
 }))
 
 import ReceivingDocumentFormPage from './receiving-document-form-page'
@@ -96,26 +103,40 @@ function generatedMaterialOf(materialId: string) {
   return materialId === MATERIAL_ID ? createMaterial({ id: materialId }) : undefined
 }
 
+/** The detail stub prints the routed id so recovery navigation is assertable. */
+function DetailStub() {
+  const { documentId } = useParams()
+  return <div data-testid="detail-stub">{documentId}</div>
+}
+
+/** Locates the partial-create recovery surface by its stable data-slot. */
+function recoverySurface(): HTMLElement {
+  const element = document.querySelector<HTMLElement>(
+    '[data-slot="draft-paper-reference-recovery"]',
+  )
+  if (element === null) throw new Error('paper-reference recovery surface not rendered')
+  return element
+}
+
 function createWrapper() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
+  // `useBlocker` (the dirty-exit guard) requires a data router; a plain
+  // MemoryRouter throws. The list stub lets the Cancel navigation be asserted.
+  const router = createMemoryRouter(
+    [
+      { path: ROUTE_PATHS.documentReceivingNew, element: <ReceivingDocumentFormPage /> },
+      { path: ROUTE_PATHS.documentReceivingDetail, element: <DetailStub /> },
+      { path: ROUTE_PATHS.documentReceiving, element: <div data-testid="list-stub" /> },
+    ],
+    { initialEntries: [ROUTE_PATHS.documentReceivingNew] },
+  )
 
   return function QueryWrapper() {
     return (
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={[ROUTE_PATHS.documentReceivingNew]}>
-          <Routes>
-            <Route
-              path={ROUTE_PATHS.documentReceivingNew}
-              element={<ReceivingDocumentFormPage />}
-            />
-            <Route
-              path={ROUTE_PATHS.documentReceivingDetail}
-              element={<div data-testid="detail-stub" />}
-            />
-          </Routes>
-        </MemoryRouter>
+        <RouterProvider router={router} />
       </QueryClientProvider>
     )
   }
@@ -144,13 +165,19 @@ async function fillHeaderAndPetal(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole('option', { name: 'Sham Co' }))
 }
 
-async function fillValidForm(user: ReturnType<typeof userEvent.setup>) {
+async function fillValidForm(
+  user: ReturnType<typeof userEvent.setup>,
+  afterType?: () => Promise<void>,
+) {
   await fillHeaderAndPetal(user)
 
   const materialCombo = screen.getByRole('combobox', { name: 'المادة' })
   await user.click(materialCombo)
   await user.type(materialCombo, 'pc')
-  await user.click(await screen.findByRole('option', { name: material.nameAr }))
+  // The picker is a dropdown now: it loads the first page on focus, so wait
+  // for the debounced code search to reach the server before picking a row.
+  await afterType?.()
+  await user.click(await screen.findByRole('option', { name: new RegExp('^' + material.nameAr) }))
   await user.type(screen.getByLabelText('الكمية'), '10')
 }
 
@@ -159,7 +186,9 @@ async function fillAssetLine(user: ReturnType<typeof userEvent.setup>) {
   const assetCombo = screen.getByRole('combobox', { name: 'المادة (أصل)' })
   await user.click(assetCombo)
   await user.type(assetCombo, 'طب')
-  await user.click(await screen.findByRole('option', { name: assetMaterial.nameAr }))
+  await user.click(
+    await screen.findByRole('option', { name: new RegExp('^' + assetMaterial.nameAr) }),
+  )
   await user.type(screen.getByLabelText('الرقم التسلسلي (اختياري)'), 'SN-77')
 }
 
@@ -223,8 +252,59 @@ function paperReferenceHandler(store: WarehouseDocument[]) {
   )
 }
 
+/**
+ * A paper-reference handler that rejects the first `failFirstNWrites` writes
+ * with the row-version code (the realistic partial-create failure), then
+ * applies the pair to the store like the live guarded route. Registered after
+ * the shared handlers so MSW tries it first.
+ */
+function paperReferenceHandlerWithFailures(
+  store: WarehouseDocument[],
+  attempts: { count: number },
+  failFirstNWrites: number,
+) {
+  return http.put(
+    `${API_BASE_URL}/warehouse-documents/:documentId/paper-reference`,
+    async ({ params, request }) => {
+      attempts.count += 1
+      if (attempts.count <= failFirstNWrites) {
+        return errJson(409, {
+          code: 'WAREHOUSE_DOCUMENTS_ROW_VERSION_MISMATCH',
+          message: 'The document row version did not match.',
+        })
+      }
+      const body = (await request.json()) as {
+        expectedRowVersion: number
+        paperDocumentNumber: string
+        paperDocumentYear: number
+      }
+      const index = store.findIndex((item) => item.documentId === String(params['documentId']))
+      if (index === -1) return errJson(404, { code: 'WAREHOUSE_DOCUMENTS_NOT_FOUND' })
+      const current = store[index]!
+      store[index] = {
+        ...current,
+        paperDocumentNumber: body.paperDocumentNumber,
+        paperDocumentYear: body.paperDocumentYear,
+        rowVersion: current.rowVersion + 1,
+      }
+      return okJson({})
+    },
+  )
+}
+
+/** The detail read the paper-only retry makes before re-guarding on the version. */
+function storeDetailHandler(store: WarehouseDocument[]) {
+  return http.get(`${API_BASE_URL}/warehouse-documents/:documentId`, ({ params }) => {
+    const document = store.find((item) => item.documentId === String(params['documentId']))
+    return document === undefined
+      ? errJson(404, { code: 'WAREHOUSE_DOCUMENTS_NOT_FOUND' })
+      : okJson(wireDocumentDetails(document))
+  })
+}
+
 afterEach(() => {
   activeScope.key = { kind: 'enterprise' }
+  toastSuccess.mockClear()
 })
 
 describe('ReceivingDocumentFormPage', () => {
@@ -237,6 +317,24 @@ describe('ReceivingDocumentFormPage', () => {
     expect(screen.getByText('بنود الأصول (أصل ثابت لكل وحدة)')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'حفظ المسودة' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'إلغاء' })).toBeInTheDocument()
+  })
+
+  it('pins the form actions in a sticky bottom bar that still submits the form', async () => {
+    const user = userEvent.setup()
+    render(<ReceivingDocumentFormPage />, { wrapper: createWrapper() })
+
+    const actionsBar = document.querySelector('[data-slot="receiving-form-actions"]')
+    expect(actionsBar).toBeInTheDocument()
+    expect(actionsBar).toHaveClass('sticky', 'bottom-0', 'bg-background')
+    // Both actions live inside the sticky bar.
+    expect(actionsBar).toContainElement(screen.getByRole('button', { name: 'حفظ المسودة' }))
+    expect(actionsBar).toContainElement(screen.getByRole('button', { name: 'إلغاء' }))
+
+    // The sticky Save button is still the form submit: an empty form surfaces
+    // the inline Arabic validation errors instead of navigating anywhere.
+    await user.click(screen.getByRole('button', { name: 'حفظ المسودة' }))
+    expect(await screen.findByText('يجب اختيار مستودع صالح من القائمة.')).toBeInTheDocument()
+    expect(actionsBar).toBeInTheDocument()
   })
 
   it('shows inline Arabic errors when submitting an empty form', async () => {
@@ -255,7 +353,7 @@ describe('ReceivingDocumentFormPage', () => {
     const user = userEvent.setup()
     render(<ReceivingDocumentFormPage />, { wrapper: createWrapper() })
 
-    await user.click(screen.getByRole('button', { name: 'حذف البند ١' }))
+    await user.click(screen.getByRole('button', { name: 'إزالة البند ١' }))
     await user.click(screen.getByRole('button', { name: 'حفظ المسودة' }))
 
     expect(await screen.findByText('أضف بنداً واحداً على الأقل.')).toBeInTheDocument()
@@ -269,10 +367,13 @@ describe('ReceivingDocumentFormPage', () => {
     const user = userEvent.setup()
     render(<ReceivingDocumentFormPage />, { wrapper: createWrapper() })
 
-    await fillValidForm(user)
+    await fillValidForm(user, () => waitFor(() => expect(materialSearches).toContain('pc')))
     await user.click(screen.getByRole('button', { name: 'حفظ المسودة' }))
 
     await waitFor(() => expect(screen.getByTestId('detail-stub')).toBeInTheDocument())
+    expect(screen.queryByText('إلغاء التغييرات غير المحفوظة')).not.toBeInTheDocument()
+    expect(toastSuccess).toHaveBeenCalledTimes(1)
+    expect(toastSuccess).toHaveBeenCalledWith({ title: 'تم إنشاء سند الاستلام.' })
     expect(store).toHaveLength(1)
     const created = store[0]!
     expect(created.documentType).toBe('Receiving')
@@ -326,7 +427,7 @@ describe('ReceivingDocumentFormPage', () => {
     const user = userEvent.setup()
     render(<ReceivingDocumentFormPage />, { wrapper: createWrapper() })
 
-    await user.click(screen.getByRole('button', { name: 'حذف البند ١' }))
+    await user.click(screen.getByRole('button', { name: 'إزالة البند ١' }))
     await fillHeaderAndPetal(user)
     await fillAssetLine(user)
     await user.click(screen.getByRole('button', { name: 'حفظ المسودة' }))
@@ -372,5 +473,166 @@ describe('ReceivingDocumentFormPage', () => {
 
     expect(await screen.findByText('يجب إضافة بند واحد على الأقل قبل التقديم.')).toBeInTheDocument()
     expect(screen.queryByTestId('detail-stub')).not.toBeInTheDocument()
+    expect(toastSuccess).not.toHaveBeenCalled()
+    // No draft was created, so the partial-create recovery surface stays away.
+    expect(document.querySelector('[data-slot="draft-paper-reference-recovery"]')).toBeNull()
+  })
+
+  it('keeps the created draft reachable when the paper-reference write fails', async () => {
+    const store: WarehouseDocument[] = []
+    const materialSearches = usePageHandlers(store, () => 'EIAMS-RCV-2024-0011')
+    const paperAttempts = { count: 0 }
+    // complete-draft succeeds, but every paper-reference write is rejected:
+    // this is the exact partial failure where the draft already exists.
+    server.use(paperReferenceHandlerWithFailures(store, paperAttempts, Number.POSITIVE_INFINITY))
+
+    const user = userEvent.setup()
+    render(<ReceivingDocumentFormPage />, { wrapper: createWrapper() })
+
+    await fillValidForm(user, () => waitFor(() => expect(materialSearches).toContain('pc')))
+    await user.click(screen.getByRole('button', { name: 'حفظ المسودة' }))
+
+    await waitFor(() => expect(recoverySurface()).toBeInTheDocument())
+    const recovery = recoverySurface()
+    expect(recovery).toHaveTextContent('أُنشئت المسودة، لكن تعذّر حفظ الرقم الورقي.')
+    expect(recovery).toHaveTextContent('رقم المسودة:')
+    // The created id is shown so the user can reach the real draft.
+    expect(recovery).toHaveTextContent(fixtureUuid(900))
+    // The generic "nothing was saved" banner must NOT impersonate this failure.
+    expect(screen.queryByText('يجب إضافة بند واحد على الأقل قبل التقديم.')).not.toBeInTheDocument()
+    expect(toastSuccess).not.toHaveBeenCalled()
+    expect(store).toHaveLength(1)
+
+    await user.click(within(recovery).getByRole('button', { name: 'عرض المسودة' }))
+
+    await waitFor(() =>
+      expect(screen.getByTestId('detail-stub')).toHaveTextContent(fixtureUuid(900)),
+    )
+    // Navigation to the recovery target never re-runs the create.
+    expect(store).toHaveLength(1)
+  }, 10_000)
+
+  it('retries only the paper reference after a partial failure, without re-creating the draft', async () => {
+    const store: WarehouseDocument[] = []
+    const materialSearches = usePageHandlers(store, () => 'EIAMS-RCV-2024-0012')
+    const paperAttempts = { count: 0 }
+    let createRequests = 0
+    // Count real POSTs by falling through to the shared create handler.
+    server.use(
+      http.post(`${API_BASE_URL}/warehouse-documents/complete-draft`, () => {
+        createRequests += 1
+      }),
+      // Fail only the first paper write; the recovery retry succeeds.
+      paperReferenceHandlerWithFailures(store, paperAttempts, 1),
+      storeDetailHandler(store),
+    )
+
+    const user = userEvent.setup()
+    render(<ReceivingDocumentFormPage />, { wrapper: createWrapper() })
+
+    await fillValidForm(user, () => waitFor(() => expect(materialSearches).toContain('pc')))
+    await user.click(screen.getByRole('button', { name: 'حفظ المسودة' }))
+
+    await waitFor(() => expect(recoverySurface()).toBeInTheDocument())
+    expect(paperAttempts.count).toBe(1)
+
+    await user.click(
+      within(recoverySurface()).getByRole('button', { name: 'إعادة حفظ الرقم الورقي' }),
+    )
+
+    await waitFor(() =>
+      expect(screen.getByTestId('detail-stub')).toHaveTextContent(fixtureUuid(900)),
+    )
+    expect(toastSuccess).toHaveBeenCalledWith({ title: 'تم حفظ الرقم الورقي.' })
+    // Complete-draft ran once; recovery touched only the paper-reference route.
+    expect(createRequests).toBe(1)
+    expect(store).toHaveLength(1)
+    expect(paperAttempts.count).toBe(2)
+    expect(store[0]?.paperDocumentNumber).toBe('2024/101')
+    expect(document.querySelector('[data-slot="draft-paper-reference-recovery"]')).toBeNull()
+  }, 10_000)
+
+  it('sends a single create request when Save is clicked twice in rapid succession', async () => {
+    const store: WarehouseDocument[] = []
+    usePageHandlers(store, () => 'EIAMS-RCV-2024-0010')
+
+    // Registered after the shared handlers, so MSW tries this one first: it
+    // counts the create calls and holds the first response until both clicks
+    // are dispatched, then falls through to the shared complete-draft handler.
+    let releaseCreate!: () => void
+    const createGate = new Promise<void>((resolve) => {
+      releaseCreate = resolve
+    })
+    let createRequests = 0
+    server.use(
+      http.post(`${API_BASE_URL}/warehouse-documents/complete-draft`, async () => {
+        createRequests += 1
+        await createGate
+      }),
+    )
+
+    const user = userEvent.setup()
+    render(<ReceivingDocumentFormPage />, { wrapper: createWrapper() })
+
+    await fillValidForm(user)
+    const save = screen.getByRole('button', { name: 'حفظ المسودة' })
+    await user.click(save)
+    // Waiting for the request guarantees the first submit is in flight; the
+    // pending mutation must keep isSubmitting true and the button disabled.
+    await waitFor(() => expect(createRequests).toBe(1))
+    expect(save).toBeDisabled()
+
+    await user.click(save)
+    expect(createRequests).toBe(1)
+
+    releaseCreate()
+    await waitFor(() => expect(screen.getByTestId('detail-stub')).toBeInTheDocument())
+    expect(createRequests).toBe(1)
+    expect(store).toHaveLength(1)
+  }, 10_000)
+
+  it('asks before leaving a dirty form and keeps the page and values on dismiss', async () => {
+    const user = userEvent.setup()
+    render(<ReceivingDocumentFormPage />, { wrapper: createWrapper() })
+
+    const paperNumber = screen.getByLabelText('رقم المستند الورقي')
+    await user.type(paperNumber, '2024/777')
+    await user.click(screen.getByRole('button', { name: 'إلغاء' }))
+
+    expect(await screen.findByText('إلغاء التغييرات غير المحفوظة')).toBeInTheDocument()
+    expect(
+      screen.getByText(/لديك تغييرات غير محفوظة.*سيؤدي الإلغاء إلى فقدان جميع البيانات/),
+    ).toBeInTheDocument()
+    expect(screen.queryByTestId('list-stub')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'متابعة التحرير' }))
+
+    expect(screen.queryByText('إلغاء التغييرات غير المحفوظة')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('list-stub')).not.toBeInTheDocument()
+    expect(paperNumber).toHaveValue('2024/777')
+  })
+
+  it('navigates to the list after confirming the dirty cancel', async () => {
+    const user = userEvent.setup()
+    render(<ReceivingDocumentFormPage />, { wrapper: createWrapper() })
+
+    await user.type(screen.getByLabelText('رقم المستند الورقي'), '2024/888')
+    await user.click(screen.getByRole('button', { name: 'إلغاء' }))
+    expect(await screen.findByText('إلغاء التغييرات غير المحفوظة')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'تأكيد الإلغاء' }))
+
+    await waitFor(() => expect(screen.getByTestId('list-stub')).toBeInTheDocument())
+    expect(screen.queryByText('إلغاء التغييرات غير المحفوظة')).not.toBeInTheDocument()
+  })
+
+  it('navigates immediately on cancel when the form is clean', async () => {
+    const user = userEvent.setup()
+    render(<ReceivingDocumentFormPage />, { wrapper: createWrapper() })
+
+    await user.click(screen.getByRole('button', { name: 'إلغاء' }))
+
+    await waitFor(() => expect(screen.getByTestId('list-stub')).toBeInTheDocument())
+    expect(screen.queryByText('إلغاء التغييرات غير المحفوظة')).not.toBeInTheDocument()
   })
 })

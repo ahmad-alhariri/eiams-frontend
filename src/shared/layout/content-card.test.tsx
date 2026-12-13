@@ -39,6 +39,45 @@ describe('ContentCard', () => {
     )
   })
 
+  it('renders the title as a div by default and leaves the section unlabelled', () => {
+    render(
+      <ContentCard title="الأرصدة">
+        <p>الجدول هنا</p>
+      </ContentCard>,
+    )
+
+    expect(screen.getByText('الأرصدة').tagName).toBe('DIV')
+    expect(screen.queryByRole('heading', { name: 'الأرصدة' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'الأرصدة' })).not.toBeInTheDocument()
+  })
+
+  it('renders the title as a heading and labels the section by it when titleAs is a heading', () => {
+    render(
+      <ContentCard title="الأرصدة" titleAs="h2">
+        <p>الجدول هنا</p>
+      </ContentCard>,
+    )
+
+    const heading = screen.getByRole('heading', { level: 2, name: 'الأرصدة' })
+    expect(heading.tagName).toBe('H2')
+    const region = screen.getByRole('region', { name: 'الأرصدة' })
+    expect(region).toContainElement(heading)
+    expect(region).toHaveAttribute('aria-labelledby', heading.id)
+    expect(heading.id).not.toBe('')
+  })
+
+  it('keeps a caller aria-label and does not override it with the generated title id', () => {
+    render(
+      <ContentCard aria-label="قسم مخصص" title="الأرصدة" titleAs="h2">
+        <p>الجدول هنا</p>
+      </ContentCard>,
+    )
+
+    expect(screen.getByRole('heading', { level: 2, name: 'الأرصدة' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'قسم مخصص' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'الأرصدة' })).not.toBeInTheDocument()
+  })
+
   it('renders a bare surface when no header or footer is provided', () => {
     const { container } = render(<ContentCard>المحتوى فقط</ContentCard>)
 

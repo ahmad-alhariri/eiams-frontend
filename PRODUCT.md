@@ -52,7 +52,7 @@ The interface is Arabic-first and right-to-left. It must remain usable on deskto
 
 ## Brand Commitments
 
-- The binding institutional identity is the الهيئة العامة للرقابة والتفتيش — General Authority for Oversight and Inspection.
+- The binding institutional identity is the الهيئة المركزية للرقابة والتفتيش — General Authority for Oversight and Inspection.
 - Arabic-first, RTL presentation is binding.
 - The documented Syrian identity palette built around Forest, Emerald Shadow, Mountain Teal, Golden Wheat, Antique Sand, Ivory Mist, and the associated semantic colors is binding.
 - The existing repository favicon is binding unless the Authority explicitly approves a replacement.

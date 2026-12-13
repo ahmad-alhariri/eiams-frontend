@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { PropsWithChildren } from 'react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -109,7 +110,7 @@ describe('DashboardPanel', () => {
     expect(skeletons.length).toBeGreaterThan(0)
   })
 
-  it('renders error state when the endpoint returns an error', async () => {
+  it('shows normalized Arabic feedback and never the raw wire message on error', async () => {
     server.use(
       http.get(`${API_BASE_URL}/reports/dashboard`, () =>
         HttpResponse.json({ message: 'Internal server error' }, { status: 500 }),
@@ -121,6 +122,38 @@ describe('DashboardPanel', () => {
     await waitFor(() => {
       expect(screen.getByRole('alert')).toBeInTheDocument()
     })
+    expect(screen.queryByText(/Internal server error/)).not.toBeInTheDocument()
+    // normalizeApiError's 500 fallback supplies both the title and the detail.
+    expect(screen.getByText('تعذر إتمام العملية حالياً.')).toBeInTheDocument()
+    expect(
+      screen.getByText('حاول مجدداً بعد قليل، أو تواصل مع الدعم الفني إذا استمرت المشكلة.'),
+    ).toBeInTheDocument()
+  })
+
+  it('retries the dashboard query from the Arabic error action', async () => {
+    let requests = 0
+    server.use(
+      http.get(`${API_BASE_URL}/reports/dashboard`, () => {
+        requests += 1
+        return requests === 1
+          ? HttpResponse.json({ message: 'Internal server error' }, { status: 500 })
+          : okJson(DASHBOARD)
+      }),
+    )
+    const user = userEvent.setup()
+
+    render(<DashboardPanel />, { wrapper: createWrapper() })
+
+    const retry = await screen.findByRole('button', { name: 'إعادة المحاولة' })
+    expect(requests).toBe(1)
+
+    await user.click(retry)
+
+    await waitFor(() => {
+      expect(screen.getByText('عدد المستودعات')).toBeInTheDocument()
+    })
+    expect(requests).toBe(2)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
   it('renders the server timestamp when data is loaded', async () => {

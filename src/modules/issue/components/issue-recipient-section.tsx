@@ -16,6 +16,7 @@ import type {
 } from '@/modules/organization/types/counterpart-lookup.types'
 import {
   FormControl,
+  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -24,6 +25,7 @@ import {
 } from '@/shared/forms/form'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Textarea } from '@/shared/ui/textarea'
+import { toArabicDigits } from '@/shared/utils/arabic-numbers'
 
 /* eslint-disable react-refresh/only-export-components */
 
@@ -192,6 +194,10 @@ export function IssueRecipientSection({ disabled = false }: IssueRecipientSectio
                   placeholder="اذكر سبب الصرف..."
                 />
               </FormControl>
+              <FormDescription>
+                الحروف: {toArabicDigits((field.value ?? '').length)}/
+                {toArabicDigits(ISSUE_REASON_MAX_LENGTH)}
+              </FormDescription>
               <FormMessage />
             </FormItem>
           )}

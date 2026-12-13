@@ -18,18 +18,11 @@ describe('AppHeader', () => {
     expect(screen.getByRole('button', { name: 'طي القائمة الجانبية' })).toBeInTheDocument()
   })
 
-  it('renders the notification bell without a badge at zero count', () => {
+  it('renders no inert notification bell', () => {
     renderHeader()
 
-    expect(screen.getByRole('button', { name: 'الإشعارات' })).toBeInTheDocument()
-    expect(screen.queryByText(/\d+/)).not.toBeInTheDocument()
-  })
-
-  it('shows the damask badge with the count when notifications exist', () => {
-    renderHeader({ notificationsCount: 3 })
-
-    expect(screen.getByLabelText('٣ إشعارات غير مقروءة')).toBeInTheDocument()
-    expect(screen.getByText('٣')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'الإشعارات' })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText(/إشعارات غير مقروءة/u)).not.toBeInTheDocument()
   })
 
   it('keeps the breadcrumb region empty until e05-t06 provides the trail', () => {
@@ -62,9 +55,25 @@ describe('AppHeader', () => {
     const user: HeaderUser = { displayName: 'أحمد الحريري', roleName: 'أمين مستودع' }
     renderHeader({ user })
 
+    // Shared `toSessionUserInitials` semantics: one initial per word with
+    // the Arabic definite article skipped, so the header agrees with the
+    // session menu — "أحمد الحريري" reads "أح", not "أا" or "أح" sliced.
     expect(screen.getByText('أح')).toBeInTheDocument()
     expect(screen.getByText('أحمد الحريري')).toBeInTheDocument()
     expect(screen.getByText('أمين مستودع')).toBeInTheDocument()
+  })
+
+  it('derives a single initial for a one-word name, like the session menu', () => {
+    const user: HeaderUser = {
+      firstName: 'ليلى',
+      lastName: '',
+      email: 'layla@example.test',
+      roleName: 'أمين مستودع',
+    }
+    renderHeader({ user })
+
+    expect(screen.getByText('ل')).toBeInTheDocument()
+    expect(screen.getByText('ليلى')).toBeInTheDocument()
   })
 
   it('composes an injected user menu in place of the static identity block', () => {
@@ -96,13 +105,12 @@ describe('AppHeader', () => {
     // The collapse toggle's label follows the store, so the state is pinned
     // here: this case is about the focus treatment, not about the label.
     useUiStore.setState({ sidebarCollapsed: false })
-    renderHeader({ notificationsCount: 2 })
+    renderHeader()
 
     const controls = [
       screen.getByRole('button', { name: 'فتح قائمة التنقل' }),
       screen.getByRole('button', { name: 'طي القائمة الجانبية' }),
       screen.getByRole('link', { name: 'الرئيسية' }),
-      screen.getByRole('button', { name: 'الإشعارات' }),
     ]
 
     for (const control of controls) {

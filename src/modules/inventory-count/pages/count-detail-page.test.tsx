@@ -1,8 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { okJson } from '@/test/msw/envelope'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { http } from 'msw'
+import { delay, http } from 'msw'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -14,6 +14,8 @@ vi.mock('@/modules/auth/hooks/use-active-scope-context', () => ({
 import { authSessionQueryKey } from '@/modules/auth/services/session-lifecycle'
 import { server } from '@/test/msw/server'
 import { countNameHandlers } from '@/test/msw/count-wire-fixtures'
+import { countQueryKeys } from '@/modules/inventory-count/hooks/use-count-queries'
+import type { ScopeCacheKey } from '@/shared/services/query-keys'
 import type { SessionResponse } from '@/modules/auth/types/session.types'
 import { createSessionUser, createSessionRole, createSessionScope } from '@/test/msw/factories'
 import { formatDateTime } from '@/shared/utils/format'
@@ -78,7 +80,7 @@ function useHandlers() {
 function renderPage(permissionCodes: readonly string[] = ['count.view', 'count.plan']) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(authSessionQueryKey, sessionWith(permissionCodes))
-  return render(
+  const result = render(
     <MemoryRouter initialEntries={['/counts/' + COUNT_ID]}>
       <QueryClientProvider client={client}>
         <Routes>
@@ -87,6 +89,29 @@ function renderPage(permissionCodes: readonly string[] = ['count.view', 'count.p
       </QueryClientProvider>
     </MemoryRouter>,
   )
+  return { ...result, queryClient: client }
+}
+
+const SCOPE: ScopeCacheKey = { kind: 'enterprise' }
+const HARD_FREEZE_LABEL = 'تجميد صارم (HardFreeze)'
+const NO_FREEZE_LABEL = 'بدون تجميد (NoFreeze)'
+
+function freezePolicyTrigger() {
+  return screen.getByLabelText('السياسة')
+}
+
+async function pickFreezePolicy(user: ReturnType<typeof userEvent.setup>, label: string) {
+  await user.click(freezePolicyTrigger())
+  await user.click(await screen.findByRole('option', { name: label }))
+}
+
+async function refetchCount(queryClient: QueryClient) {
+  await act(async () => {
+    await queryClient.refetchQueries({
+      queryKey: countQueryKeys.count(SCOPE, COUNT_ID),
+      exact: true,
+    })
+  })
 }
 
 const START = /\u0628\u062F\u0621 \u0627\u0644\u062C\u0644\u0633\u0629/
@@ -161,5 +186,111 @@ describe('CountDetailPage (live count detail contract)', () => {
     )
 
     expect(startedBody?.expectedRowVersion).toBe(1)
+  }, 30000)
+
+  it('adopts the server freeze policy when the count resolves after mount', async () => {
+    server.use(
+      http.get(API_BASE_URL + '/inventory-counts/' + COUNT_ID, async () => {
+        await delay(150)
+        return okJson({ ...countDetail(1, 'Planned'), freezePolicy: 'HardFreeze' })
+      }),
+      ...countNameHandlers({
+        warehouses: { [WAREHOUSE_ID]: '\u0627\u0644\u0645\u0633\u062A\u0648\u062F\u0639 \u0627\u0644\u0645\u0631\u0643\u0632\u064A' },
+      }),
+    )
+    renderPage()
+
+    await waitFor(() =>
+      expect(freezePolicyTrigger()).toHaveTextContent(HARD_FREEZE_LABEL),
+    )
+  }, 20000)
+
+  it('keeps the dirty freeze-policy draft when a refetch changes the server policy', async () => {
+    let serverPolicy = 'SoftFreeze'
+    let serverRowVersion = 1
+    server.use(
+      http.get(API_BASE_URL + '/inventory-counts/' + COUNT_ID, () =>
+        okJson({ ...countDetail(serverRowVersion, 'Planned'), freezePolicy: serverPolicy }),
+      ),
+      ...countNameHandlers({
+        warehouses: { [WAREHOUSE_ID]: '\u0627\u0644\u0645\u0633\u062A\u0648\u062F\u0639 \u0627\u0644\u0645\u0631\u0643\u0632\u064A' },
+      }),
+    )
+    const user = userEvent.setup()
+    const { queryClient } = renderPage()
+
+    await screen.findByRole('heading', { level: 1 })
+    await pickFreezePolicy(user, HARD_FREEZE_LABEL)
+    await user.type(
+      screen.getByPlaceholderText('سبب سياسة التجميد'),
+      'سبب التجمد الصارم',
+    )
+    expect(freezePolicyTrigger()).toHaveTextContent(HARD_FREEZE_LABEL)
+
+    // Another user changes the server policy; the refetch must not stomp the draft.
+    serverPolicy = 'NoFreeze'
+    serverRowVersion = 2
+    await refetchCount(queryClient)
+
+    // The server value is visible in the session facts (fresh, not assumed)...
+    expect(await screen.findByText(NO_FREEZE_LABEL)).toBeInTheDocument()
+    // ...while the control and the reason keep the user's in-progress draft.
+    expect(freezePolicyTrigger()).toHaveTextContent(HARD_FREEZE_LABEL)
+    expect(screen.getByPlaceholderText('سبب سياسة التجميد')).toHaveValue('سبب التجمد الصارم')
+  }, 30000)
+
+  it('clears the reason after a successful save and mirrors the saved server policy', async () => {
+    let serverPolicy = 'SoftFreeze'
+    let serverRowVersion = 1
+    let savedBody:
+      | { freezePolicy?: string; freezePolicyReason?: string; expectedRowVersion?: number }
+      | undefined
+    server.use(
+      http.get(API_BASE_URL + '/inventory-counts/' + COUNT_ID, () =>
+        okJson({ ...countDetail(serverRowVersion, 'Planned'), freezePolicy: serverPolicy }),
+      ),
+      http.put(
+        API_BASE_URL + '/inventory-counts/' + COUNT_ID + '/freeze-policy',
+        async ({ request }) => {
+          savedBody = (await request.json()) as typeof savedBody
+          serverPolicy = savedBody?.freezePolicy ?? serverPolicy
+          serverRowVersion = 2
+          return okJson(countDetail(2, 'Planned'))
+        },
+      ),
+      ...countNameHandlers({
+        warehouses: { [WAREHOUSE_ID]: '\u0627\u0644\u0645\u0633\u062A\u0648\u062F\u0639 \u0627\u0644\u0645\u0631\u0643\u0632\u064A' },
+      }),
+    )
+    const user = userEvent.setup()
+    const { queryClient } = renderPage()
+
+    await screen.findByRole('heading', { level: 1 })
+    await pickFreezePolicy(user, HARD_FREEZE_LABEL)
+    await user.type(screen.getByPlaceholderText('سبب سياسة التجميد'), 'سبب التجمد الصارم')
+    await user.click(screen.getByRole('button', { name: 'حفظ السياسة' }))
+
+    await waitFor(() => expect(savedBody).toBeDefined(), { timeout: 8000 })
+    expect(savedBody).toEqual({
+      freezePolicy: 'HardFreeze',
+      freezePolicyReason: 'سبب التجمد الصارم',
+      expectedRowVersion: 1,
+    })
+
+    // Reason cleared, and the control shows the policy the server now reports.
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText('سبب سياسة التجميد')).toHaveValue(''),
+    )
+    await waitFor(() =>
+      expect(freezePolicyTrigger()).toHaveTextContent(HARD_FREEZE_LABEL),
+    )
+
+    // Dirty was cleared by the save: a later server change flows into the control.
+    serverPolicy = 'NoFreeze'
+    serverRowVersion = 3
+    await refetchCount(queryClient)
+    await waitFor(() =>
+      expect(freezePolicyTrigger()).toHaveTextContent(NO_FREEZE_LABEL),
+    )
   }, 30000)
 })

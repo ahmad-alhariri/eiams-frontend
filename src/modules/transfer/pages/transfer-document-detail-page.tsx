@@ -4,6 +4,7 @@ import { DetailField } from '@/shared/layout/detail-field'
 import DocumentDetailPage from '@/shared/documents/pages/document-detail-page'
 import { useDocumentDetailQuery } from '@/shared/documents/use-document-queries'
 import { useWarehouseCapabilityValidation } from '@/modules/warehouse/hooks/use-warehouse-capability-validation'
+import { useWarehouseQuery } from '@/modules/warehouse/hooks/use-warehouse-queries'
 import type { TransferInfoResponse } from '@/shared/documents/types/document-wire.types'
 
 /**
@@ -35,13 +36,23 @@ export default function TransferDocumentDetailPage() {
 }
 
 function TransferPetalView({ info }: { info: TransferInfoResponse }) {
+  // The projection carries the destination warehouse as an id only — there is
+  // no display reference on the wire — so the name is resolved through the
+  // warehouse module's single-read query (`GET /warehouses/{id}`, the same
+  // lookup the count module's `CountWarehouseName` uses). The raw UUID is
+  // never shown: a muted placeholder while the read is in flight, a neutral
+  // fallback when it fails.
+  const warehouseQuery = useWarehouseQuery(info.destinationWarehouseId || undefined)
   return (
     <dl className="grid gap-x-8 gap-y-4 sm:grid-cols-2">
-      {/* The projection carries the destination warehouse as an id only — there is no
-          display reference on the wire, so the id is shown rather than a name the
-          server never sent. */}
-      <DetailField label="مستودع الوجهة" ltr>
-        <span className="break-all font-mono text-xs">{info.destinationWarehouseId}</span>
+      <DetailField label="مستودع الوجهة">
+        {warehouseQuery.data !== undefined ? (
+          <span>{warehouseQuery.data.name}</span>
+        ) : warehouseQuery.isError ? (
+          <span className="text-muted-foreground">مستودع غير معروف</span>
+        ) : (
+          <span className="text-muted-foreground">جارٍ التحميل...</span>
+        )}
       </DetailField>
       <DetailField label="سبب التحويل">{info.transferReason}</DetailField>
     </dl>

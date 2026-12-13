@@ -25,7 +25,9 @@ vi.mock('@/modules/auth/hooks/use-active-scope-context', () => ({
 import { useDocumentDetailQuery, useDocumentListQuery } from './use-document-queries'
 import {
   documentDraftMutationError,
+  DraftPaperReferenceError,
   useCompleteDraftMutation,
+  useRetryPaperReferenceMutation,
 } from './use-document-draft-mutations'
 
 const API_BASE_URL = '/api/v1'
@@ -173,9 +175,72 @@ describe('useCompleteDraftMutation', () => {
 
     await waitFor(() => expect(complete.result.current.isError).toBe(true))
     expect(complete.result.current.data).toBeUndefined()
-    expect(documentDraftMutationError(complete.result.current.error)).toBe(
+    // The created draft is NOT lost: the rejection carries its id and the
+    // attempted paper pair so the page can offer navigation + a paper-only retry.
+    const failure = complete.result.current.error
+    expect(failure).toBeInstanceOf(DraftPaperReferenceError)
+    expect((failure as DraftPaperReferenceError).createdDocument.id).toBe(DOCUMENT_ID)
+    expect((failure as DraftPaperReferenceError).paperReference).toEqual({
+      paperDocumentNumber: '2024/101',
+      paperDocumentYear: 2024,
+    })
+    expect(documentDraftMutationError(failure)).toBe(
       'تغيرت البيانات من قبل مستخدم آخر. حدّث الصفحة ثم أعد المحاولة.',
     )
+  })
+
+  it('retries ONLY the paper-reference write with a freshly read version, never re-creating the draft', async () => {
+    const wrapper = createWrapper()
+    const created = createdDetail()
+    let completeRequests = 0
+    let detailReads = 0
+    let paperRequests = 0
+    let lastPaperBody: unknown
+
+    server.use(
+      http.post(`${API_BASE_URL}/warehouse-documents/complete-draft`, () => {
+        completeRequests += 1
+        return apiJson(created, { status: 201 })
+      }),
+      // The retry re-reads the detail to avoid replaying a stale 409 version.
+      http.get(`${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}`, () => {
+        detailReads += 1
+        return okJson(created)
+      }),
+      http.put(
+        `${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}/paper-reference`,
+        async ({ request }) => {
+          paperRequests += 1
+          lastPaperBody = await request.json()
+          // The create's write fails; the recovery retry succeeds.
+          return paperRequests === 1
+            ? errJson(409, {
+                code: 'WAREHOUSE_DOCUMENTS_ROW_VERSION_MISMATCH',
+                message: 'The document row version did not match.',
+              })
+            : okJson({})
+        },
+      ),
+    )
+
+    const complete = renderHook(() => useCompleteDraftMutation(), { wrapper })
+    const retry = renderHook(() => useRetryPaperReferenceMutation(DOCUMENT_ID), { wrapper })
+    const paperReference = { paperDocumentNumber: '2024/101', paperDocumentYear: 2024 }
+
+    act(() => complete.result.current.mutate({ request: draftRequest(), paperReference }))
+    await waitFor(() => expect(complete.result.current.isError).toBe(true))
+
+    act(() => retry.result.current.mutate(paperReference))
+    await waitFor(() => expect(retry.result.current.isSuccess).toBe(true))
+
+    // Complete-draft ran once; recovery touched only the paper-reference route.
+    expect(completeRequests).toBe(1)
+    expect(paperRequests).toBe(2)
+    expect(detailReads).toBeGreaterThan(0)
+    expect(lastPaperBody).toEqual({
+      expectedRowVersion: created.rowVersion,
+      ...paperReference,
+    })
   })
 
   it('invalidates the created document detail branch so its next read is fresh', async () => {

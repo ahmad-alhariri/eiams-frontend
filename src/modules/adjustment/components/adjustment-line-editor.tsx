@@ -7,6 +7,7 @@ import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
 import { Textarea } from '@/shared/ui/textarea'
+import { toArabicDigits } from '@/shared/utils/arabic-numbers'
 
 /**
  * Signed adjustment-line editor (e21-t05), mounted under the page's form
@@ -67,7 +68,7 @@ export function AdjustmentLineEditor({
               className="mt-6"
               disabled={isSubmitting || fields.length === 1}
               onClick={() => remove(index)}
-              aria-label={`إزالة البند ${index + 1}`}
+              aria-label={`إزالة البند ${toArabicDigits(index + 1)}`}
             >
               إزالة
             </Button>
@@ -136,8 +137,9 @@ function MaterialCell({ index, readOnly }: { index: number; readOnly?: boolean }
               )
             }}
             loadOptions={materialSelector.loadOptions}
+            minQueryLength={0}
             placeholder="ابحث عن المادة..."
-            inputProps={{ 'aria-label': `مادة البند ${index + 1}` }}
+            inputProps={{ 'aria-label': `مادة البند ${toArabicDigits(index + 1)}` }}
           />
         )}
       />

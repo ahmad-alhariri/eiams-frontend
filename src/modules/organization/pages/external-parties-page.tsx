@@ -195,7 +195,12 @@ function ExternalPartiesPage() {
   const columns = useMemo(
     () =>
       columnHelper.columns([
-        columnHelper.accessor('nameAr', { header: 'الجهة الخارجية' }),
+        columnHelper.accessor('nameAr', {
+          header: 'الجهة الخارجية',
+          cell: ({ getValue }) => (
+            <span className="font-semibold text-foreground">{getValue()}</span>
+          ),
+        }),
         columnHelper.accessor('code', {
           header: 'الرمز',
           cell: ({ getValue }) => getValue() ?? '—',

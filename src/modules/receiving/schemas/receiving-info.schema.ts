@@ -28,11 +28,11 @@ export const RECEIVING_TYPE_LABELS_AR: Readonly<Record<ReceivingType, string>> =
 
 /**
  * Arabic label for a server `receivingType` value (e13-t06). The PRD 12.2 trio
- * maps to its label; unknown contract values render as-is so foreign records
- * stay readable.
+ * maps to its label; unknown contract values render a neutral Arabic fallback
+ * so the detail view never surfaces a raw English code.
  */
 export function receivingTypeLabelAr(receivingType: string): string {
-  return RECEIVING_TYPE_LABELS_AR[receivingType as ReceivingType] ?? receivingType
+  return RECEIVING_TYPE_LABELS_AR[receivingType as ReceivingType] ?? 'غير محدد'
 }
 
 /** schema.md: `supplier_invoice_ref` VARCHAR(100). */

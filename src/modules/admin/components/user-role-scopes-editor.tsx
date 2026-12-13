@@ -251,7 +251,11 @@ export function UserRoleScopeEditor({
                             ? null
                             : { value: scopeIdField.value, label: scopeLabelAr }
                         }
-                        inputProps={{ 'aria-label': scopeTypeLabelAr(scopeType) }}
+                        inputProps={{
+                          'aria-label': scopeTypeLabelAr(scopeType),
+                          // A scope picker is not an identity or contact field.
+                          autoComplete: 'off',
+                        }}
                       />
                     ) : scopeIdField.value === '' ? (
                       <p className="min-h-9 rounded-md border border-input bg-muted/40 px-3 py-2 text-sm">

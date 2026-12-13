@@ -1,4 +1,4 @@
-import type { ComponentProps } from 'react'
+import type { ComponentProps, ComponentPropsWithoutRef } from 'react'
 
 import { cn } from '@/shared/utils/class-names'
 
@@ -33,9 +33,19 @@ function CardHeader({ className, ...props }: ComponentProps<'div'>) {
   )
 }
 
-function CardTitle({ className, ...props }: ComponentProps<'div'>) {
+type CardTitleElement = 'div' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'
+
+type CardTitleProps = Omit<ComponentPropsWithoutRef<'div'>, 'as'> & {
+  /**
+   * Element used for the title. Defaults to `div` so existing cards keep their
+   * exact markup; callers that own a section can opt into a real heading.
+   */
+  as?: CardTitleElement
+}
+
+function CardTitle({ className, as: Tag = 'div', ...props }: CardTitleProps) {
   return (
-    <div
+    <Tag
       {...props}
       data-slot="card-title"
       className={cn(
@@ -98,4 +108,5 @@ export {
   CardDescription,
   CardContent,
   type CardProps,
+  type CardTitleProps,
 }

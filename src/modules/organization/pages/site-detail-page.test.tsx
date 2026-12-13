@@ -66,21 +66,33 @@ describe('SiteDetailPage', () => {
     // المحافظة and العنوان are the only two fields this site leaves empty; both
     // render a dash rather than a blank cell.
     expect(screen.getAllByText('—')).toHaveLength(2)
-    expect(screen.getByText(site.organizationId)).toBeInTheDocument()
+    expect(await screen.findByText(createOrganization().name)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'تعديل الموقع' })).not.toBeInTheDocument()
   })
 
-  it('shows the location and governorate code the projection actually serves', async () => {
-    const site = createSite({ location: 'دمشق', governorateCode: 'DIM' })
+  it('shows the Arabic governorate label for a known code', async () => {
+    const site = createSite({ location: 'شارع رئيسي', governorateCode: 'DAM' })
 
     server.use(http.get(`${API_BASE_URL}/sites/${site.id}`, () => okJson(site)))
 
     render(<SiteDetailPage />, { wrapper: PageWrapper })
 
     await screen.findByRole('heading', { name: site.name })
+    expect(screen.getByText('شارع رئيسي')).toBeInTheDocument()
     expect(screen.getByText('دمشق')).toBeInTheDocument()
-    expect(screen.getByText('DIM')).toBeInTheDocument()
+    expect(screen.queryByText('DAM')).not.toBeInTheDocument()
     expect(screen.queryByText('—')).not.toBeInTheDocument()
+  })
+
+  it('falls back to the raw code for an unknown or legacy governorate', async () => {
+    const site = createSite({ governorateCode: 'LEGACY' })
+
+    server.use(http.get(`${API_BASE_URL}/sites/${site.id}`, () => okJson(site)))
+
+    render(<SiteDetailPage />, { wrapper: PageWrapper })
+
+    await screen.findByRole('heading', { name: site.name })
+    expect(screen.getByText('LEGACY')).toBeInTheDocument()
   })
 
   it('retries an unavailable detail request and provides a return path', async () => {

@@ -434,7 +434,10 @@ describe('useMaterialSelector', () => {
     // The catalog identifier is `id` on every projection; `materialId` was the
     // frozen generated snapshot's fiction.
     expect(option.value).toBe(activeMaterial.id)
-    expect(option.label).toBe('ورق تصوير A4')
+    // The dropdown label carries BOTH the Arabic name and the catalog code, so
+    // a user searching by code can recognise the material in the option list.
+    expect(option.label).toBe('ورق تصوير A4 (M-01)')
+    expect(result.current.options.searchLabel(activeMaterial)).toContain('M-01')
     expect(option.disabled).toBe(false)
     expect(option.payload?.code).toBe('M-01')
 

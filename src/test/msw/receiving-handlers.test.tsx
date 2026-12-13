@@ -75,12 +75,14 @@ describe('useReceivingSuppliersLoader', () => {
     ])
   })
 
-  it('resolves to an empty list while the query is below the minimum length', async () => {
+  it('resolves to the first page of distinct names for an empty query (browse on open)', async () => {
     const wrapper = createWrapper()
     server.use(...createReceivingSuppliersHandler(SUPPLIERS))
 
     const { result } = renderHook(() => useReceivingSuppliersLoader(), { wrapper })
-    await expect(result.current.loadOptions('م')).resolves.toEqual([])
+    await expect(result.current.loadOptions('')).resolves.toEqual(
+      SUPPLIERS.map((name) => ({ value: name, label: name })),
+    )
   })
 
   it('resolves to an empty list until a scope is active', async () => {

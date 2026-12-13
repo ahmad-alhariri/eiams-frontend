@@ -14,7 +14,9 @@ import {
 } from '@/modules/warehouse/schemas/warehouse.schemas'
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/shared/forms/form'
 import { submitWithServerErrors } from '@/shared/forms/server-errors'
+import { MAX_WIRE_PAGE_SIZE } from '@/shared/api/pagination'
 import { ErrorState } from '@/shared/feedback/error-state'
+import { ReferenceLimitNote } from '@/shared/feedback/reference-limit-note'
 import { Button } from '@/shared/ui/button'
 import {
   Dialog,
@@ -62,9 +64,12 @@ export function WarehouseFormDialog({
   })
   // One-based on both reads: org.service clamps a page below 1, and 1 is the
   // honest value the contract's `[Range(1, …)]` Page validator accepts.
-  const sitesQuery = useSitesQuery({ page: 1, pageSize: 200 }, { enabled: open })
+  const sitesQuery = useSitesQuery(
+    { page: 1, pageSize: MAX_WIRE_PAGE_SIZE },
+    { enabled: open },
+  )
   const organizationalUnitsQuery = useOrganizationalUnitsQuery(
-    { page: 1, pageSize: 200 },
+    { page: 1, pageSize: MAX_WIRE_PAGE_SIZE },
     { enabled: open },
   )
 
@@ -185,6 +190,11 @@ export function WarehouseFormDialog({
                     </SelectContent>
                   </Select>
                   <FormMessage />
+                  <ReferenceLimitNote
+                    loadedCount={sitesQuery.data?.items.length}
+                    totalCount={sitesQuery.data?.totalItems}
+                    hint="تُعرض المواقع من أول مئة موقع فقط."
+                  />
                 </FormItem>
               )}
             />
@@ -257,6 +267,11 @@ export function WarehouseFormDialog({
                     </SelectContent>
                   </Select>
                   <FormMessage />
+                  <ReferenceLimitNote
+                    loadedCount={organizationalUnitsQuery.data?.items.length}
+                    totalCount={organizationalUnitsQuery.data?.totalItems}
+                    hint="تُعرض الوحدات التنظيمية من أول مئة وحدة فقط."
+                  />
                 </FormItem>
               )}
             />

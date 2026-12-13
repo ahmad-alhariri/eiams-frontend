@@ -1,6 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod'
-import { IconArrowRight } from '@tabler/icons-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { IconArrowRight, IconEdit } from '@tabler/icons-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { useNavigate, useParams } from 'react-router'
 
@@ -9,21 +10,29 @@ import {
   useAssignmentScopeLabel,
   useAssignmentScopeSelector,
 } from '@/modules/admin/hooks/use-assignment-scope-selector'
+import { UserFormDialog } from '@/modules/admin/components/user-form-dialog'
 import {
   UserRoleScopeEditor,
   type RoleOption,
 } from '@/modules/admin/components/user-role-scopes-editor'
 import { userDisplayName } from '@/modules/admin/types/user.types'
+import { useActiveScopeContext } from '@/modules/auth/hooks/use-active-scope-context'
 import { usePermission } from '@/modules/auth/hooks/use-permission'
 import {
   useLinkUserToEmployeeMutation,
   useReplaceUserRoleScopeMutation,
   useUnlinkUserFromEmployeeMutation,
+  useUpdateUserMutation,
 } from '@/modules/admin/hooks/use-admin-mutations'
 import {
+  organizationQueryKeys,
   useEmployeeQuery,
-  useEmployeesQuery,
 } from '@/modules/organization/hooks/use-organization-queries'
+import { organizationService } from '@/modules/organization/services/organization.service'
+import type {
+  Employee,
+  ListEmployeesQuery,
+} from '@/modules/organization/types/organization.api-types'
 import {
   useRolesQuery,
   useUserQuery,
@@ -35,20 +44,31 @@ import {
   userRoleScopeSchema,
   type UserRoleScopeFormValues,
 } from '@/modules/admin/schemas/user-role-scopes.schemas'
+import { toUpdateUserRequest, type UserFormValues } from '@/modules/admin/schemas/user.schemas'
 import { ErrorState } from '@/shared/feedback/error-state'
 import { LoadingSpinner } from '@/shared/feedback/loading-spinner'
+import { StatusBadge } from '@/shared/feedback/status-badge'
 import { setFormServerErrors } from '@/shared/forms/server-errors'
 import { useSubmitFeedback } from '@/shared/hooks/use-submit-feedback'
 import { ContentCard } from '@/shared/layout/content-card'
 import { DetailField } from '@/shared/layout/detail-field'
 import { PageHeader } from '@/shared/layout/page-header'
 import { normalizeApiError } from '@/shared/services/api-error'
+import { MASTER_DATA_STALE_TIME } from '@/shared/services/query.client'
+import { AsyncSelect, type AsyncSelectOption } from '@/shared/ui/async-select'
 import { Button } from '@/shared/ui/button'
 import { ConfirmDialog } from '@/shared/ui/confirm-dialog'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { toast } from '@/shared/ui/toast-manager'
-import { formatUuid } from '@/shared/utils/format'
+import { formatDateTime, formatUuid } from '@/shared/utils/format'
+
+/**
+ * Entity-specific guidance for the metadata edit only: the account's own
+ * version moved on, so re-reading THIS user is the recovery. Kept local to the
+ * page — the shared conflict wording and normalization table are untouched.
+ */
+const USER_METADATA_CONFLICT_GUIDANCE_AR =
+  'تغيّرت بيانات هذا المستخدم على الخادم. أعد تحميل تفاصيل المستخدم ثم أعد التعديل.'
 
 /**
  * The user's sole role-and-scope assignment (D-SRS-01).
@@ -64,6 +84,11 @@ function UserDetailPage() {
   const navigate = useNavigate()
   const { has } = usePermission()
   const canManage = has('admin.user.manage')
+  // Employee link/unlink is an organization write: the backend declares
+  // employees.manage (= organization.manage) at the employee's Site scope and
+  // re-checks it there. This is visibility only; it never replaces that check.
+  // Screen access itself remains governed by admin.user.view on the route.
+  const canManageOrganization = has('organization.manage')
   const canViewRoleCatalog = has('admin.role.view')
   const canSelectRoles = canManage && canViewRoleCatalog
 
@@ -71,21 +96,52 @@ function UserDetailPage() {
   const roleScopeQuery = useUserRoleScopeQuery(userId)
   const rolesQuery = useRolesQuery(canSelectRoles)
   const replaceMutation = useReplaceUserRoleScopeMutation()
+  const updateMutation = useUpdateUserMutation()
   const linkMutation = useLinkUserToEmployeeMutation()
   const unlinkMutation = useUnlinkUserFromEmployeeMutation()
   const submitFeedback = useSubmitFeedback()
 
+  const [editDialogOpen, setEditDialogOpen] = useState(false)
   const [linkDialogOpen, setLinkDialogOpen] = useState(false)
   const [selectedEmployeeId, setSelectedEmployeeId] = useState('')
+  // The resolved option is kept beside the id so the chosen employee stays
+  // readable even when a later search page no longer contains them.
+  const [selectedEmployeeOption, setSelectedEmployeeOption] =
+    useState<AsyncSelectOption<Employee> | null>(null)
   const [unlinkDialogOpen, setUnlinkDialogOpen] = useState(false)
 
   const linkedEmployeeId = userQuery.data?.employeeId ?? null
   const employeeQuery = useEmployeeQuery(linkedEmployeeId ?? undefined)
+  const employeeScope = useActiveScopeContext().activeScopeCacheKey
+  const queryClient = useQueryClient()
   // Active employees are the only valid link targets; the server enforces scope and LDR-04.
-  const employeesQuery = useEmployeesQuery({ page: 1, pageSize: 100, status: 'Active' })
-  const linkableEmployees = useMemo(
-    () => (employeesQuery.data?.items ?? []).filter((employee) => employee.status === 'Active'),
-    [employeesQuery.data],
+  // The picker searches server-side (AsyncSelect owns the debounce) instead of
+  // loading a fixed first page, so an employee beyond the first 100 rows is
+  // still linkable. `fetchQuery` under the organization module's own key keeps
+  // the results in the shared employees cache.
+  const loadEmployeeOptions = useCallback(
+    async (search: string): Promise<AsyncSelectOption<Employee>[]> => {
+      if (employeeScope === undefined) return []
+      const query: ListEmployeesQuery = {
+        page: 1,
+        pageSize: 20,
+        status: 'Active',
+        search: search.trim(),
+      }
+      const page = await queryClient.fetchQuery({
+        queryKey: organizationQueryKeys.employees(employeeScope, query),
+        queryFn: ({ signal }) => organizationService.listEmployees(query, { signal }),
+        staleTime: MASTER_DATA_STALE_TIME,
+      })
+      return page.items
+        .filter((employee) => employee.status === 'Active')
+        .map((employee) => ({
+          value: employee.id,
+          label: employee.fullName,
+          payload: employee,
+        }))
+    },
+    [employeeScope, queryClient],
   )
 
   // Rendering-only gate. The backend remains authoritative: it also requires the
@@ -183,6 +239,29 @@ function UserDetailPage() {
     }
   }
 
+  /**
+   * Metadata-only edit through the shared dialog. The version submitted is the
+   * one from the detail read the dialog was seeded from, so a concurrent profile
+   * change is refused as a 409 rather than silently overwritten. No status,
+   * username, password, role or scope is touched here, and a successful save
+   * stays on this page so the operator reviews the re-read account in place.
+   */
+  const submitEdit = async (values: UserFormValues) => {
+    const user = userQuery.data
+    if (user === undefined) return
+    await submitFeedback(
+      async () => {
+        await updateMutation.mutateAsync({
+          userId: user.id,
+          request: toUpdateUserRequest(values, user.rowVersion),
+        })
+        toast.success({ title: 'تم حفظ تعديلات المستخدم.' })
+        setEditDialogOpen(false)
+      },
+      { conflictGuidanceAr: USER_METADATA_CONFLICT_GUIDANCE_AR },
+    )
+  }
+
   const retryUserData = () => {
     void userQuery.refetch()
     void roleScopeQuery.refetch()
@@ -202,6 +281,7 @@ function UserDetailPage() {
       })
       setLinkDialogOpen(false)
       setSelectedEmployeeId('')
+      setSelectedEmployeeOption(null)
     } catch {
       // The shared feedback hook already rendered the Arabic error; leave the dialog open.
     }
@@ -226,10 +306,22 @@ function UserDetailPage() {
         title="تفاصيل المستخدم"
         subtitle="إدارة دور المستخدم ونطاقه ضمن نطاق العمل الحالي."
         toolbar={
-          <Button type="button" variant="outline" onClick={() => navigate(ROUTE_PATHS.adminUsers)}>
-            <IconArrowRight aria-hidden data-icon="inline-start" />
-            العودة إلى المستخدمين
-          </Button>
+          <div className="flex flex-wrap items-center gap-3">
+            {canManage ? (
+              <Button type="button" onClick={() => setEditDialogOpen(true)}>
+                <IconEdit aria-hidden data-icon="inline-start" />
+                تعديل
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => navigate(ROUTE_PATHS.adminUsers)}
+            >
+              <IconArrowRight aria-hidden data-icon="inline-start" />
+              العودة إلى المستخدمين
+            </Button>
+          </div>
         }
       />
 
@@ -264,13 +356,15 @@ function UserDetailPage() {
                 <span dir="ltr">{formatUuid(userQuery.data.id)}</span>
               </DetailField>
               <DetailField label="الحالة">
-                {userQuery.data.status === 'Active' ? 'نشط' : 'موقوف'}
+                <StatusBadge entity="user" status={userQuery.data.status} />
               </DetailField>
-              <DetailField label="آخر دخول" ltr>
-                {userQuery.data.lastLoginUtc ?? 'لم يسجّل دخولاً بعد'}
+              <DetailField label="آخر دخول" ltr={userQuery.data.lastLoginUtc != null}>
+                {userQuery.data.lastLoginUtc != null
+                  ? formatDateTime(userQuery.data.lastLoginUtc)
+                  : 'لم يسجّل الدخول بعد'}
               </DetailField>
               <DetailField label="تاريخ الإنشاء" ltr>
-                {userQuery.data.createdAtUtc}
+                {formatDateTime(userQuery.data.createdAtUtc)}
               </DetailField>
             </div>
           </ContentCard>
@@ -285,7 +379,7 @@ function UserDetailPage() {
                   ? 'لا يوجد موظف مرتبط'
                   : (userQuery.data.employeeName ?? formatUuid(linkedEmployeeId))}
               </DetailField>
-              {canManage ? (
+              {canManage && canManageOrganization ? (
                 linkedEmployeeId === null ? (
                   <Button type="button" onClick={() => setLinkDialogOpen(true)}>
                     ربط موظف
@@ -322,21 +416,27 @@ function UserDetailPage() {
               <DialogHeader>
                 <DialogTitle>ربط موظف بالحساب</DialogTitle>
               </DialogHeader>
-              <Select
-                value={selectedEmployeeId}
-                onValueChange={(value) => setSelectedEmployeeId(value ?? '')}
-              >
-                <SelectTrigger aria-label="اختر الموظف">
-                  <SelectValue placeholder="اختر الموظف" />
-                </SelectTrigger>
-                <SelectContent>
-                  {linkableEmployees.map((employee) => (
-                    <SelectItem key={employee.id} value={employee.id}>
-                      {employee.fullName}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <AsyncSelect<Employee>
+                value={selectedEmployeeId === '' ? null : selectedEmployeeId}
+                initialOption={selectedEmployeeOption}
+                onValueChange={(value, option) => {
+                  setSelectedEmployeeId(value ?? '')
+                  setSelectedEmployeeOption(option ?? null)
+                }}
+                loadOptions={loadEmployeeOptions}
+                placeholder="ابحث عن الموظف بالاسم"
+                emptyMessage="لا يوجد موظف مطابق"
+                errorMessage="تعذّر تحميل الموظفين"
+                loadingMessage="جارٍ تحميل الموظفين…"
+                retryErrorLabel="إعادة المحاولة"
+                maxResults={20}
+                inputProps={{ 'aria-label': 'اختر الموظف' }}
+              />
+              {selectedEmployeeOption !== null ? (
+                <p className="text-sm text-muted-foreground">
+                  الموظف المحدد: {selectedEmployeeOption.label}
+                </p>
+              ) : null}
               <DialogFooter>
                 <Button
                   type="button"
@@ -362,6 +462,15 @@ function UserDetailPage() {
             variant="destructive"
             busy={unlinkMutation.isPending}
             onConfirm={() => void confirmUnlink()}
+          />
+
+          <UserFormDialog
+            user={userQuery.data}
+            open={editDialogOpen}
+            isPending={updateMutation.isPending}
+            onOpenChange={setEditDialogOpen}
+            onSubmit={submitEdit}
+            roles={[]}
           />
         </div>
       )}

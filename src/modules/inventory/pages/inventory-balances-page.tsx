@@ -213,6 +213,7 @@ function InventoryBalancesPage() {
                 value={materialId ?? null}
                 onValueChange={handleMaterialChange}
                 loadOptions={materialSelector.loadOptions}
+                minQueryLength={0}
                 disabled={!materialSelector.scopeReady}
                 placeholder="تصفية حسب المادة..."
                 inputProps={{ 'aria-label': 'تصفية حسب المادة' }}

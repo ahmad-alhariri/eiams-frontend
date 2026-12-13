@@ -5,10 +5,8 @@ import { ActiveCountWarning } from '@/modules/inventory-count/components/active-
 import { CountQuantityWorkspace } from '@/modules/inventory-count/components/count-quantity-workspace'
 import { CountToAdjustmentLaunch } from '@/modules/inventory-count/components/count-to-adjustment-launch'
 import { CountVarianceReview } from '@/modules/inventory-count/components/count-variance-review'
-import {
-  CountMaterialName,
-  CountWarehouseName,
-} from '@/modules/inventory-count/components/count-name-fields'
+import { CountWarehouseName } from '@/modules/inventory-count/components/count-name-fields'
+import { useMaterialDomainQuery } from '@/modules/catalog/hooks/use-catalog-queries'
 import {
   useCancelCountMutation,
   useCloseCountMutation,
@@ -42,6 +40,23 @@ const FREEZE_POLICIES = Object.keys(
 ) as readonly CountFreezePolicy[]
 
 /**
+ * The scope's material-domain name, resolved through the catalog domain
+ * single-read (`GET /catalog/material-domains/{id}`) — a domain id is NOT a
+ * material id. The raw id is never rendered: a neutral Arabic fallback when
+ * the read fails.
+ */
+function CountMaterialDomainName({ materialDomainId }: { materialDomainId: string }) {
+  const query = useMaterialDomainQuery(materialDomainId)
+  if (query.data !== undefined) {
+    return <span>{query.data.name}</span>
+  }
+  if (query.isError) {
+    return <span className="text-muted-foreground">مجال المواد</span>
+  }
+  return <span className="text-muted-foreground">جارٍ تحميل اسم المجال...</span>
+}
+
+/**
  * Live count detail (IC-FE-1). Flat DTO fields only (`warehouseId`,
  * `materialDomainId`, `*AtUtc`, `freezePolicy`, `summary`, `settlement`) — no
  * nested `warehouse` object, no `createdBy`, no `notes`, no reference
@@ -69,11 +84,31 @@ export default function CountDetailPage() {
   const [cancelError, setCancelError] = useState<string | null>(null)
 
   // Freeze-policy draft (count.plan): reason required unless SoftFreeze.
-  const [freezePolicy, setFreezePolicy] = useState<CountFreezePolicy>(
-    count?.freezePolicy ?? 'SoftFreeze',
-  )
+  // The page renders before the count query resolves, so the server value is
+  // adopted on first data (and on any later server change) ONLY while the
+  // user has not edited the draft: once dirty, a background refetch never
+  // stomps the in-progress selection/reason — the save guard still compares
+  // against the freshest `count.freezePolicy` from the latest render.
+  const [freezePolicy, setFreezePolicy] = useState<CountFreezePolicy>('SoftFreeze')
   const [freezePolicyReason, setFreezePolicyReason] = useState('')
   const [freezeError, setFreezeError] = useState<string | null>(null)
+  const [freezeDraftDirty, setFreezeDraftDirty] = useState(false)
+  const [freezeSyncedCountId, setFreezeSyncedCountId] = useState<string | null>(null)
+  const [freezeSyncedPolicy, setFreezeSyncedPolicy] = useState<CountFreezePolicy | null>(null)
+
+  if (count !== undefined) {
+    const isDifferentCount = freezeSyncedCountId !== count.id
+    if (isDifferentCount || (!freezeDraftDirty && freezeSyncedPolicy !== count.freezePolicy)) {
+      setFreezeSyncedCountId(count.id)
+      setFreezeSyncedPolicy(count.freezePolicy)
+      setFreezePolicy(count.freezePolicy)
+      if (isDifferentCount) {
+        setFreezeDraftDirty(false)
+        setFreezePolicyReason('')
+        setFreezeError(null)
+      }
+    }
+  }
 
   if (countQuery.isLoading) {
     return <LoadingSpinner label="جارٍ تحميل جلسة الجرد..." />
@@ -175,6 +210,7 @@ export default function CountDetailPage() {
       {
         onSuccess: () => {
           setFreezePolicyReason('')
+          setFreezeDraftDirty(false)
           setFreezeError(null)
         },
       },
@@ -216,7 +252,7 @@ export default function CountDetailPage() {
               <div className="flex flex-col gap-1">
                 <span>{INVENTORY_COUNT_SCOPE_LABELS_AR[count.scopeType]}</span>
                 {count.scopeType === 'MaterialDomain' && count.materialDomainId !== null ? (
-                  <CountMaterialName materialId={count.materialDomainId} />
+                  <CountMaterialDomainName materialDomainId={count.materialDomainId} />
                 ) : null}
                 {count.scopeType === 'SelectedMaterials' ? (
                   <span className="text-muted-foreground">مواد محددة (انظر البنود)</span>
@@ -264,9 +300,10 @@ export default function CountDetailPage() {
                       </label>
                       <Select
                         value={freezePolicy}
-                        onValueChange={(value) =>
+                        onValueChange={(value) => {
                           setFreezePolicy((value ?? 'SoftFreeze') as CountFreezePolicy)
-                        }
+                          setFreezeDraftDirty(true)
+                        }}
                       >
                         <SelectTrigger id="count-freeze-policy" className="w-64">
                           <SelectValue />
@@ -287,7 +324,10 @@ export default function CountDetailPage() {
                       <Textarea
                         id="count-freeze-reason"
                         value={freezePolicyReason}
-                        onChange={(event) => setFreezePolicyReason(event.target.value)}
+                        onChange={(event) => {
+                          setFreezePolicyReason(event.target.value)
+                          setFreezeDraftDirty(true)
+                        }}
                         placeholder="سبب سياسة التجميد"
                         className="w-80"
                       />

@@ -7,6 +7,7 @@ import { useUpdatePaperReferenceMutation } from '@/shared/documents/use-document
 import type { WarehouseDocumentDetails } from '@/shared/documents/types/document-wire.types'
 import { normalizeApiError } from '@/shared/services/api-error'
 import { isConcurrencyConflict } from '@/shared/services/mutation-safety'
+import { toLatinDigits } from '@/shared/utils/arabic-numbers'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { useDocumentLifecyclePermissions } from './use-document-permissions'
@@ -131,6 +132,7 @@ export function DraftPaperReferenceEditor({
                     disabled={mutation.isPending}
                     maxLength={PAPER_DOCUMENT_NUMBER_MAX_LENGTH}
                     placeholder="مثال: 2024/000123"
+                    onChange={(event) => field.onChange(toLatinDigits(event.target.value))}
                   />
                 </FormControl>
                 <FormMessage />
@@ -152,7 +154,9 @@ export function DraftPaperReferenceEditor({
                     placeholder="مثال: 2026"
                     value={field.value === undefined ? '' : String(field.value)}
                     onChange={(event) => {
-                      const digits = event.target.value.replace(/\D/g, '').slice(0, 4)
+                      const digits = toLatinDigits(event.target.value)
+                        .replace(/\D/g, '')
+                        .slice(0, 4)
                       field.onChange(digits === '' ? undefined : Number(digits))
                     }}
                   />

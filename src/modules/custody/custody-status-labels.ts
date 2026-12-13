@@ -1,4 +1,19 @@
+import { MATERIAL_KIND_LABELS } from '@/shared/catalog/material-kind-labels'
+import { isMaterialKind } from '@/shared/catalog/material-kind-policy'
 import type { CustodyStatus, CustodySubjectType } from '@/modules/custody/types/custody.types'
+
+/** Arabic fallback for a material kind the label map has never heard of. */
+export const UNKNOWN_MATERIAL_KIND_LABEL_AR = 'تصنيف غير معروف'
+
+/**
+ * The Arabic label for a custody row's material kind. An unmapped value
+ * falls back to an Arabic word — the raw wire enum is never rendered.
+ */
+export function custodyMaterialKindLabelAr(materialKind: string | null | undefined): string {
+  return isMaterialKind(materialKind)
+    ? MATERIAL_KIND_LABELS[materialKind]
+    : UNKNOWN_MATERIAL_KIND_LABEL_AR
+}
 
 /**
  * Arabic labels for the custody `status` string, which is SUBJECT-DEPENDENT:

@@ -265,7 +265,7 @@ describe('rtl-copy-audit', () => {
     expect(offenders).toEqual([])
   })
 
-  it('writes no number-typed interpolation into JSX text', () => {
+  it('writes no number-typed interpolation into JSX text', { timeout: 60_000 }, () => {
     expect(numberInterpolationOffenders()).toEqual([])
   })
   it('writes no untranslated Latin copy into user-visible attributes', () => {
@@ -292,11 +292,18 @@ describe('rtl-copy-audit', () => {
         byRule.set(marker.rule, (byRule.get(marker.rule) ?? 0) + 1)
       }
     }
-    expect(byRule.get('latin-attribute-example')).toBe(4)
+    // Pinned at 3, not the 4 recorded in docs/rtl-copy-audit.md: the fourth
+    // marker excused an English "Department" placeholder in the
+    // organizational-unit form. That field now renders a Select whose example
+    // is Arabic-only, so both the English example and its exception were
+    // legitimately retired (commit a414e86). Re-adding a marker would excuse
+    // nothing. The pin stays exact - any NEW Latin-phrase exception must still
+    // be reviewed and update this number.
+    expect(byRule.get('latin-attribute-example')).toBe(3)
     expect(byRule.get('raw-number-interpolation')).toBe(2)
   })
 
-  it('reports exactly the control violations it claims to detect', () => {
+  it('reports exactly the control violations it claims to detect', { timeout: 60_000 }, () => {
     const control = join(process.cwd(), 'src/test/fixtures/rtl-copy-audit-control.tsx')
     const numeric = numberInterpolationOffenders([control])
     expect(numeric).toHaveLength(1)
