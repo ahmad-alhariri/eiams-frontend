@@ -90,9 +90,7 @@ describe('atomic transfer propagation', () => {
     // The transfer petal carries the destination as an id only; the page
     // resolves it through the warehouse read and deliberately never renders
     // the raw UUID. Assert the resolved name instead.
-    expect(
-      await screen.findByText(scenario.warehouses.destination.name),
-    ).toBeInTheDocument()
+    expect(await screen.findByText(scenario.warehouses.destination.name)).toBeInTheDocument()
     expect(screen.getByText('تغذية فرع حمص بالورق')).toBeInTheDocument()
     expect(screen.getByText('سند-نقل-موقّع.pdf')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /ترحيل|عكس|رفض/ })).not.toBeInTheDocument()
@@ -390,9 +388,7 @@ function registerScenarioHandlers(
       // property, which `apiJson`'s shape heuristic misclassifies as a
       // ProblemDetails error body (see envelope.ts) — the page then correctly
       // fell back to "مستودع غير معروف" and the resolved name never appeared.
-      return warehouse === undefined
-        ? new HttpResponse(null, { status: 404 })
-        : okJson(warehouse)
+      return warehouse === undefined ? new HttpResponse(null, { status: 404 }) : okJson(warehouse)
     }),
     http.get(`${environment.apiBaseUrl}/inventory/movements`, ({ request }) => {
       movementListQueries.push(Object.fromEntries(new URL(request.url).searchParams))

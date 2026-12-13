@@ -185,10 +185,7 @@ describe('AssetDetailPage', () => {
 
     const timelineHolder = await screen.findByText(/الحائز: وحدة تنظيمية/)
     expect(timelineHolder).toBeInTheDocument()
-    expect(timelineHolder).toHaveAttribute(
-      'title',
-      '55555555-5555-4555-8555-555555555555',
-    )
+    expect(timelineHolder).toHaveAttribute('title', '55555555-5555-4555-8555-555555555555')
     expect(timelineHolder.textContent).toContain('55555555…')
     expect(document.body.textContent).not.toContain('55555555-5555-4555-8555-555555555555')
     expect(document.body.textContent).not.toContain('OrganizationalUnit:')

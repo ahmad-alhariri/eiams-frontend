@@ -210,7 +210,9 @@ describe('AsyncSelect', () => {
     // Assert synchronously: fireEvent flushes the retry's render/effects, and
     // findBy* would poll on timers that vi.useFakeTimers has frozen.
     const stripWordJoiner = (text: string) => text.replaceAll('\u2060', '')
-    expect(screen.getByText('جارٍ تحميل الموظفين…', { normalizer: stripWordJoiner })).toBeInTheDocument()
+    expect(
+      screen.getByText('جارٍ تحميل الموظفين…', { normalizer: stripWordJoiner }),
+    ).toBeInTheDocument()
     expect(loadOptions).toHaveBeenLastCalledWith('مستودع')
 
     await act(async () => {

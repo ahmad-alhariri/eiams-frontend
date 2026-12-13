@@ -80,14 +80,12 @@ export function WarehouseMaterialSettingsOverview({
         settingColumnHelper.accessor('minQuantity', {
           id: 'minQuantity',
           header: 'الحد الأدنى',
-          cell: ({ getValue }) =>
-            formatNumber(getValue(), { maxFractionDigits: 3 }),
+          cell: ({ getValue }) => formatNumber(getValue(), { maxFractionDigits: 3 }),
         }),
         settingColumnHelper.accessor('maxQuantity', {
           id: 'maxQuantity',
           header: 'الحد الأعلى',
-          cell: ({ getValue }) =>
-            formatNumber(getValue(), { maxFractionDigits: 3 }),
+          cell: ({ getValue }) => formatNumber(getValue(), { maxFractionDigits: 3 }),
         }),
         settingColumnHelper.accessor('status', {
           header: 'الحالة',

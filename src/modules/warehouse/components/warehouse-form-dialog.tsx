@@ -64,10 +64,7 @@ export function WarehouseFormDialog({
   })
   // One-based on both reads: org.service clamps a page below 1, and 1 is the
   // honest value the contract's `[Range(1, …)]` Page validator accepts.
-  const sitesQuery = useSitesQuery(
-    { page: 1, pageSize: MAX_WIRE_PAGE_SIZE },
-    { enabled: open },
-  )
+  const sitesQuery = useSitesQuery({ page: 1, pageSize: MAX_WIRE_PAGE_SIZE }, { enabled: open })
   const organizationalUnitsQuery = useOrganizationalUnitsQuery(
     { page: 1, pageSize: MAX_WIRE_PAGE_SIZE },
     { enabled: open },

@@ -87,9 +87,7 @@ describe('TransferDocumentDetailPage', () => {
 
     renderPage()
 
-    await waitFor(() =>
-      expect(screen.getByText(DESTINATION_WAREHOUSE_NAME)).toBeInTheDocument(),
-    )
+    await waitFor(() => expect(screen.getByText(DESTINATION_WAREHOUSE_NAME)).toBeInTheDocument())
     expect(screen.getByText('مستودع الوجهة')).toBeInTheDocument()
     expect(screen.getByText(TRANSFER_REASON)).toBeInTheDocument()
     expect(screen.queryByText(DESTINATION_WAREHOUSE_ID)).not.toBeInTheDocument()
@@ -115,9 +113,7 @@ describe('TransferDocumentDetailPage', () => {
     expect(await screen.findByText('جارٍ التحميل...')).toBeInTheDocument()
     expect(document.body.textContent).not.toContain(DESTINATION_WAREHOUSE_ID)
 
-    await waitFor(() =>
-      expect(screen.getByText(DESTINATION_WAREHOUSE_NAME)).toBeInTheDocument(),
-    )
+    await waitFor(() => expect(screen.getByText(DESTINATION_WAREHOUSE_NAME)).toBeInTheDocument())
     expect(screen.queryByText('جارٍ التحميل...')).not.toBeInTheDocument()
   })
 

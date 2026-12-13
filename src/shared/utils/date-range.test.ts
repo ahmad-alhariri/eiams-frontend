@@ -60,9 +60,7 @@ describe('localDateRangeError', () => {
   it('accepts a span whose effective bounds fit the maximum and rejects one day more', () => {
     // 2026 is not a leap year: Jan 1 → next Jan 1 spans 365 days, so the
     // effective end-of-day bound still fits inside 366 days; Jan 2 does not.
-    expect(
-      localDateRangeError({ from, to: new Date(2027, 0, 1) }, LABELS),
-    ).toBeNull()
+    expect(localDateRangeError({ from, to: new Date(2027, 0, 1) }, LABELS)).toBeNull()
     expect(localDateRangeError({ from, to: new Date(2027, 0, 2) }, LABELS)).toEqual({
       field: 'to',
       messageAr: `نطاق «من تاريخ الإنشاء» و«إلى تاريخ الإنشاء» لا يتجاوز ${MAX_DATE_RANGE_DAYS} يومًا.`,

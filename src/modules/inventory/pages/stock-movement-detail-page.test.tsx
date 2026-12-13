@@ -128,9 +128,10 @@ describe('StockMovementDetailPage', () => {
 
     render(<StockMovementDetailPage />, { wrapper: PageWrapper })
 
-    expect(
-      await screen.findByRole('link', { name: 'عرض المستند' }),
-    ).toHaveAttribute('href', `/documents/receiving/${movement.documentId}`)
+    expect(await screen.findByRole('link', { name: 'عرض المستند' })).toHaveAttribute(
+      'href',
+      `/documents/receiving/${movement.documentId}`,
+    )
   })
 
   it('shows neutral 404 copy without a retry and returns to the movement ledger', async () => {

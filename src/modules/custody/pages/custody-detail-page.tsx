@@ -89,11 +89,7 @@ export default function CustodyDetailPage() {
           title={custodyErrorTitle}
           description={custodyErrorDescription}
           action={
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => void rowQuery.refetch()}
-            >
+            <Button type="button" variant="outline" onClick={() => void rowQuery.refetch()}>
               إعادة المحاولة
             </Button>
           }

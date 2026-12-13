@@ -48,8 +48,7 @@ export function toSessionUserInitials(user: SessionUser): string {
       // two letters remain after it (part longer than 3 characters), so a
       // degenerate part that IS `ال`, or any shorter part, keeps its first
       // character instead of becoming empty.
-      const stem =
-        index === 1 && part.length > 3 && part.startsWith('ال') ? part.slice(2) : part
+      const stem = index === 1 && part.length > 3 && part.startsWith('ال') ? part.slice(2) : part
       return stem.charAt(0)
     })
     .join('')

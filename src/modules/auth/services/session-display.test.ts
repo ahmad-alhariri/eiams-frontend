@@ -30,13 +30,13 @@ describe('toSessionUserInitials', () => {
   })
 
   it('takes only two parts, and never strips the article from the first part', () => {
-    expect(
-      toSessionUserInitials(sessionUser({ firstName: 'محمد', lastName: 'بن سالم' })),
-    ).toBe('مب')
+    expect(toSessionUserInitials(sessionUser({ firstName: 'محمد', lastName: 'بن سالم' }))).toBe(
+      'مب',
+    )
     // First part keeps its leading ا; only the second part is article-aware.
-    expect(
-      toSessionUserInitials(sessionUser({ firstName: 'الحارثي', lastName: 'محمد' })),
-    ).toBe('ام')
+    expect(toSessionUserInitials(sessionUser({ firstName: 'الحارثي', lastName: 'محمد' }))).toBe(
+      'ام',
+    )
   })
 
   it('leaves a degenerate article-only second part untouched', () => {
@@ -45,9 +45,9 @@ describe('toSessionUserInitials', () => {
   })
 
   it('leaves Latin names unchanged', () => {
-    expect(
-      toSessionUserInitials(sessionUser({ firstName: 'Ahmed', lastName: 'Al-Hariri' })),
-    ).toBe('AA')
+    expect(toSessionUserInitials(sessionUser({ firstName: 'Ahmed', lastName: 'Al-Hariri' }))).toBe(
+      'AA',
+    )
     expect(toSessionUserInitials(sessionUser({ firstName: 'Ahmed', lastName: '' }))).toBe('A')
   })
 

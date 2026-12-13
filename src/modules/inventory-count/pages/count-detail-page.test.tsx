@@ -195,14 +195,15 @@ describe('CountDetailPage (live count detail contract)', () => {
         return okJson({ ...countDetail(1, 'Planned'), freezePolicy: 'HardFreeze' })
       }),
       ...countNameHandlers({
-        warehouses: { [WAREHOUSE_ID]: '\u0627\u0644\u0645\u0633\u062A\u0648\u062F\u0639 \u0627\u0644\u0645\u0631\u0643\u0632\u064A' },
+        warehouses: {
+          [WAREHOUSE_ID]:
+            '\u0627\u0644\u0645\u0633\u062A\u0648\u062F\u0639 \u0627\u0644\u0645\u0631\u0643\u0632\u064A',
+        },
       }),
     )
     renderPage()
 
-    await waitFor(() =>
-      expect(freezePolicyTrigger()).toHaveTextContent(HARD_FREEZE_LABEL),
-    )
+    await waitFor(() => expect(freezePolicyTrigger()).toHaveTextContent(HARD_FREEZE_LABEL))
   }, 20000)
 
   it('keeps the dirty freeze-policy draft when a refetch changes the server policy', async () => {
@@ -213,7 +214,10 @@ describe('CountDetailPage (live count detail contract)', () => {
         okJson({ ...countDetail(serverRowVersion, 'Planned'), freezePolicy: serverPolicy }),
       ),
       ...countNameHandlers({
-        warehouses: { [WAREHOUSE_ID]: '\u0627\u0644\u0645\u0633\u062A\u0648\u062F\u0639 \u0627\u0644\u0645\u0631\u0643\u0632\u064A' },
+        warehouses: {
+          [WAREHOUSE_ID]:
+            '\u0627\u0644\u0645\u0633\u062A\u0648\u062F\u0639 \u0627\u0644\u0645\u0631\u0643\u0632\u064A',
+        },
       }),
     )
     const user = userEvent.setup()
@@ -221,10 +225,7 @@ describe('CountDetailPage (live count detail contract)', () => {
 
     await screen.findByRole('heading', { level: 1 })
     await pickFreezePolicy(user, HARD_FREEZE_LABEL)
-    await user.type(
-      screen.getByPlaceholderText('سبب سياسة التجميد'),
-      'سبب التجمد الصارم',
-    )
+    await user.type(screen.getByPlaceholderText('سبب سياسة التجميد'), 'سبب التجمد الصارم')
     expect(freezePolicyTrigger()).toHaveTextContent(HARD_FREEZE_LABEL)
 
     // Another user changes the server policy; the refetch must not stomp the draft.
@@ -259,7 +260,10 @@ describe('CountDetailPage (live count detail contract)', () => {
         },
       ),
       ...countNameHandlers({
-        warehouses: { [WAREHOUSE_ID]: '\u0627\u0644\u0645\u0633\u062A\u0648\u062F\u0639 \u0627\u0644\u0645\u0631\u0643\u0632\u064A' },
+        warehouses: {
+          [WAREHOUSE_ID]:
+            '\u0627\u0644\u0645\u0633\u062A\u0648\u062F\u0639 \u0627\u0644\u0645\u0631\u0643\u0632\u064A',
+        },
       }),
     )
     const user = userEvent.setup()
@@ -278,19 +282,13 @@ describe('CountDetailPage (live count detail contract)', () => {
     })
 
     // Reason cleared, and the control shows the policy the server now reports.
-    await waitFor(() =>
-      expect(screen.getByPlaceholderText('سبب سياسة التجميد')).toHaveValue(''),
-    )
-    await waitFor(() =>
-      expect(freezePolicyTrigger()).toHaveTextContent(HARD_FREEZE_LABEL),
-    )
+    await waitFor(() => expect(screen.getByPlaceholderText('سبب سياسة التجميد')).toHaveValue(''))
+    await waitFor(() => expect(freezePolicyTrigger()).toHaveTextContent(HARD_FREEZE_LABEL))
 
     // Dirty was cleared by the save: a later server change flows into the control.
     serverPolicy = 'NoFreeze'
     serverRowVersion = 3
     await refetchCount(queryClient)
-    await waitFor(() =>
-      expect(freezePolicyTrigger()).toHaveTextContent(NO_FREEZE_LABEL),
-    )
+    await waitFor(() => expect(freezePolicyTrigger()).toHaveTextContent(NO_FREEZE_LABEL))
   }, 30000)
 })
