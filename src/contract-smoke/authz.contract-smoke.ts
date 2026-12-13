@@ -6,11 +6,19 @@
  * one per user, cached by `createFileSession` and reused by every test below.
  *
  * Established wire facts asserted EXACTLY here (see `docs/contract-smoke.md`):
- * - Keeper CAN create a draft (`document.create`) but `document.post` is denied
- *   with a deliberate 404 `WAREHOUSE_DOCUMENTS_NOT_FOUND`, NOT 403: the backend
- *   answers 404 for both "no such document" and "not authorized" so a document
- *   id is never leaked across warehouse scope
- *   (`eiams-backend/src/Web.Api/Controllers/WarehouseDocuments/PostDocumentController.cs:19-26`).
+ * - Keeper CAN create a draft (`document.create`) but lacks the global
+ *   `document.post` permission, so posting is denied with 403
+ *   `WAREHOUSE_DOCUMENTS_FORBIDDEN` BEFORE any document lookup — deliberate
+ *   backend contract change P1-01 in backend PR #26 (`34a78d4`):
+ *   `PostDocumentCommandHandler.cs:26-30` returns Forbidden when
+ *   `HasPermissionAsync(document.post)` is false, and the backend's own
+ *   `DocumentAuthorizationConcealmentTests.cs:109-134`
+ *   (`KeeperPostingOwnWarehouseDocument_Should_Return403_...`) asserts exactly
+ *   that (403, incl. for a missing id). The 404 concealment
+ *   (`WAREHOUSE_DOCUMENTS_NOT_FOUND`) now applies only when the caller HOLDS
+ *   `document.post` but cannot access the document's warehouse — handler
+ *   lines 47-51, backend test lines 136-179. Neither backend `4bdc58d` nor
+ *   `f478956` changed this path.
  * - Auditor (read-everything) has no admin permissions: `GET /admin/users`
  *   -> 403 `AUTHORIZATION_FORBIDDEN`.
  * - Admin (SYSTEM_ADMIN, no `asset.view`): `GET /assets`
@@ -35,7 +43,7 @@ const WAREHOUSE_ID = '373ba70c-aa2c-466d-b9b5-a9df47abf8da'
 const fileSession = createFileSession()
 
 describe('contract-smoke: authorization denials (4 roles, one login each)', () => {
-  it('keeper document.post on a real draft -> exact 404 WAREHOUSE_DOCUMENTS_NOT_FOUND (deliberate anti-scope-leak)', async () => {
+  it('keeper document.post on a real draft -> exact 403 WAREHOUSE_DOCUMENTS_FORBIDDEN (no global document.post; P1-01 before lookup)', async () => {
     await fileSession.login('keeper')
     const documentId = await documentService.createDocument({
       warehouseId: WAREHOUSE_ID,
@@ -50,8 +58,8 @@ describe('contract-smoke: authorization denials (4 roles, one login each)', () =
     await expectWireFailure(
       'keeper document.post denial',
       () => documentService.postDocument(documentId, draft.rowVersion, createIdempotentRequest()),
-      404,
-      'WAREHOUSE_DOCUMENTS_NOT_FOUND',
+      403,
+      'WAREHOUSE_DOCUMENTS_FORBIDDEN',
     )
   })
 

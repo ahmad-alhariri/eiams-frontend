@@ -123,9 +123,19 @@ describe('contract-smoke: auth service + refresh contract', () => {
   })
 
   it('401 then the REAL refresh-retry -> session restored without a second login', async () => {
-    await fileSession.login(KEEPER)
-    sessionAdapter.clearAccessToken()
-    // No Authorization header now: apiClient must 401, refresh via the cookie
+    const tokens = await fileSession.login(KEEPER)
+    // Simulate an expired access token: a credential is still HELD (so the
+    // interceptor's hasAccessToken guard in `api.client.ts` — added in
+    // 138f929 so anonymous calls do not hammer `/auth/refresh` — correctly
+    // allows the refresh-retry), but the backend rejects it with 401.
+    // Clearing the token instead models "anonymous", which that guard
+    // deliberately lets surface as a bare 401; reload-restore is a separate
+    // path (`session-lifecycle.ts` hydrate() calls refreshSession()).
+    sessionAdapter.installTokenResponse({
+      ...tokens,
+      accessToken: 'eiams-contract-expired-access-token',
+    })
+    // apiClient must 401 on the bogus token, refresh via the cookie
     // through the app's own interceptor, and retry — all inside getSession().
     const session = await authService.getSession()
     expect(session.role.name).toBe('WH_KEEPER')
