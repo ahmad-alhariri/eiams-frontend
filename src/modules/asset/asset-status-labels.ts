@@ -3,11 +3,12 @@ import type { AssetCurrentStatus } from '@/modules/asset/types/asset.types'
 /**
  * Arabic labels for the LIVE asset statuses (list filter + badges).
  *
- * The live API serves FIVE states (`Domain.Common.AssetCurrentStatus`):
- * `InStock`, `Issued`, `InCustody`, `Disposed` and `Unknown`. The fifth one is
- * the server's own "the asset is in a state I cannot classify" answer, so it
- * is labelled like any other state instead of being left to a generic
- * fallback.
+ * The live API serves six states (`Domain.Common.AssetCurrentStatus`):
+ * `InStock`, `Issued`, `InCustody`, `Disposed`, `Unknown` and `Cancelled`.
+ * `Unknown` is the server's fallback for an unclassified state, so it is
+ * labelled like any other state instead of being left to a generic
+ * fallback. Cancelled is visible in the authorized registry/history only;
+ * reports and active selectors exclude it.
  */
 export const ASSET_STATUS_LABELS_AR = {
   InStock: 'في المخزن',
@@ -15,12 +16,13 @@ export const ASSET_STATUS_LABELS_AR = {
   InCustody: 'قيد العهدة',
   Disposed: 'مستبعد',
   Unknown: 'غير معروف',
+  Cancelled: 'ملغى التسجيل',
 } as const satisfies Record<AssetCurrentStatus, string>
 
 export const ASSET_STATUSES = Object.keys(ASSET_STATUS_LABELS_AR) as AssetCurrentStatus[]
 
-/** The four SETTLED states — the live enum without its `Unknown` fallback. */
-type SettledAssetStatus = Exclude<AssetCurrentStatus, 'Unknown'>
+/** The reportable active states; excludes both the fallback and cancelled registrations. */
+type SettledAssetStatus = Exclude<AssetCurrentStatus, 'Unknown' | 'Cancelled'>
 
 /**
  * The reports module still imports the snapshot-era names for the same
@@ -31,5 +33,5 @@ export const ASSET_DERIVED_STATUS_LABELS_AR: Readonly<Record<SettledAssetStatus,
   ASSET_STATUS_LABELS_AR
 
 export const ASSET_DERIVED_STATUSES: readonly SettledAssetStatus[] = ASSET_STATUSES.filter(
-  (status): status is SettledAssetStatus => status !== 'Unknown',
+  (status): status is SettledAssetStatus => status !== 'Unknown' && status !== 'Cancelled',
 )

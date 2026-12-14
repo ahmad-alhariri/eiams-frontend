@@ -21,12 +21,19 @@
 import type { CustodyKind } from '@/modules/custody/types/custody.types'
 import type { CounterpartType } from '@/modules/organization/types/counterpart-lookup.types'
 
-/** Live `Domain.Common.AssetCurrentStatus` — the five served states. */
-export type AssetCurrentStatus = 'InStock' | 'Issued' | 'InCustody' | 'Disposed' | 'Unknown'
+/** Live `Domain.Common.AssetCurrentStatus` — the served operational and audit states. */
+export type AssetCurrentStatus =
+  'InStock' | 'Issued' | 'InCustody' | 'Disposed' | 'Unknown' | 'Cancelled'
 
 /** Live `Domain.Common.AssetMovementType` — the immutable movement vocabulary. */
 export type AssetMovementType =
-  'Received' | 'Transferred' | 'Issued' | 'Returned' | 'Disposed' | 'OpeningRegistered'
+  | 'Received'
+  | 'Transferred'
+  | 'Issued'
+  | 'Returned'
+  | 'Disposed'
+  | 'OpeningRegistered'
+  | 'RegistrationReversed'
 
 /**
  * `GET /assets` row (`AssetResponse`).

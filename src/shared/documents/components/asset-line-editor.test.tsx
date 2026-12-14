@@ -268,6 +268,7 @@ describe('AssetLineEditor', () => {
     await user.type(firstAssetNumber!, 'A-1001')
     await waitFor(() => expect(linesValue()[0]?.assetInputs[0]?.assetNumber).toBe('A-1001'))
     expect(screen.getByText('الحروف: ٦/١٠٠')).toBeInTheDocument()
+    expect(screen.getAllByText(/رقم الأصل الداخلي فريد ولا يُعاد استخدامه/)).toHaveLength(2)
 
     const firstSerial = screen.getAllByLabelText('الرقم التسلسلي (اختياري)')[0]
     await user.type(firstSerial!, 'SN-1001')

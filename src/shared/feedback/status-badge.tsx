@@ -3,7 +3,7 @@ import { IconCheck, type Icon } from '@tabler/icons-react'
 import { Badge, type BadgeProps } from '@/shared/ui/badge'
 
 type DocumentStatusValue = 'Draft' | 'Submitted' | 'Posted' | 'Reversed' | 'Cancelled' | 'Rejected'
-type AssetStatusValue = 'InStock' | 'Issued' | 'InCustody' | 'Disposed'
+type AssetStatusValue = 'InStock' | 'Issued' | 'InCustody' | 'Disposed' | 'Cancelled'
 type CustodyStatusValue = 'Active' | 'Closed'
 /**
  * The count lifecycle, INCLUDING `Aborted`: the LIVE backend serves it
@@ -71,6 +71,7 @@ const STATUS_REGISTRY: Record<StatusEntity, Record<string, StatusMeta>> = {
     Issued: { label: 'مصروف', variant: 'default' },
     InCustody: { label: 'قيد العهدة', variant: 'success' },
     Disposed: { label: 'مستبعد', variant: 'destructive' },
+    Cancelled: { label: 'ملغى التسجيل', variant: 'destructive' },
   } satisfies Record<AssetStatusValue, StatusMeta>,
   custody: {
     Active: { label: 'نشطة', variant: 'success' },
