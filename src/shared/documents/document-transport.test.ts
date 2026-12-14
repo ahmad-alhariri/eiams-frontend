@@ -161,7 +161,7 @@ describe('document transport', () => {
     await expect(service.getDocumentPolicy(DOCUMENT_ID)).resolves.toEqual(policy)
   })
 
-  it('creates an empty document on the create route and answers only its id', async () => {
+  it('creates an empty document on the create route, keyed with a fresh key per call, and answers only its id', async () => {
     const service = setupService()
     const createRequest = { documentType: 'Receiving' as const, warehouseId: WAREHOUSE_ID }
     const received: Array<{ body: unknown; idempotencyKey: string | null }> = []
@@ -178,7 +178,15 @@ describe('document transport', () => {
     )
 
     await expect(service.createDocument(createRequest)).resolves.toEqual(DOCUMENT_ID)
-    expect(received).toEqual([{ body: createRequest, idempotencyKey: null }])
+    await expect(service.createDocument(createRequest)).resolves.toEqual(DOCUMENT_ID)
+
+    const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
+    expect(received).toHaveLength(2)
+    expect(received[0]?.body).toEqual(createRequest)
+    expect(received[1]?.body).toEqual(createRequest)
+    expect(received[0]?.idempotencyKey).toMatch(uuidPattern)
+    expect(received[1]?.idempotencyKey).toMatch(uuidPattern)
+    expect(received[1]?.idempotencyKey).not.toEqual(received[0]?.idempotencyKey)
   })
 
   it('saves a draft with its lines through complete-draft, keyed and answering the detail read', async () => {
