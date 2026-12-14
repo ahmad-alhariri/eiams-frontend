@@ -2,7 +2,12 @@
 import type { ApiTransport } from '@/shared/api/api-transport'
 import { apiTransport } from '@/shared/api/transport'
 import { toWireOneBasedPaginationParams } from '@/shared/api/pagination'
-import { IDEMPOTENCY_KEY_HEADER, type IdempotentRequest } from '@/shared/services/mutation-safety'
+import {
+  createIdempotencyKey,
+  IDEMPOTENCY_KEY_HEADER,
+  withIdempotencyKey,
+  type IdempotentRequest,
+} from '@/shared/services/mutation-safety'
 import type {
   CompleteDraftRequest,
   CreateDocumentRequest,
@@ -167,10 +172,12 @@ export function createDocumentService(transport: ApiTransport): DocumentService 
       })
     },
     async createDocument(request) {
+      const idempotentRequest = withIdempotencyKey(createIdempotencyKey())
       const created = await transport.request<ResourceIdResponse>({
         path: DOCUMENTS_PATH,
         method: 'POST',
         body: request,
+        headers: { [IDEMPOTENCY_KEY_HEADER]: idempotentRequest.idempotencyKey },
       })
       return created.id
     },
