@@ -18,9 +18,17 @@ import { server } from '@/test/msw/server'
 const activeScope = vi.hoisted(() => ({
   key: { kind: 'enterprise' as const } as { kind: 'enterprise' } | undefined,
 }))
+const permissionCodes = vi.hoisted(() => new Set<string>())
 
 vi.mock('@/modules/auth/hooks/use-active-scope-context', () => ({
   useActiveScopeContext: () => ({ activeScopeCacheKey: activeScope.key }),
+}))
+vi.mock('@/modules/auth/hooks/use-permission', () => ({
+  usePermission: () => ({
+    has: (code: string) => permissionCodes.has(code),
+    hasAll: (codes: readonly string[]) => codes.every((code) => permissionCodes.has(code)),
+    hasAny: (codes: readonly string[]) => codes.some((code) => permissionCodes.has(code)),
+  }),
 }))
 
 import InventoryBalancesPage from './inventory-balances-page'
@@ -43,6 +51,7 @@ function createWrapper(options: { retry?: false } = {}) {
 
 afterEach(() => {
   activeScope.key = { kind: 'enterprise' }
+  permissionCodes.clear()
 })
 
 describe('InventoryBalancesPage', () => {
@@ -113,6 +122,22 @@ describe('InventoryBalancesPage', () => {
     expect(screen.getByRole('link', { name: 'سجل العهد' })).toHaveAttribute(
       'href',
       '/custody/register',
+    )
+  })
+
+  it('shows the reconciliation navigation link only with the verify permission', async () => {
+    server.use(
+      http.get(`${API_BASE_URL}/inventory/balances`, () => okPageJson([createInventoryBalance()])),
+    )
+    const { rerender } = render(<InventoryBalancesPage />, { wrapper: createWrapper() })
+    await screen.findByText('المستودع المركزي')
+    expect(screen.queryByRole('link', { name: 'مطابقة الأرصدة' })).not.toBeInTheDocument()
+
+    permissionCodes.add('inventory.balance.verify')
+    rerender(<InventoryBalancesPage />)
+    expect(await screen.findByRole('link', { name: 'مطابقة الأرصدة' })).toHaveAttribute(
+      'href',
+      '/inventory/balances/reconciliation',
     )
   })
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { isPermissionCode } from '@/config/permissions'
+import { hasRoutePermission } from '@/modules/auth/hooks/use-permission'
 import { ROUTE_METADATA, ROUTE_PATHS, type RouteKey } from '@/config/routes'
 
 const ARABIC_PATTERN = /[\u0600-\u06FF]/
@@ -117,5 +118,17 @@ describe('Route constants (D-RBAC-01)', () => {
     expect(ROUTE_METADATA.inventoryMovementDetail.permissions).toEqual(['inventory.view'])
     expect(ROUTE_METADATA.inventoryMovementDetail.parent).toBe('inventoryMovements')
     expect(ROUTE_PATHS.inventoryMovementDetail).toBe('/inventory/movements/:movementId')
+  })
+
+  it('gates reconciliation on verification permission and nests it under balances', () => {
+    expect(ROUTE_PATHS.inventoryBalanceReconciliation).toBe('/inventory/balances/reconciliation')
+    expect(ROUTE_METADATA.inventoryBalanceReconciliation.permissions).toEqual([
+      'inventory.balance.verify',
+    ])
+    expect(ROUTE_METADATA.inventoryBalanceReconciliation.parent).toBe('inventoryBalances')
+    expect(hasRoutePermission([], 'inventoryBalanceReconciliation')).toBe(false)
+    expect(hasRoutePermission(['inventory.balance.verify'], 'inventoryBalanceReconciliation')).toBe(
+      true,
+    )
   })
 })

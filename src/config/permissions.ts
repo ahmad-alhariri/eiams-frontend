@@ -16,6 +16,8 @@ export const PERMISSION_CODES = [
   'warehouse.view',
   'warehouse.manage',
   'inventory.view',
+  'inventory.balance.verify',
+  'inventory.balance.repair',
   'document.view',
   'document.create',
   'document.update',

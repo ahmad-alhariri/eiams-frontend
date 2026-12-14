@@ -3,6 +3,7 @@ import { useCallback, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 
 import { ROUTE_METADATA, ROUTE_PATHS } from '@/config/routes'
+import { usePermission } from '@/modules/auth/hooks/use-permission'
 import { useScopedMaterialSelector } from '@/shared/scopes/use-scoped-material-selector'
 import { InventoryLowStockBadge } from '@/modules/inventory/components/inventory-low-stock-badge'
 import { useInventoryBalancesQuery } from '@/modules/inventory/hooks/use-inventory-queries'
@@ -65,6 +66,7 @@ function isBalanceSortField(value: string): value is InventoryBalanceSortField {
  * interpretation, and permission enforcement are owned by the API contract.
  */
 function InventoryBalancesPage() {
+  const { has } = usePermission()
   const pagination = useServerPagination()
   const { page: currentPage, pageSize, setPage, setPageSize } = pagination
   const [search, setSearch] = useState('')
@@ -196,6 +198,14 @@ function InventoryBalancesPage() {
         subtitle="عرض الأرصدة ضمن نطاق العمل الحالي. تُنفَّذ التصفية والترتيب والترقيم في الخادم."
         toolbar={
           <div className="grid w-full gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {has('inventory.balance.verify') ? (
+              <Link
+                className="inline-flex min-h-10 items-center justify-center rounded-md border px-4 text-sm font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-primary"
+                to={ROUTE_PATHS.inventoryBalanceReconciliation}
+              >
+                مطابقة الأرصدة
+              </Link>
+            ) : null}
             <div className="flex min-w-44 flex-col gap-2">
               <span className="text-sm font-medium text-foreground">المستودع</span>
               <AsyncSelect

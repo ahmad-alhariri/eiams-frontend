@@ -58,6 +58,9 @@ const PAGES: Partial<Record<RouteKey, LazyPage>> = {
   warehouses: lazy(() => import('@/modules/warehouse/pages/warehouses-list-page')),
   warehouseDetail: lazy(() => import('@/modules/warehouse/pages/warehouse-detail-page')),
   inventoryBalances: lazy(() => import('@/modules/inventory/pages/inventory-balances-page')),
+  inventoryBalanceReconciliation: lazy(
+    () => import('@/modules/inventory/pages/inventory-balance-reconciliation-page'),
+  ),
   inventoryBalanceDetail: lazy(
     () => import('@/modules/inventory/pages/inventory-balance-detail-page'),
   ),
