@@ -309,6 +309,28 @@ describe('AUDITOR is read-only across every scope', () => {
 })
 
 describe('navigation is filtered by the same policy as the routes', () => {
+  it('shows the reconciliation route only to an explicit verify-scoped grant', () => {
+    const verifyScopedCodes = new Set<string>(['inventory.balance.verify'])
+    const hasVerify = (codes: readonly string[], mode: 'all' | 'any') =>
+      mode === 'all'
+        ? codes.every((code) => verifyScopedCodes.has(code))
+        : codes.some((code) => verifyScopedCodes.has(code))
+    expect(hasRoutePermission(['inventory.balance.verify'], 'inventoryBalanceReconciliation')).toBe(
+      true,
+    )
+    expect(hasRoutePermission([], 'inventoryBalanceReconciliation')).toBe(false)
+    expect(
+      filterSidebarNav(SIDEBAR_NAV_GROUPS, hasVerify).flatMap((group) =>
+        group.items.map((item) => item.routeKey),
+      ),
+    ).toContain('inventoryBalanceReconciliation')
+    expect(
+      APPROVED_ROLE_GRANTS.every(
+        (grant) => !grant.permissionCodes.includes('inventory.balance.verify'),
+      ),
+    ).toBe(true)
+  })
+
   it('never hides a nav item whose route the same role can reach', () => {
     for (const grant of APPROVED_ROLE_GRANTS) {
       const reachableRoutes = new Set<string>(reachable(grant))

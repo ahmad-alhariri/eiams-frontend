@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { isPermissionCode, PERMISSION_CODES, type PermissionCode } from '@/config/permissions'
 
 describe('Permission vocabulary (D-RBAC-01)', () => {
-  it('exposes exactly the 30 v1 codes from the matrix', () => {
-    expect(PERMISSION_CODES).toHaveLength(30)
+  it('exposes exactly the 32 v1 codes from the matrix', () => {
+    expect(PERMISSION_CODES).toHaveLength(32)
     expect(PERMISSION_CODES).toEqual([
       'catalog.view',
       'catalog.manage',
@@ -13,6 +13,8 @@ describe('Permission vocabulary (D-RBAC-01)', () => {
       'warehouse.view',
       'warehouse.manage',
       'inventory.view',
+      'inventory.balance.verify',
+      'inventory.balance.repair',
       'document.view',
       'document.create',
       'document.update',

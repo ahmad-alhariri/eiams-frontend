@@ -92,6 +92,7 @@ export const SIDEBAR_NAV_GROUPS: readonly SidebarNavGroup[] = [
     labelAr: 'المخزون',
     items: [
       { routeKey: 'inventoryBalances', icon: IconScale },
+      { routeKey: 'inventoryBalanceReconciliation', icon: IconScale },
       { routeKey: 'inventoryMovements', icon: IconArrowsUpDown },
     ],
   },

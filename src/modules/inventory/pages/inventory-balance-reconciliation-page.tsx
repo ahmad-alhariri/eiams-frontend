@@ -325,7 +325,7 @@ function InventoryBalanceReconciliationContent() {
                 تحديد عناصر الصفحة القابلة للإصلاح
               </label>
               <span className="text-sm text-muted-foreground">
-                المحدد: {selected.length} من {REPAIR_LIMIT}
+                المحدد: {formatNumber(selected.length)} من {formatNumber(REPAIR_LIMIT)}
               </span>
               <Button
                 type="button"
@@ -347,11 +347,13 @@ function InventoryBalanceReconciliationContent() {
             </p>
           )}
           <p className="text-sm text-muted-foreground" aria-live="polite">
-            {query.isFetching ? 'جارٍ تحديث النتائج…' : `النتائج: ${query.data?.totalItems ?? 0}`}
+            {query.isFetching
+              ? 'جارٍ تحديث النتائج…'
+              : `النتائج: ${formatNumber(query.data?.totalItems ?? 0)}`}
           </p>
         </div>
-        <div className="overflow-x-auto rounded-md border">
-          <table className="w-full min-w-[900px] text-sm">
+        <div className="min-w-0 overflow-x-auto rounded-md border">
+          <table className="w-full min-w-[56rem] max-sm:min-w-[40rem] text-sm">
             <thead className="bg-muted/50 text-start">
               <tr>
                 {hasSelectionPermissions ? (
@@ -456,7 +458,7 @@ function InventoryBalanceReconciliationContent() {
         </div>
         <nav
           aria-label="صفحات نتائج المطابقة"
-          className="mt-4 flex items-center justify-between gap-3"
+          className="mt-4 flex min-w-0 flex-wrap items-center justify-between gap-3"
         >
           <Button
             type="button"
@@ -470,7 +472,7 @@ function InventoryBalanceReconciliationContent() {
             الصفحة السابقة
           </Button>
           <span aria-live="polite" className="text-sm">
-            صفحة {page} من {pageCount}
+            صفحة {formatNumber(page)} من {formatNumber(pageCount)}
           </span>
           <Button
             type="button"
@@ -500,11 +502,11 @@ function InventoryBalanceReconciliationContent() {
               مراجعة إصلاح الأرصدة
             </h2>
             <p className="mt-2 text-sm text-muted-foreground">
-              ستُحدّث {selected.length} صفوف في مستودع واحد من مجموع سجل الحركات. لا يتغير سجل
-              الحركات، ولا يُرسل معرّف المستخدم أو قيمة معدّلة.
+              ستُحدّث {formatNumber(selected.length)} صفوف في مستودع واحد من مجموع سجل الحركات. لا
+              يتغير سجل الحركات، ولا يُرسل معرّف المستخدم أو قيمة معدّلة.
             </p>
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full min-w-[500px] text-sm">
+            <div className="mt-4 min-w-0 overflow-x-auto">
+              <table className="w-full min-w-[32rem] max-sm:min-w-[24rem] text-sm">
                 <thead>
                   <tr>
                     <th className="p-2 text-start">المادة</th>
@@ -530,7 +532,7 @@ function InventoryBalanceReconciliationContent() {
               </table>
             </div>
             <label htmlFor="repair-reason" className="mt-4 block text-sm font-medium">
-              سبب الإصلاح (1–500 حرف)
+              سبب الإصلاح (١–٥٠٠ حرف)
             </label>
             <textarea
               id="repair-reason"
@@ -542,7 +544,7 @@ function InventoryBalanceReconciliationContent() {
               aria-describedby="reason-count"
             />
             <p id="reason-count" className="mt-1 text-sm text-muted-foreground">
-              {reason.trim().length} / 500
+              {formatNumber(reason.trim().length)} / {formatNumber(500)}
             </p>
             <div className="mt-5 flex flex-wrap justify-end gap-2">
               <Button

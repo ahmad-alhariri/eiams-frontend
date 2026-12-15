@@ -1,12 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { HttpResponse, http } from 'msw'
+import { http } from 'msw'
 import type { PropsWithChildren } from 'react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { server } from '@/test/msw/server'
+import { apiJson, csvResponse, errJson } from '@/test/msw/envelope'
 import InventoryBalanceReconciliationPage from './inventory-balance-reconciliation-page'
 
 const activeScope = vi.hoisted(() => ({
@@ -129,11 +130,11 @@ describe('InventoryBalanceReconciliationPage', () => {
     let payload: Record<string, unknown> | undefined
     server.use(
       http.get(`${base}/inventory/balances/mismatches`, () =>
-        HttpResponse.json({ success: true, data: pagePayload }),
+        apiJson({ success: true, data: pagePayload }),
       ),
       http.post(`${base}/inventory/balances/repair`, async ({ request }) => {
         payload = (await request.json()) as Record<string, unknown>
-        return HttpResponse.json({
+        return apiJson({
           success: true,
           data: {
             items: [
@@ -158,11 +159,11 @@ describe('InventoryBalanceReconciliationPage', () => {
     })
     await user.click(selectEligible)
     expect(selectEligible).toBeChecked()
-    expect(screen.getByText('المحدد: 1 من 200')).toBeInTheDocument()
+    expect(screen.getByText('المحدد: ١ من ٢٠٠')).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: /طابعة/ })).not.toBeChecked()
     await user.click(screen.getByRole('button', { name: 'مراجعة الإصلاح' }))
     expect(await screen.findByRole('dialog')).toBeInTheDocument()
-    expect(screen.getByText(/ستُحدّث 1 صفوف في مستودع واحد/)).toBeInTheDocument()
+    expect(screen.getByText(/ستُحدّث ١ صفوف في مستودع واحد/)).toBeInTheDocument()
     await user.type(screen.getByLabelText(/سبب الإصلاح/), 'مراجعة سجل الحركات')
     await user.click(screen.getByRole('button', { name: 'تأكيد الإصلاح' }))
 
@@ -189,17 +190,11 @@ describe('InventoryBalanceReconciliationPage', () => {
     let repairs = 0
     server.use(
       http.get(`${base}/inventory/balances/mismatches`, () =>
-        HttpResponse.json({ success: true, data: pagePayload }),
+        apiJson({ success: true, data: pagePayload }),
       ),
       http.post(`${base}/inventory/balances/repair`, () => {
         repairs += 1
-        return HttpResponse.json(
-          {
-            success: false,
-            error: { code: 'INVENTORY_BALANCES_REPAIR_STALE_PREVIEW', title: 'Conflict' },
-          },
-          { status: 409 },
-        )
+        return errJson(409, { code: 'INVENTORY_BALANCES_REPAIR_STALE_PREVIEW' })
       }),
     )
     render(<InventoryBalanceReconciliationPage />, { wrapper: createWrapper() })
@@ -226,11 +221,11 @@ describe('InventoryBalanceReconciliationPage', () => {
     server.use(
       http.get(`${base}/inventory/balances/mismatches`, ({ request }) => {
         previewQueries.push(Object.fromEntries(new URL(request.url).searchParams))
-        return HttpResponse.json({ success: true, data: pagePayload })
+        return apiJson({ success: true, data: pagePayload })
       }),
       http.post(`${base}/inventory/balances/repair`, () => {
         repairCalls += 1
-        return HttpResponse.json({ success: true, data: { items: [] } })
+        return apiJson({ success: true, data: { items: [] } })
       }),
     )
     const { rerender } = render(<InventoryBalanceReconciliationPage />, {
@@ -261,7 +256,7 @@ describe('InventoryBalanceReconciliationPage', () => {
     await user.type(screen.getByRole('combobox', { name: 'تصفية حسب المستودع' }), 'مستودع')
     await user.click(await screen.findByRole('option', { name: 'المستودع المركزي' }))
     await screen.findByRole('checkbox', { name: /حاسوب مكتبي/ })
-    expect(screen.getByText('المحدد: 0 من 200')).toBeInTheDocument()
+    expect(screen.getByText('المحدد: ٠ من ٢٠٠')).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: /حاسوب مكتبي/ })).not.toBeChecked()
   })
 
@@ -269,7 +264,7 @@ describe('InventoryBalanceReconciliationPage', () => {
     const user = userEvent.setup()
     server.use(
       http.get(`${base}/inventory/balances/mismatches`, () =>
-        HttpResponse.json({
+        apiJson({
           success: true,
           data: { ...pagePayload, items: [rows[1]], totalItems: 1 },
         }),
@@ -293,11 +288,11 @@ describe('InventoryBalanceReconciliationPage', () => {
     server.use(
       http.get(`${base}/inventory/balances/mismatches`, ({ request }) => {
         previewQueries.push(Object.fromEntries(new URL(request.url).searchParams))
-        return HttpResponse.json({ success: true, data: pagePayload })
+        return apiJson({ success: true, data: pagePayload })
       }),
       http.get(`${base}/inventory/balances/mismatches/export`, ({ request }) => {
         exportQuery = Object.fromEntries(new URL(request.url).searchParams)
-        return new HttpResponse('csv', { headers: { 'Content-Type': 'text/csv' } })
+        return csvResponse('csv')
       }),
     )
     render(<InventoryBalanceReconciliationPage />, { wrapper: createWrapper() })

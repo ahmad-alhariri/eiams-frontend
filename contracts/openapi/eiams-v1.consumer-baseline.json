@@ -1225,6 +1225,39 @@
       ]
     },
     {
+      "path": "/inventory/balances/mismatches/export",
+      "method": "GET",
+      "sources": [
+        "src/modules/inventory/services/inventory-reconciliation.service.ts"
+      ],
+      "responseProperties": []
+    },
+    {
+      "path": "/inventory/balances/mismatches",
+      "method": "GET",
+      "sources": [
+        "src/modules/inventory/services/inventory-reconciliation.service.ts"
+      ],
+      "responseProperties": [
+        "items",
+        "page",
+        "pageSize",
+        "summary",
+        "totalItems",
+        "totalPages"
+      ]
+    },
+    {
+      "path": "/inventory/balances/repair",
+      "method": "POST",
+      "sources": [
+        "src/modules/inventory/services/inventory-reconciliation.service.ts"
+      ],
+      "responseProperties": [
+        "items"
+      ]
+    },
+    {
       "path": "/inventory/movements/{movementId}",
       "method": "GET",
       "sources": [
