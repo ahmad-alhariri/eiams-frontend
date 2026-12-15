@@ -78,6 +78,11 @@ function successEnvelope(data: unknown, pagination: unknown): Record<string, unk
 export function okJson<T>(data: T, pagination?: unknown): HttpResponse<Record<string, unknown>> {
   return HttpResponse.json(successEnvelope(data, pagination))
 }
+
+/** A real text/csv response for export fixtures (not a JSON API envelope). */
+export function csvResponse(contents: string): HttpResponse<string> {
+  return new HttpResponse(contents, { headers: { 'Content-Type': 'text/csv' } })
+}
 /** A paged success response, deriving a wire pagination block from the items. */
 export function okPageJson<T>(
   items: readonly T[],

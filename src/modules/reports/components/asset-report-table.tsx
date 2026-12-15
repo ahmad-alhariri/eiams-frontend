@@ -2,7 +2,7 @@
 import { useCallback, useMemo, useState } from 'react'
 
 import { AssetStatusBadge } from '@/modules/asset/components/asset-status-badge'
-import { ASSET_STATUSES, ASSET_STATUS_LABELS_AR } from '@/modules/asset/asset-status-labels'
+import { ASSET_DERIVED_STATUSES, ASSET_STATUS_LABELS_AR } from '@/modules/asset/asset-status-labels'
 import type { AssetCurrentStatus } from '@/modules/asset/types/asset.types'
 import { useAssetReportQuery } from '@/modules/reports/hooks/use-reports-queries'
 import type { AssetsReportRow, ListAssetReportQuery } from '@/modules/reports/types/reports.types'
@@ -70,7 +70,7 @@ function AssetReportTableImpl() {
       const resolved =
         value === 'all' || value === null
           ? undefined
-          : ASSET_STATUSES.find((candidate) => candidate === value)
+          : ASSET_DERIVED_STATUSES.find((candidate) => candidate === value)
       resetPageAndSet(setStatus, resolved)
     },
     [resetPageAndSet],
@@ -145,7 +145,7 @@ function AssetReportTableImpl() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">كل الحالات</SelectItem>
-                  {ASSET_STATUSES.map((option) => (
+                  {ASSET_DERIVED_STATUSES.map((option) => (
                     <SelectItem key={option} value={option}>
                       {ASSET_STATUS_LABELS_AR[option]}
                     </SelectItem>

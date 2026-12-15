@@ -144,7 +144,7 @@ describe('fixture envelope discipline (MSW speaks the real wire)', () => {
     // Pinned rather than `> 0`: a narrowed glob leaves a few files rather than
     // none, and every "no offenders" assertion below would then pass silently
     // while testing nothing.
-    expect(ALL_SOURCE_FILES.length).toBeGreaterThanOrEqual(600)
+    expect(ALL_SOURCE_FILES.length).toBe(812)
     expect(OFFENDERS).toEqual([])
   })
 

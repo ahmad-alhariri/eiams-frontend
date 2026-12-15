@@ -225,6 +225,10 @@ function AssetUnitCard({
                 الحروف: {toArabicDigits((assetNumberField.value ?? '').length)}/
                 {toArabicDigits(ASSET_NUMBER_MAX_LENGTH)}
               </FormDescription>
+              <p className="text-xs text-muted-foreground">
+                رقم الأصل الداخلي فريد ولا يُعاد استخدامه بعد إلغاء التسجيل؛ لإعادة إدخال الجهاز
+                نفسه، استخدم رقمًا داخليًا جديدًا، ويمكن إبقاء رقمه التسلسلي المصنعي.
+              </p>
               <FormMessage />
             </FormItem>
           )}

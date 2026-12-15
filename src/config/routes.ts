@@ -38,6 +38,7 @@ export const ROUTE_PATHS = {
   warehouseDetail: '/warehouses/:warehouseId',
   /** Inventory. */
   inventoryBalances: '/inventory/balances',
+  inventoryBalanceReconciliation: '/inventory/balances/reconciliation',
   inventoryBalanceDetail: '/inventory/balances/:balanceId',
   inventoryMovements: '/inventory/movements',
   inventoryMovementDetail: '/inventory/movements/:movementId',
@@ -277,6 +278,12 @@ export const ROUTE_METADATA: RouteMetaMap = {
     group: 'inventory',
     permissions: ['inventory.view'],
     parent: 'dashboard',
+  },
+  inventoryBalanceReconciliation: {
+    labelAr: 'مطابقة أرصدة المخزون',
+    group: 'inventory',
+    permissions: ['inventory.balance.verify'],
+    parent: 'inventoryBalances',
   },
   inventoryBalanceDetail: {
     labelAr: 'تفاصيل الرصيد',

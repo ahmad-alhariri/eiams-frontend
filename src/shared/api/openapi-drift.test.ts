@@ -349,6 +349,29 @@ describe('the committed baseline', () => {
       (name) => !covered.has(name) && !declared.has(name),
     )
     expect(missing).toEqual([])
+    expect(
+      committed.endpoints.find((endpoint) => endpoint.path === '/inventory/balances/mismatches'),
+    ).toMatchObject({
+      method: 'GET',
+      sources: ['src/modules/inventory/services/inventory-reconciliation.service.ts'],
+      responseProperties: ['items', 'page', 'pageSize', 'summary', 'totalItems', 'totalPages'],
+    })
+    expect(
+      committed.endpoints.find(
+        (endpoint) => endpoint.path === '/inventory/balances/mismatches/export',
+      ),
+    ).toMatchObject({
+      method: 'GET',
+      sources: ['src/modules/inventory/services/inventory-reconciliation.service.ts'],
+      responseProperties: [],
+    })
+    expect(
+      committed.endpoints.find((endpoint) => endpoint.path === '/inventory/balances/repair'),
+    ).toMatchObject({
+      method: 'POST',
+      sources: ['src/modules/inventory/services/inventory-reconciliation.service.ts'],
+      responseProperties: ['items'],
+    })
     expect(committed.endpoints.length).toBeGreaterThanOrEqual(40)
   })
 })
