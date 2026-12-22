@@ -15,6 +15,7 @@ import type {
   ListCustodiesQuery,
 } from '@/modules/custody/types/custody.types'
 import { formatCustodyHolder } from '@/modules/custody/utils/custody-holder-display'
+import { formatCustodyWarehouse } from '@/modules/custody/utils/custody-warehouse-display'
 import { ROUTE_METADATA, ROUTE_PATHS } from '@/config/routes'
 import { ContentCard } from '@/shared/layout/content-card'
 import { PageHeader } from '@/shared/layout/page-header'
@@ -172,6 +173,13 @@ export default function ActiveCustodyListPage() {
               </span>
             )
           },
+        }),
+        columnHelper.accessor('warehouseName', {
+          id: 'warehouseName',
+          header: 'المستودع',
+          // Null for a warehouseless asset: show the Arabic placeholder, never
+          // the raw null.
+          cell: ({ row }) => formatCustodyWarehouse(row.original),
         }),
         columnHelper.accessor('custodyKind', {
           id: 'custodyKind',

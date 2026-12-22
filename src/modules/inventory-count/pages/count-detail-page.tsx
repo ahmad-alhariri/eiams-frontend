@@ -6,6 +6,7 @@ import { CountQuantityWorkspace } from '@/modules/inventory-count/components/cou
 import { CountToAdjustmentLaunch } from '@/modules/inventory-count/components/count-to-adjustment-launch'
 import { CountVarianceReview } from '@/modules/inventory-count/components/count-variance-review'
 import { CountWarehouseName } from '@/modules/inventory-count/components/count-name-fields'
+import { useCountConflictRecovery } from '@/modules/inventory-count/hooks/use-count-conflict-recovery'
 import { useMaterialDomainQuery } from '@/modules/catalog/hooks/use-catalog-queries'
 import {
   useCancelCountMutation,
@@ -30,14 +31,62 @@ import { ContentCard } from '@/shared/layout/content-card'
 import { DetailField } from '@/shared/layout/detail-field'
 import { PageHeader } from '@/shared/layout/page-header'
 import { formatDateTime } from '@/shared/utils/format'
+import { isConcurrencyConflict } from '@/shared/services/mutation-safety'
 import { normalizeApiError } from '@/shared/services/api-error'
 import { Button } from '@/shared/ui/button'
+import { ConflictRecoveryDialog } from '@/shared/ui/conflict-recovery-dialog'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Textarea } from '@/shared/ui/textarea'
 
 const FREEZE_POLICIES = Object.keys(
   INVENTORY_COUNT_FREEZE_POLICY_LABELS_AR,
 ) as readonly CountFreezePolicy[]
+
+/**
+ * The start refusal has TWO distinct domain causes on the wire, and each needs
+ * its own Arabic remedy: `INVENTORY_COUNTS_SNAPSHOT_EMPTY` means the scope
+ * resolved to NO count lines at all — no held material record for the
+ * warehouse (a balance row of ANY quantity, including a zero cached balance,
+ * or an in-stock asset) or an empty selected-material set — while
+ * `INVENTORY_COUNTS_ANOTHER_COUNT_IN_PROGRESS` means a session already holds
+ * the warehouse. It is NOT a stock-shortage condition: a zero balance is
+ * countable, and a selected material needs no prior stock, so the copy must
+ * not demand a positive balance nor tell the user to create stock. The
+ * previous single sentence told EVERY failure it was a competing session,
+ * which is wrong and unactionable for an empty snapshot. Any other code (or
+ * none) falls back to the governed Arabic `normalizeApiError` already picked —
+ * never the wire's English `message`.
+ */
+const START_ERROR_GUIDANCE_AR: Readonly<Record<string, string>> = {
+  INVENTORY_COUNTS_SNAPSHOT_EMPTY:
+    'لم تُلتقط أي بنود جرد لهذا النطاق. راجع المستودع والمواد المشمولة، أو خطّط لجلسة جديدة بنطاق مناسب.',
+  INVENTORY_COUNTS_ANOTHER_COUNT_IN_PROGRESS:
+    'توجد جلسة جرد جارية بالفعل لنفس المستودع. أكمل تلك الجلسة أو ألغِها ثم أعد محاولة بدء هذه الجلسة.',
+}
+
+/** Inline Arabic for a refused start: the code-specific remedy, else governed copy. */
+function startErrorGuidanceAr(error: unknown): string {
+  const apiError = normalizeApiError(error)
+  const guidance = apiError.code === null ? undefined : START_ERROR_GUIDANCE_AR[apiError.code]
+  if (guidance !== undefined) {
+    return guidance
+  }
+  return apiError.detailAr === null ? apiError.titleAr : `${apiError.titleAr} ${apiError.detailAr}`
+}
+
+/**
+ * Neutral conflict copy for the lifecycle actions (start/complete/close). It
+ * asserts nothing about whether the rejected transition was applied: a 409 can
+ * be a stale row version, a state conflict or an idempotency conflict, and the
+ * response does not distinguish them. Loading the authoritative count is the
+ * one honest remedy; staying keeps the current view untouched.
+ */
+const LIFECYCLE_CONFLICT_TITLE_AR = 'تعارض على جلسة الجرد'
+const LIFECYCLE_CONFLICT_DESCRIPTION_AR =
+  'رفض الخادم العملية لأن حالة الجلسة على الخادم تختلف عن النسخة المعروضة، وربما عدّلها مستخدم آخر. حمّل النسخة الأحدث وراجعها قبل إعادة المحاولة.'
+const LIFECYCLE_CONFLICT_RECOVER_AR = 'تحميل النسخة الأحدث'
+const LIFECYCLE_CONFLICT_RECOVERING_AR = 'جارٍ التحميل...'
+const LIFECYCLE_CONFLICT_STAY_AR = 'البقاء على النسخة الحالية'
 
 /**
  * The scope's material-domain name, resolved through the catalog domain
@@ -76,6 +125,14 @@ export default function CountDetailPage() {
   const { has } = usePermission()
   const { confirm: openConfirm, element: confirmDialog } = useConfirm()
   const count = countQuery.data
+
+  // A 409 on start/complete/close opens the same neutral recovery the quantity
+  // workspace uses: reload the authoritative count (fresh status and
+  // rowVersion) or stay. This page shows no lines, so only the count read is
+  // refetched.
+  const recovery = useCountConflictRecovery({
+    refetchCount: async () => countQuery.refetch(),
+  })
 
   // Abort draft (count.abort): mandatory non-blank reason ≤ 500 chars,
   // validated in the UI before any request is built.
@@ -127,6 +184,19 @@ export default function CountDetailPage() {
     )
   }
 
+  /**
+   * Only a CONCURRENT-EDIT 409 opens the neutral recovery dialog (the same
+   * recognizer the document detail uses); its refetch is the documented
+   * remedy for a stale row version. A state 409 (e.g. another session already
+   * holds the warehouse) keeps its own governed Arabic copy instead, and the
+   * rejected transition is never retried automatically.
+   */
+  const reportLifecycleConflict = (error: unknown) => {
+    if (isConcurrencyConflict(error)) {
+      recovery.reportConflict()
+    }
+  }
+
   const handleStart = async () => {
     const confirmed = await openConfirm({
       title: 'بدء جلسة الجرد',
@@ -135,7 +205,7 @@ export default function CountDetailPage() {
       confirmLabel: 'بدء الجلسة',
     })
     if (confirmed.confirmed) {
-      startMutation.mutate(count.rowVersion)
+      startMutation.mutate(count.rowVersion, { onError: reportLifecycleConflict })
     }
   }
 
@@ -146,7 +216,7 @@ export default function CountDetailPage() {
       confirmLabel: 'إكمال',
     })
     if (confirmed.confirmed) {
-      completeMutation.mutate(count.rowVersion)
+      completeMutation.mutate(count.rowVersion, { onError: reportLifecycleConflict })
     }
   }
 
@@ -157,7 +227,7 @@ export default function CountDetailPage() {
       confirmLabel: 'إغلاق',
     })
     if (confirmed.confirmed) {
-      closeMutation.mutate(count.rowVersion)
+      closeMutation.mutate(count.rowVersion, { onError: reportLifecycleConflict })
     }
   }
 
@@ -223,7 +293,8 @@ export default function CountDetailPage() {
     count.status === 'InProgress' || count.status === 'Completed' || count.status === 'Closed'
   const canComplete = count.status === 'InProgress'
   const canClose = count.status === 'Completed'
-  const canAbort = isPlanned || isActive
+  const canAbort = isActive
+  const startError = startMutation.error === null ? null : startErrorGuidanceAr(startMutation.error)
 
   return (
     <div dir="rtl" className="min-w-0">
@@ -279,22 +350,26 @@ export default function CountDetailPage() {
             title="بدء الجلسة"
             description="عند بدء الجلسة يلتقط الخادم كميات الأرصدة الحالية ككميات دفترية لكل بند ضمن النطاق، وتنتقل الجلسة إلى قيد التنفيذ."
           >
-            <div className="grid gap-4">
+            <div className="grid min-w-0 gap-4">
               {has('count.plan') ? (
-                <Button onClick={() => void handleStart()} disabled={startMutation.isPending}>
+                <Button
+                  className="w-full sm:w-auto"
+                  onClick={() => void handleStart()}
+                  disabled={startMutation.isPending}
+                >
                   {startMutation.isPending ? 'جارٍ البدء...' : 'بدء الجلسة والتقاط اللقطة'}
                 </Button>
               ) : null}
-              {startMutation.error !== null ? (
-                <p role="alert" className="text-sm text-destructive">
-                  تعذّر بدء الجلسة. تحقق من عدم وجود جلسة جارية أخرى لنفس المستودع.
+              {startError !== null ? (
+                <p role="alert" className="text-sm break-words text-destructive">
+                  {startError}
                 </p>
               ) : null}
               {has('count.plan') ? (
-                <div className="grid gap-2 rounded-lg border border-border p-4">
+                <div className="grid min-w-0 gap-2 rounded-lg border border-border p-4">
                   <h3 className="text-sm font-medium text-foreground">تعديل سياسة التجميد</h3>
-                  <div className="flex flex-wrap items-end gap-3">
-                    <div className="grid gap-1">
+                  <div className="flex min-w-0 flex-wrap items-end gap-3">
+                    <div className="grid w-full min-w-0 gap-1 sm:w-auto">
                       <label htmlFor="count-freeze-policy" className="text-sm text-foreground">
                         السياسة
                       </label>
@@ -305,7 +380,7 @@ export default function CountDetailPage() {
                           setFreezeDraftDirty(true)
                         }}
                       >
-                        <SelectTrigger id="count-freeze-policy" className="w-64">
+                        <SelectTrigger id="count-freeze-policy" className="w-full sm:w-64">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -317,7 +392,7 @@ export default function CountDetailPage() {
                         </SelectContent>
                       </Select>
                     </div>
-                    <div className="grid gap-1">
+                    <div className="grid w-full min-w-0 gap-1 sm:w-auto">
                       <label htmlFor="count-freeze-reason" className="text-sm text-foreground">
                         السبب {freezePolicy === 'SoftFreeze' ? '(غير مطلوب)' : '(مطلوب)'}
                       </label>
@@ -329,12 +404,13 @@ export default function CountDetailPage() {
                           setFreezeDraftDirty(true)
                         }}
                         placeholder="سبب سياسة التجميد"
-                        className="w-80"
+                        className="w-full sm:w-80"
                       />
                     </div>
                     <Button
                       type="button"
                       variant="outline"
+                      className="w-full sm:w-auto"
                       onClick={handleFreezePolicySave}
                       disabled={freezeMutation.isPending}
                     >
@@ -366,7 +442,7 @@ export default function CountDetailPage() {
             title="إلغاء الجلسة"
             description="الإلغاء يرفع الجلسة قيد التنفيذ نهائياً؛ السبب إلزامي ويُوثَّق في سجل التفتيش."
           >
-            <div className="grid gap-2">
+            <div className="grid min-w-0 gap-2">
               <Textarea
                 aria-label="سبب إلغاء جلسة الجرد"
                 value={abortReason}
@@ -428,6 +504,19 @@ export default function CountDetailPage() {
 
         <CountToAdjustmentLaunch count={count} />
       </div>
+      {recovery.conflict.active ? (
+        <ConflictRecoveryDialog
+          descriptionAr={LIFECYCLE_CONFLICT_DESCRIPTION_AR}
+          isRefreshing={recovery.conflict.isRefreshing}
+          onDismiss={recovery.dismiss}
+          onRecover={() => void recovery.recover()}
+          recoveringLabelAr={LIFECYCLE_CONFLICT_RECOVERING_AR}
+          recoverLabelAr={LIFECYCLE_CONFLICT_RECOVER_AR}
+          slot="count-lifecycle-conflict-dialog"
+          stayLabelAr={LIFECYCLE_CONFLICT_STAY_AR}
+          titleAr={LIFECYCLE_CONFLICT_TITLE_AR}
+        />
+      ) : null}
       {confirmDialog}
     </div>
   )

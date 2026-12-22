@@ -84,16 +84,20 @@ function UserDetailPage() {
   const navigate = useNavigate()
   const { has } = usePermission()
   const canManage = has('admin.user.manage')
-  // Employee link/unlink is an organization write: the backend declares
-  // employees.manage (= organization.manage) at the employee's Site scope and
-  // re-checks it there. This is visibility only; it never replaces that check.
-  // Screen access itself remains governed by admin.user.view on the route.
+  // Employee link/unlink is an organization write: the backend declares and
+  // re-checks ONLY employees.manage (= organization.manage) at the employee's
+  // Site scope for both link and unlink — admin.user.manage is not required.
+  // This is visibility only; it never replaces that check. Screen access
+  // itself remains governed by admin.user.view on the route.
   const canManageOrganization = has('organization.manage')
   const canViewRoleCatalog = has('admin.role.view')
   const canSelectRoles = canManage && canViewRoleCatalog
 
   const userQuery = useUserQuery(userId)
-  const roleScopeQuery = useUserRoleScopeQuery(userId)
+  // The assignment read requires admin.role.view on the backend, while this
+  // route needs only admin.user.view — so viewers without that permission
+  // never fire it (its 403 must not blank the profile they can see).
+  const roleScopeQuery = useUserRoleScopeQuery(userId, canViewRoleCatalog)
   const rolesQuery = useRolesQuery(canSelectRoles)
   const replaceMutation = useReplaceUserRoleScopeMutation()
   const updateMutation = useUpdateUserMutation()
@@ -144,10 +148,11 @@ function UserDetailPage() {
     [employeeScope, queryClient],
   )
 
-  // Rendering-only gate. The backend remains authoritative: it also requires the
-  // employee to be Inactive and the account to be Suspended when the write arrives.
+  // Rendering-only gate (organization.manage is checked where the button is
+  // rendered; admin.user.manage is not part of this write). The backend
+  // remains authoritative: it also requires the employee to be Inactive and
+  // the account to be Suspended when the write arrives.
   const canOfferUnlink =
-    canManage &&
     linkedEmployeeId !== null &&
     userQuery.data?.status === 'Suspended' &&
     employeeQuery.data?.status === 'Inactive'
@@ -210,7 +215,9 @@ function UserDetailPage() {
   }, [assignment, rolesQuery.data])
 
   const isLoading =
-    userQuery.isLoading || roleScopeQuery.isLoading || (canSelectRoles && rolesQuery.isLoading)
+    userQuery.isLoading ||
+    (canViewRoleCatalog && roleScopeQuery.isLoading) ||
+    (canSelectRoles && rolesQuery.isLoading)
 
   const submit = async (values: UserRoleScopeFormValues) => {
     if (userId === undefined) return
@@ -264,7 +271,7 @@ function UserDetailPage() {
 
   const retryUserData = () => {
     void userQuery.refetch()
-    void roleScopeQuery.refetch()
+    if (canViewRoleCatalog) void roleScopeQuery.refetch()
     if (canSelectRoles) void rolesQuery.refetch()
     void employeeQuery.refetch()
   }
@@ -329,7 +336,9 @@ function UserDetailPage() {
         <div className="flex justify-center py-16">
           <LoadingSpinner />
         </div>
-      ) : userQuery.isError || roleScopeQuery.isError || (canSelectRoles && rolesQuery.isError) ? (
+      ) : userQuery.isError ||
+        (canViewRoleCatalog && roleScopeQuery.isError) ||
+        (canSelectRoles && rolesQuery.isError) ? (
         <ErrorState
           title="تعذّر تحميل تعيين المستخدم"
           description="تعذّر جلب المستخدم ودوره من الخادم. تحقق من الاتصال ثم أعد المحاولة."
@@ -379,7 +388,7 @@ function UserDetailPage() {
                   ? 'لا يوجد موظف مرتبط'
                   : (userQuery.data.employeeName ?? formatUuid(linkedEmployeeId))}
               </DetailField>
-              {canManage && canManageOrganization ? (
+              {canManageOrganization ? (
                 linkedEmployeeId === null ? (
                   <Button type="button" onClick={() => setLinkDialogOpen(true)}>
                     ربط موظف
@@ -398,18 +407,23 @@ function UserDetailPage() {
             </div>
           </ContentCard>
 
-          <UserRoleScopeEditor
-            canManage={canManage}
-            canSelectRoles={canSelectRoles}
-            form={form}
-            isPending={replaceMutation.isPending}
-            isRoleCatalogLoading={rolesQuery.isLoading}
-            onSubmit={submit}
-            roles={roles}
-            loadScopeOptions={scopeSelector.loadOptions}
-            scopeSelectorReady={scopeSelector.scopeReady}
-            scopeLabelAr={scopeLabelAr}
-          />
+          {/* Without admin.role.view the assignment cannot even be read, so
+              the editor (and its role/scope controls) is not rendered at all;
+              the profile and employee-link cards above remain visible. */}
+          {canViewRoleCatalog ? (
+            <UserRoleScopeEditor
+              canManage={canManage}
+              canSelectRoles={canSelectRoles}
+              form={form}
+              isPending={replaceMutation.isPending}
+              isRoleCatalogLoading={rolesQuery.isLoading}
+              onSubmit={submit}
+              roles={roles}
+              loadScopeOptions={scopeSelector.loadOptions}
+              scopeSelectorReady={scopeSelector.scopeReady}
+              scopeLabelAr={scopeLabelAr}
+            />
+          ) : null}
 
           <Dialog open={linkDialogOpen} onOpenChange={setLinkDialogOpen}>
             <DialogContent dir="rtl">

@@ -229,6 +229,42 @@ describe('AssetLineEditor', () => {
     expect(screen.getByLabelText('الرقم التسلسلي (اختياري)')).toHaveValue('SN-9001')
   })
 
+  it('hides the internal asset-number input when the page opts out, keeping the serial identity', () => {
+    // Ordinary Receiving: the institutional number is server-owned and
+    // allocated at posting, so the form must not offer it. The seeded number is
+    // left untouched here (the editor is presentation only); the page that owns
+    // the wire mapping strips it.
+    const { host } = createTestHost()
+    render(
+      host(
+        () => (
+          <AssetLineEditor
+            documentType="Receiving"
+            warehouseId={undefined}
+            allowAssetNumber={false}
+          />
+        ),
+        [{ ...SEEDED_LINE, assetInputs: [{ assetNumber: 'A-1001', serialNumber: 'SN-9001' }] }],
+      ),
+    )
+
+    expect(screen.queryByLabelText('رقم الأصل (اختياري)')).not.toBeInTheDocument()
+    expect(screen.queryByText(/رقم الأصل الداخلي فريد/)).not.toBeInTheDocument()
+    expect(screen.getByLabelText('الرقم التسلسلي (اختياري)')).toHaveValue('SN-9001')
+  })
+
+  it('keeps the internal asset-number input for Opening, which may carry an existing number', () => {
+    const { host } = createTestHost()
+    render(
+      host(
+        () => <AssetLineEditor documentType="Opening" warehouseId={undefined} />,
+        [{ ...SEEDED_LINE, assetInputs: [{ assetNumber: 'A-1001' }] }],
+      ),
+    )
+
+    expect(screen.getByLabelText('رقم الأصل (اختياري)')).toHaveValue('A-1001')
+  })
+
   /** The asset material picker is a dropdown with the code visible per option. */
   it('opens the asset material dropdown on focus with the code in the option label', async () => {
     useCatalogHandlers()
@@ -498,7 +534,7 @@ describe('AssetLineEditor', () => {
     await waitFor(() =>
       expect(onCapabilityGateChange).toHaveBeenLastCalledWith({
         status: 'blocked',
-        messageAr: 'العملية استلام غير مدعومة لهذا المستودع والمجال المطلوبين.',
+        messageAr: 'العملية فتح افتتاحي غير مدعومة لهذا المستودع والمجال المطلوبين.',
       }),
     )
   })

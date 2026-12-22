@@ -1,15 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import {
-  configure,
-  fireEvent,
-  getConfig,
-  render,
-  screen,
-  waitFor,
-  within,
-} from '@testing-library/react'
+import { configure, getConfig, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { ComponentProps, PropsWithChildren } from 'react'
+import type { PropsWithChildren } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { HttpResponse, http } from 'msw'
@@ -17,7 +9,6 @@ import { HttpResponse, http } from 'msw'
 import { errJson, okJson, okPageJson } from '@/test/msw/envelope'
 
 import { authSessionQueryKey } from '@/modules/auth/services/session-lifecycle'
-import type { UserFormValues } from '@/modules/admin/schemas/user.schemas'
 import {
   createEmployee,
   createRoleProjection,
@@ -49,39 +40,6 @@ vi.mock('@/shared/ui/toast-manager', () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }))
 
-/**
- * Test seam for the edit branch. The shared dialog's edit mode cannot submit
- * through its own validation (its reset omits the create-only schema fields) —
- * a pre-existing defect outside this slice. A button that calls `onSubmit`
- * directly lets the detail page's update wiring be exercised without touching
- * the dialog or the update contract.
- */
-const editSubmit = vi.hoisted(() => ({ values: null as UserFormValues | null }))
-
-vi.mock('@/modules/admin/components/user-form-dialog', async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import('@/modules/admin/components/user-form-dialog')>()
-  type DialogProps = ComponentProps<typeof actual.UserFormDialog>
-  return {
-    ...actual,
-    UserFormDialog: (props: DialogProps) => (
-      <>
-        <actual.UserFormDialog {...props} />
-        {props.open && props.user !== null ? (
-          <button
-            type="button"
-            onClick={() => {
-              if (editSubmit.values !== null) void props.onSubmit(editSubmit.values).catch(() => {})
-            }}
-          >
-            TEST SUBMIT EDIT
-          </button>
-        ) : null}
-      </>
-    ),
-  }
-})
-
 const API_BASE_URL = '/api/v1'
 const USER_ID = '00000000-0000-4000-8000-000000000099'
 const SITE_ID = '00000000-0000-4000-8000-000000000071'
@@ -100,18 +58,6 @@ const ROLE_B = createRoleProjection({
   allowedScopeTypes: ['Site', 'Warehouse'],
   rowVersion: 5,
 })
-
-/** Valid edit-mode values; only the three writable fields reach the request. */
-const EDIT_VALUES: UserFormValues = {
-  email: 'edited.user@eiams.local',
-  username: 'fixture.user',
-  firstName: 'عدّل',
-  lastName: 'المستخدم',
-  password: '',
-  roleId: '',
-  scopeType: 'Enterprise',
-  scopeId: '',
-}
 
 function PageWrapper({ children }: PropsWithChildren) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -166,7 +112,6 @@ afterEach(() => {
   permissions.canManage = true
   permissions.canViewRoles = true
   permissions.canManageOrg = true
-  editSubmit.values = null
   vi.mocked(toast.success).mockClear()
   vi.mocked(toast.error).mockClear()
 })
@@ -412,19 +357,29 @@ describe('UserDetailPage', { timeout: SUITE_TIMEOUT }, () => {
 
       render(<UserDetailPage />, { wrapper: PageWrapper })
 
-      // Without role-catalog access the role is shown from the assignment's own code,
-      // never invented and never fetched.
-      expect(await screen.findByText(ROLE_A.name)).toBeInTheDocument()
-      await waitFor(() => expect(roleCatalogRequests).toBe(0))
-
-      if (canManage) {
-        expect(screen.getByRole('button', { name: 'حفظ التعيين' })).toBeInTheDocument()
-        expect(screen.getByText(/تتطلب تغيير الدور صلاحية عرض الأدوار/u)).toBeInTheDocument()
-        expect(screen.queryByRole('button', { name: /إضافة تعيين/ })).not.toBeInTheDocument()
-      } else {
+      if (!canViewRoles) {
+        // Without admin.role.view the assignment is neither read nor rendered:
+        // the profile stays visible and the editor with all its controls is
+        // hidden entirely, so there is nothing to save or pick.
+        expect(await screen.findByText('بيانات الحساب')).toBeInTheDocument()
         expect(screen.queryByRole('button', { name: 'حفظ التعيين' })).not.toBeInTheDocument()
-        expect(screen.getByText(/عرض للقراءة فقط/u)).toBeInTheDocument()
+        expect(screen.queryByRole('combobox', { name: /الدور/ })).not.toBeInTheDocument()
+        expect(screen.queryByText(/عرض للقراءة فقط/u)).not.toBeInTheDocument()
+      } else {
+        // Without role-catalog access the role is shown from the assignment's own code,
+        // never invented and never fetched.
+        expect(await screen.findByText(ROLE_A.name)).toBeInTheDocument()
+
+        if (canManage) {
+          expect(screen.getByRole('button', { name: 'حفظ التعيين' })).toBeInTheDocument()
+          expect(screen.getByText(/تتطلب تغيير الدور صلاحية عرض الأدوار/u)).toBeInTheDocument()
+          expect(screen.queryByRole('button', { name: /إضافة تعيين/ })).not.toBeInTheDocument()
+        } else {
+          expect(screen.queryByRole('button', { name: 'حفظ التعيين' })).not.toBeInTheDocument()
+          expect(screen.getByText(/عرض للقراءة فقط/u)).toBeInTheDocument()
+        }
       }
+      await waitFor(() => expect(roleCatalogRequests).toBe(0))
     },
   )
 
@@ -489,6 +444,49 @@ describe('UserDetailPage', { timeout: SUITE_TIMEOUT }, () => {
     expect(screen.getByRole('button', { name: 'إعادة المحاولة' })).toBeInTheDocument()
   })
 
+  it('keeps the user profile visible without assignment controls when admin.role.view is missing', async () => {
+    // Route access needs only admin.user.view. Without admin.role.view the
+    // assignment read is gated off (the backend requires admin.role.view for
+    // it and would refuse with 403, mocked here); that must not blank the
+    // whole page — the profile read succeeded, so its details stay visible
+    // and no assignment editor or write control is offered.
+    permissions.canManage = false
+    permissions.canViewRoles = false
+    permissions.canManageOrg = false
+    server.use(
+      http.get(`${API_BASE_URL}/admin/users/${USER_ID}`, () =>
+        okJson(
+          createUserDetail({
+            id: USER_ID,
+            email: 'profile.only@eiams.local',
+            firstName: 'ملف',
+            lastName: 'فقط',
+          }),
+        ),
+      ),
+      http.get(`${API_BASE_URL}/admin/users/${USER_ID}/role-scope`, () =>
+        errJson(403, { code: 'FORBIDDEN', message: 'Forbidden' }),
+      ),
+    )
+
+    render(<UserDetailPage />, { wrapper: PageWrapper })
+
+    expect(await screen.findByText('بيانات الحساب')).toBeInTheDocument()
+    expect(await screen.findByText('profile.only@eiams.local')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'تفاصيل المستخدم' })).toBeInTheDocument()
+
+    // The whole page is not replaced by the fatal assignment ErrorState.
+    expect(
+      screen.queryByRole('heading', { name: 'تعذّر تحميل تعيين المستخدم' }),
+    ).not.toBeInTheDocument()
+
+    // No assignment editor or write controls are shown.
+    expect(screen.queryByRole('button', { name: 'حفظ التعيين' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: /الدور/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: /النطاق/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /إضافة تعيين/ })).not.toBeInTheDocument()
+  })
+
   it('offers unlink only for a suspended account linked to an inactive employee', async () => {
     const employeeId = '00000000-0000-4000-8000-000000000052'
     seedEnterpriseAssignment()
@@ -546,6 +544,19 @@ describe('UserDetailPage', { timeout: SUITE_TIMEOUT }, () => {
 
     // The default fixture has no linked employee, so link is the offered control.
     expect(await screen.findByRole('button', { name: 'ربط موظف' })).toBeInTheDocument()
+  })
+
+  it('shows the link control with organization.manage alone, without admin.user.manage', async () => {
+    // FQ06: link/unlink require only employees.manage (= organization.manage)
+    // on the backend, so a viewer without admin.user.manage still gets the
+    // employee link control (and stays without the user-edit action).
+    permissions.canManage = false
+    permissions.canManageOrg = true
+    seedEnterpriseAssignment()
+    render(<UserDetailPage />, { wrapper: PageWrapper })
+
+    expect(await screen.findByRole('button', { name: 'ربط موظف' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'تعديل' })).not.toBeInTheDocument()
   })
 
   it('hides the link control for a user manager without organization.manage', async () => {
@@ -650,12 +661,19 @@ describe('UserDetailPage', { timeout: SUITE_TIMEOUT }, () => {
   it('submits the update with the loaded rowVersion, closes the dialog and stays on the page', async () => {
     const user = userEvent.setup()
     const receivedBodies: unknown[] = []
-    editSubmit.values = EDIT_VALUES
     seedEnterpriseAssignment()
     server.use(
       http.get(`${API_BASE_URL}/employees`, () => okPageJson([])),
       http.get(`${API_BASE_URL}/admin/users/${USER_ID}`, () =>
-        okJson(createUserDetail({ id: USER_ID, rowVersion: 7 })),
+        okJson(
+          createUserDetail({
+            id: USER_ID,
+            email: 'seeded.user@eiams.local',
+            firstName: 'أحمد',
+            lastName: 'محمد',
+            rowVersion: 7,
+          }),
+        ),
       ),
       http.put(`${API_BASE_URL}/admin/users/${USER_ID}`, async ({ request }) => {
         receivedBodies.push(await request.json())
@@ -666,17 +684,21 @@ describe('UserDetailPage', { timeout: SUITE_TIMEOUT }, () => {
     render(<UserDetailPage />, { wrapper: PageWrapper })
 
     await user.click(await screen.findByRole('button', { name: 'تعديل' }))
-    // The seam button lives in the page content, which the modal marks inert;
-    // fireEvent dispatches straight to it, unlike userEvent's pointer checks.
-    fireEvent.click(screen.getByText('TEST SUBMIT EDIT'))
+    const dialog = await screen.findByRole('dialog')
+    const email = within(dialog).getByLabelText('البريد الإلكتروني')
+    await user.clear(email)
+    await user.type(email, 'edited.user@eiams.local')
+    await user.click(within(dialog).getByRole('button', { name: 'حفظ التعديلات' }))
 
+    // Red-sensitive on the exact body: the update carries ONLY the intended
+    // metadata and the version the detail read actually loaded (7) - no
+    // username, password, role or scope, and never a hardcoded/zero version.
     await waitFor(() =>
       expect(receivedBodies).toEqual([
         {
-          email: EDIT_VALUES.email,
-          firstName: EDIT_VALUES.firstName,
-          lastName: EDIT_VALUES.lastName,
-          // The detail read's version, never 0 or a status/username field.
+          email: 'edited.user@eiams.local',
+          firstName: 'أحمد',
+          lastName: 'محمد',
           expectedRowVersion: 7,
         },
       ]),
@@ -688,7 +710,6 @@ describe('UserDetailPage', { timeout: SUITE_TIMEOUT }, () => {
 
   it('keeps the dialog open on a stale-version rejection without reporting success', async () => {
     const user = userEvent.setup()
-    editSubmit.values = EDIT_VALUES
     seedEnterpriseAssignment()
     server.use(
       http.get(`${API_BASE_URL}/employees`, () => okPageJson([])),
@@ -700,7 +721,8 @@ describe('UserDetailPage', { timeout: SUITE_TIMEOUT }, () => {
     render(<UserDetailPage />, { wrapper: PageWrapper })
 
     await user.click(await screen.findByRole('button', { name: 'تعديل' }))
-    fireEvent.click(screen.getByText('TEST SUBMIT EDIT'))
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: 'حفظ التعديلات' }))
 
     await waitFor(() => expect(toast.error).toHaveBeenCalled())
     // The conflict is explained for THIS entity, not with the shared fallback text.

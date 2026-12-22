@@ -17,8 +17,11 @@ export type AuthSessionStatus = 'initializing' | 'authenticated' | 'unauthentica
 
 export interface AuthSessionState {
   status: AuthSessionStatus
+  noAssignment: boolean
   installLogin: (response: AuthTokenResponse) => void
   markAuthenticated: () => void
+  markNoAssignment: () => void
+  clearNoAssignment: () => void
   clearSession: () => void
 }
 
@@ -32,14 +35,17 @@ export type AuthSessionStore = UseBoundStore<StoreApi<AuthSessionState>>
 export function createAuthSessionStore(adapter: SessionAdapter): AuthSessionStore {
   const store = create<AuthSessionState>((set) => ({
     status: 'initializing',
+    noAssignment: false,
     installLogin: (response) => {
       adapter.installTokenResponse(response)
-      set({ status: 'authenticated' })
+      set({ status: 'authenticated', noAssignment: false })
     },
-    markAuthenticated: () => set({ status: 'authenticated' }),
+    markAuthenticated: () => set({ status: 'authenticated', noAssignment: false }),
+    markNoAssignment: () => set({ status: 'unauthenticated', noAssignment: true }),
+    clearNoAssignment: () => set({ noAssignment: false }),
     clearSession: () => {
       adapter.clearAccessToken()
-      set({ status: 'unauthenticated' })
+      set({ status: 'unauthenticated', noAssignment: false })
     },
   }))
 

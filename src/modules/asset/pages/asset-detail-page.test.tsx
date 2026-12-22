@@ -4,7 +4,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { HttpResponse, http } from 'msw'
 import type { PropsWithChildren } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type {
   AssetCustodyTimelineRow,
@@ -13,7 +13,7 @@ import type {
 } from '@/modules/asset/types/asset.types'
 import { server } from '@/test/msw/server'
 import { createQueryClient } from '@/shared/services/query.client'
-import { formatDateTime } from '@/shared/utils/format'
+import { formatDateTime, formatNumber } from '@/shared/utils/format'
 
 import AssetDetailPage from './asset-detail-page'
 
@@ -26,6 +26,21 @@ vi.mock('@/modules/auth/hooks/use-active-scope-context', () => ({
     activeScopeCacheKey: { kind: 'enterprise' } as unknown,
   }),
 }))
+
+const permissions = vi.hoisted(() => ({ canViewAudit: true }))
+
+vi.mock('@/modules/auth/hooks/use-permission', () => ({
+  usePermission: () => ({
+    has: (code: string) => code === 'audit.view' && permissions.canViewAudit,
+    hasAll: (codes: readonly string[]) =>
+      codes.every((code) => code === 'audit.view' && permissions.canViewAudit),
+    hasAny: () => false,
+  }),
+}))
+
+afterEach(() => {
+  permissions.canViewAudit = true
+})
 
 /** The LIVE `GET /assets/{assetId}` row (`AssetDetailsResponse`). */
 function assetDetails(overrides: Partial<AssetDetails> = {}): AssetDetails {
@@ -205,6 +220,62 @@ describe('AssetDetailPage', () => {
     expect(await screen.findByText('لا توجد عهدة مسجّلة لهذا الأصل.')).toBeInTheDocument()
   })
 
+  // FQ16-17 (ع2): the full custody history page /assets/:assetId/custody was
+  // routed but had no UI entry anywhere, so a user could never discover it.
+  // The detail section is the natural entry point and must offer it even when
+  // the inline timeline happens to be complete.
+  it('links the custody section to the full custody history page when the timeline is complete', async () => {
+    useDetailHandlers()
+    renderPage()
+
+    // The inline rows still render exactly as before.
+    expect(await screen.findByText(/الحائز: وحدة تنظيمية/)).toBeInTheDocument()
+
+    const link = screen.getByRole('link', { name: 'عرض سجل العهدة الكامل' })
+    expect(link).toHaveAttribute('href', `/assets/${ASSET_ID}/custody`)
+    // A complete timeline makes no truncation claim.
+    expect(screen.queryByText(/عُرضت أول/)).not.toBeInTheDocument()
+  })
+
+  // FQ16-17 (ع4): the detail section rendered only `items`, while the service
+  // walks at most ten pages (asset.service.ts MAX_ASSET_CUSTODY_TIMELINE_PAGES)
+  // and reports `isTruncated` when the cap bit. Ignoring it presented a partial
+  // ledger as the whole history. The section must say the result is partial and
+  // point at the full page instead.
+  it('shows the truncation notice and the full-history link when the page cap stops the walk', async () => {
+    server.use(
+      http.get(`${API_BASE_URL}/assets/${ASSET_ID}`, () => okJson(assetDetails())),
+      http.get(`${API_BASE_URL}/assets/${ASSET_ID}/current-status`, () => okJson(currentStatus())),
+      http.get(`${API_BASE_URL}/assets/${ASSET_ID}/custody-timeline`, ({ request }) => {
+        const page = Number(new URL(request.url).searchParams.get('page') ?? '1')
+        return okPageJson(
+          [
+            buildTimelineEntry({
+              custodyId: `77777777-7777-4777-8777-77777777777${page % 10}`,
+              fromUtc: '2026-08-24T08:00:00.000Z',
+            }),
+          ],
+          { page, pageSize: 100, totalCount: 1100, totalPages: 11 },
+        )
+      }),
+      http.get(`${API_BASE_URL}/assets/${ASSET_ID}/movements`, () => okPageJson([])),
+    )
+    renderPage()
+
+    // Ten pages were walked, so ten rows are on screen and the server reported
+    // 1,100 in total.
+    const notice = await screen.findByText(
+      `عُرضت أول ${formatNumber(10)} من ${formatNumber(1100)} سطرًا.`,
+    )
+    expect(notice).toHaveAttribute('role', 'status')
+
+    const link = screen.getByRole('link', { name: 'عرض سجل العهدة الكامل' })
+    expect(link).toHaveAttribute('href', `/assets/${ASSET_ID}/custody`)
+
+    // The rows the walk did fetch still render.
+    expect(screen.getAllByText(/الحائز: وحدة تنظيمية/).length).toBeGreaterThan(0)
+  })
+
   // e24-t08: this page is the second surface rendering the same append-only
   // custody data as /assets/:assetId/custody-timeline. Live row uses
   // `fromUtc` / `toUtc` (D-INT-02). It rendered `fromTs` as a raw ISO string
@@ -363,5 +434,31 @@ describe('AssetDetailPage', () => {
 
     expect(await screen.findByText('تعذّر تحميل الأصل')).toBeInTheDocument()
     expect(screen.queryByText('لم يتم العثور على الأصل.')).not.toBeInTheDocument()
+  })
+
+  // FQ18-M3: asset detail hands its loaded record to the audit explorer as
+  // that explorer's initial filter (`Asset` is `KnownAuditEntityTypes`'s exact
+  // canonical name). The audit trail read itself remains gated by audit.view.
+  it("links this asset's audit trail with Asset as the exact entity type and the loaded id", async () => {
+    useDetailHandlers()
+    renderPage()
+
+    const link = await screen.findByRole('link', { name: 'عرض في سجل التدقيق' })
+    expect(link).toHaveAttribute(
+      'href',
+      `/audit?entityType=Asset&entityId=${encodeURIComponent(ASSET_ID)}`,
+    )
+  })
+
+  it('hides the audit trail link when the session lacks audit.view', async () => {
+    permissions.canViewAudit = false
+    useDetailHandlers()
+    renderPage()
+
+    // The asset itself still renders, and the un-gated custody link stays.
+    expect(await screen.findByText('AST-2024-C01')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'عرض سجل العهدة الكامل' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'عرض في سجل التدقيق' })).not.toBeInTheDocument()
+    expect(document.querySelector('a[href^="/audit?entityType=Asset"]')).toBeNull()
   })
 })

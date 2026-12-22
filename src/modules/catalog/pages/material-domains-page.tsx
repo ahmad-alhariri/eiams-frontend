@@ -64,6 +64,7 @@ function MaterialDomainsPage() {
     [currentPage, pageSize, status],
   )
   const domainsQuery = useMaterialDomainsQuery(domainsQueryInput)
+  const { refetch: refetchDomains } = domainsQuery
   const createMutation = useCreateMaterialDomainMutation()
   const updateMutation = useUpdateMaterialDomainMutation()
   const statusMutation = useSetMaterialDomainStatusMutation()
@@ -115,8 +116,9 @@ function MaterialDomainsPage() {
   /**
    * One command, two directions: `PUT /catalog/domains/{id}/status` takes the
    * enum ORDINAL, which the hook derives from the status the row actually
-   * carries. A 409/404 surfaces as an Arabic toast and nothing about the row is
-   * assumed to have changed.
+   * carries. A 409/404 is reported in Arabic and the captured row is dropped:
+   * its status and version may no longer be the server's, so the dialog is
+   * closed and the list re-read instead of resending the same request.
    */
   const confirmStatusChange = useCallback(async () => {
     if (statusTarget === null) return
@@ -124,7 +126,10 @@ function MaterialDomainsPage() {
 
     try {
       await statusMutation.mutateAsync({ domainId: statusTarget.id, status: nextStatus })
-    } catch {
+    } catch (error: unknown) {
+      reportApiError(error)
+      setStatusTarget(null)
+      void refetchDomains()
       return
     }
 
@@ -135,7 +140,7 @@ function MaterialDomainsPage() {
           : 'تم تنشيط المجال من جديد.',
     })
     setStatusTarget(null)
-  }, [statusMutation, statusTarget])
+  }, [refetchDomains, statusMutation, statusTarget])
 
   const columns = useMemo(
     () =>

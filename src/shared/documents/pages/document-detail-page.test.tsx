@@ -536,7 +536,7 @@ describe('DocumentDetailPage', () => {
     expect(screen.queryByRole('button', { name: 'عكس' })).not.toBeInTheDocument()
   })
 
-  it('reverses an Opening document through the bodyless reversals route and reuses the idempotency key after 409 recovery', async () => {
+  it('reverses an Opening document through the reversals route with version and reason and reuses the idempotency key after 409 recovery', async () => {
     const store = {
       document: createWarehouseDocument({
         documentId: DOCUMENT_ID,
@@ -554,7 +554,13 @@ describe('DocumentDetailPage', () => {
 
     server.use(
       http.get(`${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}`, () =>
-        okJson(wireDocumentDetails(store.document)),
+        // Mirror the backend detail read: `reversedByDocumentId` is set for
+        // ANY linked compensating row once the reversal exists, and is null
+        // before it.
+        okJson({
+          ...wireDocumentDetails(store.document),
+          reversedByDocumentId: reversalDocumentId ?? null,
+        }),
       ),
       http.get(`${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}/history`, () =>
         okJson(
@@ -568,8 +574,8 @@ describe('DocumentDetailPage', () => {
       http.get(`${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}/policy`, () =>
         okJson(toWirePolicy(store.document)),
       ),
-      // `POST /{documentId}/reversals` takes NO body and answers `201 { id }`
-      // for the NEW compensating document.
+      // `POST /{documentId}/reversals` carries the confirmed expected version
+      // and reason and answers `201 { id }` for the NEW compensating document.
       http.post(
         `${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}/reversals`,
         async ({ request }) => {
@@ -618,7 +624,12 @@ describe('DocumentDetailPage', () => {
     fireEvent.click(within(firstConfirm).getByRole('button', { name: 'عكس' }))
 
     await screen.findByRole('alertdialog', { name: 'تعديل متزامن على السند' })
-    expect(reverseRequests).toEqual([{ body: '', idempotencyKey: expect.any(String) }])
+    expect(reverseRequests).toEqual([
+      {
+        body: JSON.stringify({ expectedRowVersion: 1, reason: 'تصحيح رصيد افتتاحي مكرر' }),
+        idempotencyKey: expect.any(String),
+      },
+    ])
     expect(store.document.documentStatus).toBe('Posted')
     expect(screen.getAllByText('مرحّل').length).toBeGreaterThan(0)
     // The conflict dialog makes the underlying page inert, so inspect the
@@ -626,6 +637,10 @@ describe('DocumentDetailPage', () => {
     expect(within(container).getByText('عكس', { selector: 'button' })).toBeInTheDocument()
     expect(screen.queryByText('معكوس')).not.toBeInTheDocument()
     expect(container.querySelector('[data-event-action="Reversed"]')).not.toBeInTheDocument()
+    // The 409 created nothing, so no compensating-document link may exist
+    // yet. (The conflict dialog makes the page inert, so this reads the
+    // rendered subtree rather than the accessibility tree.)
+    expect(container.querySelector('[data-slot="reversal-document-link"]')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'تحميل النسخة الأحدث' }))
     await waitFor(() =>
@@ -656,6 +671,178 @@ describe('DocumentDetailPage', () => {
     await waitFor(() =>
       expect(container.querySelector('[data-event-action="Reversed"]')).toBeInTheDocument(),
     )
+    // The same refetched detail carries the backend's `reversedByDocumentId`,
+    // so the compensating document is reachable from this page on the same
+    // route type as the source.
+    const reversalLink = await screen.findByRole('link', { name: 'عرض سند العكس' })
+    expect(reversalLink).toHaveAttribute('href', `/documents/opening/${reversalDocumentId}`)
+  })
+
+  // FQ09: the reversal route answers 201 for a NEW compensating Draft; the
+  // source itself is NOT mutated by that call (the backend leaves it
+  // Posted) and only becomes Reversed when the compensating document is
+  // later posted. The invalidation refetch therefore still shows the Posted
+  // original, now carrying `reversedByDocumentId` on its detail read, and
+  // the page links that Draft in place instead of implying a flip.
+  it('links the compensating Draft created by a 201 reversal from the still-Posted original, persisted across a remount', async () => {
+    const REVERSAL_DOCUMENT_ID = '00000000-0000-4000-8000-0000000002bd'
+    const store = {
+      document: createWarehouseDocument({
+        documentId: DOCUMENT_ID,
+        documentType: 'Opening',
+        documentStatus: 'Posted',
+        rowVersion: 1,
+        policy: createDocumentPolicy({ documentId: DOCUMENT_ID, documentStatus: 'Posted' }),
+      }),
+    }
+    const events = deriveLifecycleEvents(store.document)
+    const reverseRequests: { body: string; idempotencyKey: string | null }[] = []
+    let reversalCreated = false
+
+    server.use(
+      http.get(`${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}`, () =>
+        okJson({
+          ...wireDocumentDetails(store.document),
+          reversedByDocumentId: reversalCreated ? REVERSAL_DOCUMENT_ID : null,
+        }),
+      ),
+      http.get(`${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}/history`, () =>
+        okJson(
+          wireDocumentHistory(events, {
+            documentId: DOCUMENT_ID,
+            currentStatus: store.document.documentStatus,
+            currentRowVersion: store.document.rowVersion,
+          }),
+        ),
+      ),
+      http.get(`${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}/policy`, () =>
+        okJson(toWirePolicy(store.document)),
+      ),
+      http.post(
+        `${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}/reversals`,
+        async ({ request }) => {
+          reverseRequests.push({
+            body: await request.text(),
+            idempotencyKey: request.headers.get('Idempotency-Key'),
+          })
+          reversalCreated = true
+          // Deliberately NO store mutation: creating the compensating Draft
+          // does not change the source row.
+          return apiJson({ id: REVERSAL_DOCUMENT_ID }, { status: 201 })
+        },
+      ),
+    )
+
+    const firstMount = render(<DocumentDetailPage />, {
+      wrapper: createWrapper(`/documents/opening/${DOCUMENT_ID}`),
+    })
+
+    await screen.findByRole('button', { name: 'عكس' })
+    // Before any reversal exists there is nothing to link to.
+    expect(screen.queryByRole('link', { name: 'عرض سند العكس' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'عكس' }))
+    const confirm = await screen.findByRole('alertdialog', { name: 'تأكيد الإجراء' })
+    fireEvent.change(within(confirm).getByLabelText('سبب الإجراء'), {
+      target: { value: 'تصحيح رصيد افتتاحي مكرر' },
+    })
+    fireEvent.click(within(confirm).getByRole('button', { name: 'عكس' }))
+
+    const reversalLink = await screen.findByRole('link', { name: 'عرض سند العكس' })
+    expect(reversalLink).toHaveAttribute('href', `/documents/opening/${REVERSAL_DOCUMENT_ID}`)
+    // Version + confirmed reason travel in the body; one user-approved intent, one key.
+    expect(reverseRequests).toEqual([
+      {
+        body: JSON.stringify({ expectedRowVersion: 1, reason: 'تصحيح رصيد افتتاحي مكرر' }),
+        idempotencyKey: expect.any(String),
+      },
+    ])
+    // The mock never mutated the source, and the refetched page still shows
+    // the authoritative Posted original in place.
+    expect(store.document).toMatchObject({ documentStatus: 'Posted', rowVersion: 1 })
+    expect(screen.getAllByText('مرحّل').length).toBeGreaterThan(0)
+    expect(screen.queryByText('معكوس')).not.toBeInTheDocument()
+    expect(
+      firstMount.container.querySelector('[data-event-action="Reversed"]'),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { level: 1, name: /EIAMS-DOC-2024-0001/ }),
+    ).toBeInTheDocument()
+
+    // Reload persistence: a fresh mount (fresh QueryClient) re-reads the
+    // detail and the link is still there — it was never component state —
+    // and no second reversal is fired to get it.
+    firstMount.unmount()
+    render(<DocumentDetailPage />, {
+      wrapper: createWrapper(`/documents/opening/${DOCUMENT_ID}`),
+    })
+    const persistedLink = await screen.findByRole('link', { name: 'عرض سند العكس' })
+    expect(persistedLink).toHaveAttribute('href', `/documents/opening/${REVERSAL_DOCUMENT_ID}`)
+    expect(reverseRequests).toHaveLength(1)
+  })
+
+  it('links back to the source document from a compensating Draft detail', async () => {
+    const REVERSAL_DOCUMENT_ID = '00000000-0000-4000-8000-0000000002bd'
+    const draft = createWarehouseDocument({
+      documentId: REVERSAL_DOCUMENT_ID,
+      documentType: 'Opening',
+      documentStatus: 'Draft',
+      rowVersion: 1,
+    })
+
+    server.use(
+      http.get(`${API_BASE_URL}/warehouse-documents/${REVERSAL_DOCUMENT_ID}`, () =>
+        okJson({ ...wireDocumentDetails(draft), reversalOfDocumentId: DOCUMENT_ID }),
+      ),
+      ...createWarehouseDocumentHistoryHandler(deriveLifecycleEvents(draft)),
+      ...createWarehouseDocumentPolicyHandler(draft),
+    )
+
+    render(<DocumentDetailPage />, {
+      wrapper: createWrapper(`/documents/opening/${REVERSAL_DOCUMENT_ID}`),
+    })
+
+    const sourceLink = await screen.findByRole('link', { name: 'عرض السند الأصلي' })
+    expect(sourceLink).toHaveAttribute('href', `/documents/opening/${DOCUMENT_ID}`)
+    expect(screen.queryByRole('link', { name: 'عرض سند العكس' })).not.toBeInTheDocument()
+  })
+
+  // F-01: the detail read is by id alone, so the URL segment can disagree
+  // with the loaded document's server type. Reversal hrefs must follow the
+  // validated server type (Opening here), never the mismatched Receiving
+  // segment — otherwise the link lands in the wrong module's renderer.
+  it('derives reversal links from the loaded Opening document type on a mismatched Receiving URL', async () => {
+    const REVERSAL_DOCUMENT_ID = '00000000-0000-4000-8000-0000000002bd'
+    const SOURCE_DOCUMENT_ID = '00000000-0000-4000-8000-0000000002be'
+    const document = createWarehouseDocument({
+      documentId: DOCUMENT_ID,
+      documentType: 'Opening',
+      documentStatus: 'Posted',
+      rowVersion: 2,
+    })
+
+    server.use(
+      http.get(`${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}`, () =>
+        okJson({
+          ...wireDocumentDetails(document),
+          reversedByDocumentId: REVERSAL_DOCUMENT_ID,
+          reversalOfDocumentId: SOURCE_DOCUMENT_ID,
+        }),
+      ),
+      ...createWarehouseDocumentHistoryHandler(deriveLifecycleEvents(document)),
+      ...createWarehouseDocumentPolicyHandler(document),
+    )
+
+    render(<DocumentDetailPage />, {
+      wrapper: createWrapper(`/documents/receiving/${DOCUMENT_ID}`),
+    })
+
+    const reversalLink = await screen.findByRole('link', { name: 'عرض سند العكس' })
+    expect(reversalLink).toHaveAttribute('href', `/documents/opening/${REVERSAL_DOCUMENT_ID}`)
+    expect(reversalLink.getAttribute('href')).not.toContain('/receiving/')
+    const sourceLink = screen.getByRole('link', { name: 'عرض السند الأصلي' })
+    expect(sourceLink).toHaveAttribute('href', `/documents/opening/${SOURCE_DOCUMENT_ID}`)
+    expect(sourceLink.getAttribute('href')).not.toContain('/receiving/')
   })
 
   it('shows a loading state while the server responds', async () => {
@@ -837,6 +1024,68 @@ describe('DocumentDetailPage', () => {
 
     // The success cache write + detail invalidation refetched the document.
     await waitFor(() => expect(detailRequests).toBeGreaterThan(before))
+  })
+
+  // FQ10: the live policy marks Revise `reasonRequired: true` without a
+  // confirmation, so the reason dialog must open for it and the collected
+  // reason must travel in the return-to-draft body beside the rowVersion.
+  it('collects a Revise reason when the policy requires it and sends version + reason to return-to-draft', async () => {
+    const document = createWarehouseDocument({
+      documentId: DOCUMENT_ID,
+      documentStatus: 'Rejected',
+      rowVersion: 3,
+      policy: createDocumentPolicy({
+        documentId: DOCUMENT_ID,
+        documentStatus: 'Rejected',
+        rowVersion: 3,
+        signedOriginalSatisfied: true,
+        actions: actionsForDocumentStatus('Rejected').map((availability) =>
+          availability.action === 'Revise'
+            ? createActionAvailability('Revise', { reasonRequired: true })
+            : availability,
+        ),
+      }),
+    })
+    const reviseBodies: string[] = []
+
+    server.use(
+      ...createWarehouseDocumentDetailHandler(document),
+      ...createWarehouseDocumentHistoryHandler(deriveLifecycleEvents(document)),
+      ...createWarehouseDocumentPolicyHandler(document),
+      http.post(
+        `${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}/return-to-draft`,
+        async ({ request }) => {
+          reviseBodies.push(await request.text())
+          return okJson({})
+        },
+      ),
+    )
+
+    render(<DocumentDetailPage />, {
+      wrapper: createWrapper(`/documents/receiving/${DOCUMENT_ID}`),
+    })
+
+    const reviseButton = await screen.findByRole('button', { name: 'مراجعة' })
+    fireEvent.click(reviseButton)
+
+    const dialog = await screen.findByRole('alertdialog', { name: 'تأكيد الإجراء' })
+    expect(within(dialog).getByLabelText('سبب الإجراء')).toBeInTheDocument()
+
+    // Empty reason: blocked in Arabic, nothing on the wire.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'مراجعة' }))
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('سبب الإجراء مطلوب')
+    expect(reviseBodies).toHaveLength(0)
+
+    fireEvent.change(within(dialog).getByLabelText('سبب الإجراء'), {
+      target: { value: 'تصحيح الرقم التسلسلي للمادة' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'مراجعة' }))
+
+    await waitFor(() => expect(reviseBodies).toHaveLength(1))
+    expect(JSON.parse(reviseBodies[0]!)).toEqual({
+      expectedRowVersion: 3,
+      reason: 'تصحيح الرقم التسلسلي للمادة',
+    })
   })
 
   it('renders upload controls in the attachments panel for a Draft document', async () => {

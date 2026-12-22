@@ -52,6 +52,7 @@ function UnitsOfMeasurePage() {
     [currentPage, pageSize],
   )
   const unitsQuery = useUnitsOfMeasureQuery(unitsQueryInput)
+  const { refetch: refetchUnits } = unitsQuery
   const createMutation = useCreateUnitOfMeasureMutation()
   const updateMutation = useUpdateUnitOfMeasureMutation()
   const statusMutation = useSetUnitOfMeasureStatusMutation()
@@ -110,7 +111,13 @@ function UnitsOfMeasurePage() {
 
     try {
       await statusMutation.mutateAsync({ unitId: statusTarget.id, status: nextStatus })
-    } catch {
+    } catch (error: unknown) {
+      // Report the refusal, then drop the captured row: its version may be the
+      // one the server just refused, so it is never sent again; the re-read
+      // gives the next attempt the server's current row.
+      reportApiError(error)
+      setStatusTarget(null)
+      void refetchUnits()
       return
     }
 
@@ -121,7 +128,7 @@ function UnitsOfMeasurePage() {
           : 'تم تنشيط الوحدة من جديد.',
     })
     setStatusTarget(null)
-  }, [statusMutation, statusTarget])
+  }, [refetchUnits, statusMutation, statusTarget])
 
   const columns = useMemo(
     () =>

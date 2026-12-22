@@ -66,7 +66,7 @@ A government-grade **Document-Driven** inventory and asset management system. Ev
 | Icons        | Tabler Icons                                                                   |
 | Date         | Day.js                                                                         |
 | File Upload  | react-dropzone                                                                 |
-| PDF          | Browser print (`window.print()` via the shared `PrintButton`) for report exports |
+| Export       | Server-generated synchronous CSV download for report exports; print of reports is sunset (browser print via the shared `PrintButton` is not an export path) |
 | Testing      | Vitest + Testing Library + MSW                                                 |
 | API Types    | Handwritten per-module wire contracts (D-INT-02 / ADR-0001), behind the shared `ApiTransport` |
 
@@ -111,7 +111,7 @@ src/
 | `custody/`         | Custody assignment, transfer, return, history          |
 | `audit/`           | Audit logs, ledger verification                        |
 | `admin/`           | Administration, system settings                        |
-| `reports/`         | Dashboards, KPIs, printable reports                    |
+| `reports/`         | Dashboards, KPIs, CSV report exports                   |
 
 ### Shared Layer Components
 

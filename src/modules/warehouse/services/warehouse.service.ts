@@ -9,6 +9,7 @@ import type {
   WarehouseMaterialSetting,
   WarehouseCreateRequest,
   WarehouseUpdateRequest,
+  SetWarehouseStatusRequest,
   GrantWarehouseCapabilityRequest,
   AddWarehouseCapabilityOperationRequest,
   CreateWarehouseMaterialSettingRequest,
@@ -25,6 +26,9 @@ import { pathWithId } from '@/shared/services/api-path'
 
 const WAREHOUSES_PATH = '/warehouses'
 const WAREHOUSE_PATH = '/warehouses/{warehouseId}'
+// The status write is its own route: the update body carries no `status`, and
+// this command carries nothing but the status ordinal + concurrency token.
+const WAREHOUSE_STATUS_PATH = '/warehouses/{warehouseId}/status'
 const WAREHOUSE_INITIALIZATION_PATH = '/warehouses/{warehouseId}/initialization'
 const WAREHOUSE_CAPABILITIES_PATH = '/warehouses/{warehouseId}/capabilities'
 // Capability + operation commands live on the standalone resource, not under
@@ -104,6 +108,7 @@ export interface WarehouseService {
   ) => Promise<ResourceIdResponse>
   createWarehouse: (request: WarehouseCreateRequest) => Promise<ResourceIdResponse>
   updateWarehouse: (warehouseId: string, request: WarehouseUpdateRequest) => Promise<void>
+  setWarehouseStatus: (warehouseId: string, request: SetWarehouseStatusRequest) => Promise<void>
   listWarehouseCapabilities: (
     warehouseId: string,
     context?: RequestContext,
@@ -184,6 +189,16 @@ export function createWarehouseService(transport: ApiTransport): WarehouseServic
     async updateWarehouse(warehouseId, request) {
       await transport.requestEmpty({
         path: pathWithId(WAREHOUSE_PATH, '{warehouseId}', warehouseId),
+        method: 'PUT',
+        body: request,
+      })
+    },
+
+    async setWarehouseStatus(warehouseId, request) {
+      // The route answers 200 with an empty ApiResponse payload; `requestEmpty`
+      // resolves void and lets the envelope's error branch reject normally.
+      await transport.requestEmpty({
+        path: pathWithId(WAREHOUSE_STATUS_PATH, '{warehouseId}', warehouseId),
         method: 'PUT',
         body: request,
       })

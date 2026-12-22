@@ -64,10 +64,34 @@ function WarehousesListPage() {
   const navigate = useNavigate()
   const { has } = usePermission()
   const canManage = has('warehouse.manage')
+  // `GET /sites` is guarded by `organization.view` on the server
+  // (GetSitesController.cs:19, PermissionCodes.Sites.View), which a
+  // warehouse-only reader does not hold. The sites list is an OPTIONAL
+  // label/filter source here, so its absence must never block the warehouse
+  // read: skip the request entirely rather than let a 403 fail the page.
+  const canViewSites = has('organization.view')
   const pagination = useServerPagination()
   const { page: currentPage, pageSize, setPage, setPageSize } = pagination
   const [search, setSearch] = useState('')
   const [siteId, setSiteId] = useState<string | undefined>()
+
+  // Clear the retained selection when organization.view is revoked, so a
+  // later re-grant starts from "all sites" instead of silently re-applying a
+  // filter the user could not see in the meantime. React's documented
+  // "adjust state during render" pattern: an effect would clear the state only
+  // AFTER the first unauthorized render, leaving that render free to hand the
+  // stale siteId to the warehouse query.
+  const [siteIdPermission, setSiteIdPermission] = useState(canViewSites)
+  if (siteIdPermission !== canViewSites) {
+    setSiteIdPermission(canViewSites)
+    if (!canViewSites && siteId !== undefined) {
+      setSiteId(undefined)
+    }
+  }
+
+  // Derive the effective filter during render as well, so the query never
+  // sends a siteId the current permissions cannot honour, not even once.
+  const effectiveSiteId = canViewSites ? siteId : undefined
   const [status, setStatus] = useState<RecordStatus | undefined>()
   const [dialogWarehouse, setDialogWarehouse] = useState<Warehouse | null | undefined>(undefined)
   // Set only from the id returned by a successful create, so the next-steps
@@ -85,15 +109,18 @@ function WarehousesListPage() {
       page: currentPage,
       pageSize,
       ...(search === '' ? {} : { search }),
-      ...(siteId === undefined ? {} : { siteId }),
+      ...(effectiveSiteId === undefined ? {} : { siteId: effectiveSiteId }),
       ...(status === undefined ? {} : { status }),
     }),
-    [currentPage, pageSize, search, siteId, status],
+    [currentPage, pageSize, search, effectiveSiteId, status],
   )
   const warehousesQuery = useWarehousesQuery(warehousesQueryInput)
   // One-based like every other list read (org.service clamps anyway, so this is
   // the honest value rather than a lying zero).
-  const sitesQuery = useSitesQuery({ page: 1, pageSize: MAX_WIRE_PAGE_SIZE })
+  const sitesQuery = useSitesQuery(
+    { page: 1, pageSize: MAX_WIRE_PAGE_SIZE },
+    { enabled: canViewSites },
+  )
   const createMutation = useCreateWarehouseMutation()
   const updateMutation = useUpdateWarehouseMutation()
   const submitFeedback = useSubmitFeedback()
@@ -101,9 +128,15 @@ function WarehousesListPage() {
   // `siteId` is a FLAT field on a warehouse record — the wire carries no nested
   // site object and no site label. The sites list already feeds the filter, so
   // the same dataset joins the label by id.
+  // Guard the join with the permission, not just the query state: a disabled
+  // query can still expose data cached by an earlier authorized session/scope,
+  // and a stale label would be shown to a user who may no longer read sites.
   const siteNameById = useMemo(
-    () => new Map((sitesQuery.data?.items ?? []).map((site) => [site.id, site.name])),
-    [sitesQuery.data],
+    () =>
+      new Map(
+        (canViewSites ? (sitesQuery.data?.items ?? []) : []).map((site) => [site.id, site.name]),
+      ),
+    [canViewSites, sitesQuery.data],
   )
 
   const handleSearchChange = useCallback(
@@ -229,22 +262,24 @@ function WarehousesListPage() {
         subtitle="دليل المستودعات المخوّلة ضمن نطاق العمل الحالي، للعرض والبحث فقط."
         toolbar={
           <div className="grid w-full gap-3 sm:w-auto sm:grid-cols-3">
-            <div className="flex min-w-44 flex-col gap-2">
-              <span className="text-sm font-medium text-foreground">الموقع</span>
-              <Select value={siteId ?? 'all'} onValueChange={handleSiteChange}>
-                <SelectTrigger aria-label="تصفية حسب الموقع">
-                  <SelectValue>{siteId === undefined ? 'كل المواقع' : undefined}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">كل المواقع</SelectItem>
-                  {sitesQuery.data?.items.map((site) => (
-                    <SelectItem key={site.id} value={site.id}>
-                      {site.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            {canViewSites ? (
+              <div className="flex min-w-44 flex-col gap-2">
+                <span className="text-sm font-medium text-foreground">الموقع</span>
+                <Select value={siteId ?? 'all'} onValueChange={handleSiteChange}>
+                  <SelectTrigger aria-label="تصفية حسب الموقع">
+                    <SelectValue>{siteId === undefined ? 'كل المواقع' : undefined}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">كل المواقع</SelectItem>
+                    {sitesQuery.data?.items.map((site) => (
+                      <SelectItem key={site.id} value={site.id}>
+                        {site.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
             <div className="flex min-w-36 flex-col gap-2">
               <span className="text-sm font-medium text-foreground">الحالة</span>
               <Select value={status ?? 'all'} onValueChange={handleStatusChange}>
@@ -304,11 +339,13 @@ function WarehousesListPage() {
           onSearchChange={handleSearchChange}
           searchPlaceholder="ابحث بالاسم أو الرمز..."
         />
-        <ReferenceLimitNote
-          loadedCount={sitesQuery.data?.items.length}
-          totalCount={sitesQuery.data?.totalItems}
-          hint="تُعرض المواقع من أول مئة موقع فقط في مرشّح التصفية."
-        />
+        {canViewSites ? (
+          <ReferenceLimitNote
+            loadedCount={sitesQuery.data?.items.length}
+            totalCount={sitesQuery.data?.totalItems}
+            hint="تُعرض المواقع من أول مئة موقع فقط في مرشّح التصفية."
+          />
+        ) : null}
       </ContentCard>
       <WarehouseFormDialog
         open={dialogWarehouse !== undefined}

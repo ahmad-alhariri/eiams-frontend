@@ -85,6 +85,12 @@ function toPendingCustody(
   assetNumber: string,
   materialId: string,
 ): PendingCustody {
+  // The timeline row's holder/issue ids are `Guid?` (redacted to null when
+  // outside the caller's scope), but the pending projection serves them
+  // non-null — and this scenario's fixtures always carry them.
+  if (custody.holderId === null || custody.issueDocumentId === null) {
+    throw new Error('scenario custody row must carry holderId and issueDocumentId')
+  }
   return {
     custodyId: custody.custodyId,
     assetId: custody.assetId,

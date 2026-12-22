@@ -140,6 +140,28 @@ export interface WarehouseUpdateRequest {
   readonly expectedRowVersion: number
 }
 
+/**
+ * `PUT /warehouses/{warehouseId}/status` body
+ * (`SetWarehouseStatusController.RequestBody`,
+ * `Web.Api/Controllers/Warehouses/SetWarehouseStatusController.cs:16`).
+ *
+ * `status` is the INT ORDINAL of `Domain.Common.Status` (`Active = 0`,
+ * `Inactive = 1`), never the enum name: the controller binds
+ * `[JsonRequired] int Status` and casts `(Status)request.Status`, so a string
+ * `"Active"` fails JSON binding with a 400 before the handler runs.
+ * `statusOrdinal` below is the one encoding of that read/write asymmetry.
+ *
+ * `expectedRowVersion` is the value the read served as `rowVersion`, verbatim:
+ * the validator rejects `<= 0` (`SetWarehouseStatusCommandValidator.cs:11`) and
+ * the handler compares it against the stored column
+ * (`SetWarehouseStatusCommandHandler.cs:42`), answering 409
+ * `Warehouses.RowVersionMismatch` on a stale value.
+ */
+export interface SetWarehouseStatusRequest {
+  readonly status: number
+  readonly expectedRowVersion: number
+}
+
 // ---------------------------------------------------------------------------
 // Warehouse Capabilities
 // ---------------------------------------------------------------------------

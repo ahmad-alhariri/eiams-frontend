@@ -17,7 +17,8 @@ import {
 } from '@/shared/documents/document-policy-gates'
 import {
   balanceHintAr,
-  deriveBaseQuantity,
+  baseQuantityForBalance,
+  baseQuantityPreview,
   NEW_OPENING_TYPES,
   OPENING_TYPE_LABELS,
   overBalance,
@@ -137,11 +138,11 @@ const UNIT_CONVERSIONS_LOADING_AR = 'جارٍ تحميل الوحدات البد
 const UNIT_CONVERSIONS_FAILED_AR =
   'تعذّر جلب الوحدات البديلة لهذه المادة. أعد المحاولة قبل اختيار الوحدة.'
 
-/** Inbound opening balances share the Receiving capability operation. */
+/** Capability operations follow the document operation, including Opening. */
 function capabilityOperationFor(
   documentType: Exclude<DocumentType, 'Adjustment'>,
 ): CapabilityOperation {
-  return documentType === 'Opening' ? 'Receiving' : documentType
+  return documentType
 }
 
 function capabilityGateForLines(
@@ -324,8 +325,78 @@ function QuantityLineRow({
   const conversionsQuery = useMaterialUnitConversionsQuery(
     activeMaterialId === '' ? undefined : activeMaterialId,
   )
+  /**
+   * `keepPreviousDataInSameScope` serves the PREVIOUS material's conversions
+   * while the new material's read is in flight. That placeholder is stale for
+   * this line: treat it exactly like a pending read (no options, selector
+   * disabled, preview not recomputed from it) instead of offering another
+   * material's units.
+   */
+  const conversionsArePending =
+    activeMaterialId !== '' && (conversionsQuery.isLoading || conversionsQuery.isPlaceholderData)
+  const currentMaterialConversions = useMemo(
+    () =>
+      conversionsArePending
+        ? []
+        : (conversionsQuery.data?.items ?? []).filter(
+            (conversion) => conversion.materialId === activeMaterialId,
+          ),
+    [activeMaterialId, conversionsArePending, conversionsQuery.data?.items],
+  )
+  // The trigger may only name a conversion the CURRENT material really has;
+  // a leftover id from a previous material falls back to the base unit.
+  const selectedConversionId =
+    line.conversionId !== undefined &&
+    line.conversionId !== null &&
+    currentMaterialConversions.some((conversion) => conversion.id === line.conversionId)
+      ? line.conversionId
+      : null
   const capability = validates(line.materialDomainId, operation)
   const materialKind = isMaterialKind(line.materialKind) ? line.materialKind : null
+  const balanceQuantity = baseQuantityForBalance(line)
+  const balanceHint = balanceHintAr(balance, balanceQuantity)
+
+  useEffect(() => {
+    if (
+      !line.conversionId ||
+      activeMaterialId === '' ||
+      conversionsArePending ||
+      conversionsQuery.isError
+    ) {
+      return
+    }
+
+    const selectedConversion = currentMaterialConversions.find(
+      (conversion) => conversion.id === line.conversionId,
+    )
+    if (selectedConversion === undefined) {
+      setValue(`lines.${index}.unitId`, undefined)
+      setValue(`lines.${index}.conversionId`, null)
+      setValue(`lines.${index}.baseQuantity`, undefined)
+      return
+    }
+
+    const quantity = Number(getValues(`lines.${index}.quantity`))
+    const nextBaseQuantity = baseQuantityPreview(quantity, selectedConversion.factor)
+    if (line.unitId !== selectedConversion.fromUnitId) {
+      setValue(`lines.${index}.unitId`, selectedConversion.fromUnitId)
+    }
+    if (line.baseQuantity !== nextBaseQuantity) {
+      setValue(`lines.${index}.baseQuantity`, nextBaseQuantity)
+    }
+  }, [
+    activeMaterialId,
+    conversionsArePending,
+    conversionsQuery.isError,
+    currentMaterialConversions,
+    getValues,
+    index,
+    line.baseQuantity,
+    line.conversionId,
+    line.quantity,
+    line.unitId,
+    setValue,
+  ])
 
   return (
     <fieldset
@@ -411,10 +482,33 @@ function QuantityLineRow({
                   value={typeof quantityField.value === 'number' ? quantityField.value : ''}
                   onChange={(event) => {
                     const next = event.target.value
-                    quantityField.onChange(next === '' ? '' : Number(next))
+                    const nextQuantity = next === '' ? undefined : Number(next)
+                    quantityField.onChange(next === '' ? '' : nextQuantity)
+                    const conversion =
+                      line.conversionId === undefined || line.conversionId === null
+                        ? undefined
+                        : currentMaterialConversions.find(
+                            (item: MaterialUnitConversion) => item.id === line.conversionId,
+                          )
+                    setValue(
+                      `lines.${index}.baseQuantity`,
+                      baseQuantityPreview(nextQuantity, conversion?.factor),
+                    )
                   }}
                 />
               </FormControl>
+              {balanceHint !== null ? (
+                <FormDescription
+                  className={cn(
+                    'text-sm',
+                    overBalance(balance, balanceQuantity)
+                      ? 'text-destructive'
+                      : 'text-muted-foreground',
+                  )}
+                >
+                  {balanceHint}
+                </FormDescription>
+              ) : null}
               <FormMessage />
             </FormItem>
           )}
@@ -423,10 +517,10 @@ function QuantityLineRow({
           label="وحدة القياس"
           index={index}
           baseUnitNameAr={line.baseUnitNameAr || 'الوحدة الأساسية'}
-          conversions={conversionsQuery.data?.items ?? []}
+          conversions={currentMaterialConversions}
           isError={conversionsQuery.isError}
-          isLoading={conversionsQuery.isLoading}
-          value={line.conversionId ?? BASE_UNIT_VALUE}
+          isLoading={conversionsArePending}
+          value={selectedConversionId ?? BASE_UNIT_VALUE}
           unitLabel={unitLabel}
           onValueChange={(nextValue) => {
             if (nextValue === null) {
@@ -435,7 +529,7 @@ function QuantityLineRow({
               setValue(`lines.${index}.baseQuantity`, undefined)
               return
             }
-            const conversion = (conversionsQuery.data?.items ?? []).find(
+            const conversion = currentMaterialConversions.find(
               (item: MaterialUnitConversion) => item.id === nextValue,
             )
             if (conversion === undefined) {
@@ -449,9 +543,7 @@ function QuantityLineRow({
             setValue(`lines.${index}.conversionId`, conversion.id)
             setValue(
               `lines.${index}.baseQuantity`,
-              Number.isFinite(quantity) && quantity > 0
-                ? deriveBaseQuantity(quantity, conversion.factor)
-                : undefined,
+              baseQuantityPreview(quantity, conversion.factor),
             )
           }}
         />
@@ -564,16 +656,6 @@ function QuantityLineRow({
       ) : capability.status === 'unknown' && (line.materialDomainId ?? '') !== '' ? (
         <p className="text-sm text-muted-foreground">
           التحقق من قدرة المستودع يتطلب اختيار المستودع ضمن قسم رأس السند.
-        </p>
-      ) : null}
-      {balanceHintAr(balance, line.quantity) !== null ? (
-        <p
-          className={cn(
-            'text-sm',
-            overBalance(balance, line.quantity) ? 'text-destructive' : 'text-muted-foreground',
-          )}
-        >
-          {balanceHintAr(balance, line.quantity)}
         </p>
       ) : null}
       {assetSlot ?? null}
@@ -720,7 +802,11 @@ export function QuantityLineEditor({
       ...(source.unitPrice !== undefined ? { unitPrice: source.unitPrice } : {}),
       ...(source.batchNumber !== undefined ? { batchNumber: source.batchNumber } : {}),
       ...(source.expiryDate !== undefined ? { expiryDate: source.expiryDate } : {}),
-      ...(source.openingType !== undefined ? { openingType: source.openingType } : {}),
+      ...(source.openingType !== undefined
+        ? { openingType: source.openingType }
+        : documentType === 'Opening'
+          ? { openingType: 'Initial' as const }
+          : {}),
     }
     insert(index + 1, copy)
   }
@@ -760,7 +846,12 @@ export function QuantityLineEditor({
         variant="outline"
         className="justify-self-start"
         disabled={disabled || !materialSelector.scopeReady}
-        onClick={() => append(createEmptyQuantityLine())}
+        onClick={() =>
+          append({
+            ...createEmptyQuantityLine(),
+            ...(documentType === 'Opening' ? { openingType: 'Initial' as const } : {}),
+          })
+        }
       >
         <IconPlus aria-hidden data-icon="inline-start" />
         إضافة بند

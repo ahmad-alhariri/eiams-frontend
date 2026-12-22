@@ -222,6 +222,46 @@ describe('MaterialsListPage material form integration', () => {
     )
   })
 
+  it('reports a refused status change in Arabic, closes the confirm, and never resends the refused version', async () => {
+    const user = userEvent.setup()
+    const { material } = registerReferenceHandlers()
+    vi.clearAllMocks()
+    const statusBodies: unknown[] = []
+    let materialReads = 0
+
+    server.use(
+      http.get(`${API_BASE_URL}/catalog/materials`, () => {
+        materialReads += 1
+        return okPageJson([material], { page: 1 })
+      }),
+      http.put(`${API_BASE_URL}/catalog/materials/${material.id}/status`, async ({ request }) => {
+        statusBodies.push(await request.json())
+        return errJson(409, {
+          code: 'MATERIALS_CATALOG_VERSION_MISMATCH',
+          message: 'The material changed since it was read.',
+        })
+      }),
+    )
+
+    render(<MaterialsListPage />, { wrapper: createWrapper() })
+    await user.click(await screen.findByRole('button', { name: `تعطيل ${material.nameAr}` }))
+    const confirmation = await screen.findByRole('alertdialog', { name: 'تعطيل مادة' })
+    await user.click(within(confirmation).getByRole('button', { name: 'تعطيل المادة' }))
+
+    // The refusal is reported in Arabic. The bare `return` used to swallow it.
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith({
+        title: 'تغيرت البيانات. حدّث الصفحة ثم حاول مجدداً.',
+        description: 'تغيّرت البيانات على الخادم. أعد تحميل البيانات ثم حاول مجدداً.',
+      }),
+    )
+    // The captured row is dropped and re-read: the confirm is gone and the
+    // refused version is never put on the wire a second time.
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    await waitFor(() => expect(materialReads).toBeGreaterThan(1))
+    expect(statusBodies).toEqual([{ status: 1, expectedCatalogVersion: material.catalogVersion }])
+  })
+
   it('does not render material mutations for a session without catalog management', async () => {
     permission.canManage = false
     registerReferenceHandlers()

@@ -4,7 +4,10 @@ import { Link } from 'react-router'
 
 import { ROUTE_PATHS } from '@/config/routes'
 import { useScopedMaterialSelector } from '@/shared/scopes/use-scoped-material-selector'
-import { stockMovementTypeLabelAr } from '@/modules/inventory/components/stock-movement-labels'
+import {
+  stockMovementDisplayLabelAr,
+  stockMovementTypeLabelAr,
+} from '@/modules/inventory/components/stock-movement-labels'
 import { useStockMovementsQuery } from '@/modules/inventory/hooks/use-inventory-queries'
 import type { ListStockMovementsQuery } from '@/modules/inventory/types/inventory.types'
 import { useScopedWarehouseSelector } from '@/shared/scopes/use-scoped-warehouse-selector'
@@ -252,8 +255,10 @@ function StockMovementsPage() {
         movementColumnHelper.accessor('movementType', {
           id: 'MovementType',
           header: 'نوع الحركة',
-          cell: ({ getValue }) => (
-            <Badge variant="outline">{stockMovementTypeLabelAr(getValue())}</Badge>
+          // Row label qualifies an opposite-sign adjustment's actual balance
+          // effect; the filter below keeps the literal type label/API value.
+          cell: ({ row }) => (
+            <Badge variant="outline">{stockMovementDisplayLabelAr(row.original)}</Badge>
           ),
         }),
         movementColumnHelper.accessor('quantityDelta', {

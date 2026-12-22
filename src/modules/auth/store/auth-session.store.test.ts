@@ -46,8 +46,16 @@ function createSessionAdapterStub() {
       hasToken = true
       return sessionFixture
     }),
+    beginLogout: vi.fn(() => {
+      hasToken = false
+      return null
+    }),
     hasAccessToken: () => hasToken,
+    getAuthorizationContext: () => (hasToken ? 'test-context' : null),
     clearAccessToken: vi.fn(() => {
+      hasToken = false
+    }),
+    expireSession: vi.fn(() => {
       hasToken = false
     }),
     refreshSession: vi.fn(async () => sessionFixture),

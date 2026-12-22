@@ -33,6 +33,14 @@ describe('isValidActualQuantityInput', () => {
     ['10.5', true],
     ['0.001', true],
     [' 7 ', true],
+    // Backend rule is numeric (decimal.Round(value, 3) == value): trailing
+    // zeros past the third decimal place do not change the value.
+    ['1.23000', true],
+    ['1.2340', true],
+    ['0.0000', true],
+    ['999999999.999', true],
+    ['999999999.9990', true],
+    ['000999999999.999', true],
     ['', false],
     ['-1', false],
     ['abc', false],
@@ -40,6 +48,16 @@ describe('isValidActualQuantityInput', () => {
     ['1,5', false],
     ['Infinity', false],
     ['999999999999.999999', false],
+    // A meaningful non-zero digit past the third decimal place is rejected
+    // even when a binary64 float would round it away.
+    ['1.2345', false],
+    ['1.2301', false],
+    ['0.0001', false],
+    ['999999999.9999', false],
+    ['999999999.9991', false],
+    ['999999999.9990000001', false],
+    ['1000000000', false],
+    ['1000000000.000', false],
   ])('classifies %j as %s', (value, expected) => {
     expect(isValidActualQuantityInput(value)).toBe(expected)
   })
@@ -58,6 +76,24 @@ describe('parseActualQuantity', () => {
   it('reports a usable entry as counted', () => {
     expect(parseActualQuantity('12.5')).toEqual({ status: 'counted', value: 12.5 })
   })
+
+  it('accepts trailing zeros past three decimals at their exact numeric value', () => {
+    expect(parseActualQuantity('1.23000')).toEqual({ status: 'counted', value: 1.23 })
+    expect(parseActualQuantity('999999999.9990')).toEqual({
+      status: 'counted',
+      value: 999999999.999,
+    })
+  })
+
+  it('keeps an entered zero counted and a sub-thousandth entry invalid, never zero', () => {
+    expect(parseActualQuantity('0.0000')).toEqual({ status: 'counted', value: 0 })
+    expect(parseActualQuantity('0.0001')).toEqual({ status: 'invalid' })
+  })
+
+  it('rejects a non-zero digit past three decimals that floats would mask near the max', () => {
+    expect(parseActualQuantity('999999999.9990000001')).toEqual({ status: 'invalid' })
+    expect(parseActualQuantity('1.2345')).toEqual({ status: 'invalid' })
+  })
 })
 
 describe('countLineDraftSchema', () => {
@@ -72,6 +108,30 @@ describe('countLineDraftSchema', () => {
 
     expect(countLineDraftSchema.safeParse({ actualQuantity: 'abc', reason: '' }).success).toBe(
       false,
+    )
+  })
+
+  it('rejects more than three meaningful decimal places with the backend Arabic wording', () => {
+    const result = countLineDraftSchema.safeParse({ actualQuantity: '1.2345', reason: '' })
+    expect(result.success).toBe(false)
+    expect(result.error?.issues[0]?.message).toBe(
+      'لا يمكن أن تحتوي الكمية الفعلية على أكثر من ثلاث خانات عشرية.',
+    )
+    expect(
+      countLineDraftSchema.safeParse({ actualQuantity: '999999999.9990000001', reason: '' })
+        .success,
+    ).toBe(false)
+  })
+
+  it('accepts trailing zeros past three decimals and an exact-max entry', () => {
+    expect(countLineDraftSchema.safeParse({ actualQuantity: '1.23000', reason: '' }).success).toBe(
+      true,
+    )
+    expect(
+      countLineDraftSchema.safeParse({ actualQuantity: '999999999.9990', reason: '' }).success,
+    ).toBe(true)
+    expect(countLineDraftSchema.safeParse({ actualQuantity: '0.0000', reason: '' }).success).toBe(
+      true,
     )
   })
 
@@ -227,6 +287,32 @@ describe('planCountLineSaves', () => {
     expect(blocked).toEqual([{ index: 1, kind: 'no-quantity' }])
   })
 
+  it('never sends a single over-precise entry, even one floats would mask near the max', () => {
+    for (const actualQuantity of ['1.2345', '999999999.9990000001']) {
+      const { request, blocked } = planCountLineSaves(1, [line()], {
+        lines: [{ actualQuantity, reason: '' }],
+      })
+      expect(request.actuals).toEqual([])
+      expect(blocked).toEqual([{ index: 0, kind: 'no-quantity' }])
+    }
+  })
+
+  it('sends only precision-valid rows in a batch and keeps an entered zero as zero', () => {
+    const lines = [line({ id: 'L1' }), line({ id: 'L2' }), line({ id: 'L3' })]
+    const { request, blocked } = planCountLineSaves(1, lines, {
+      lines: [
+        { actualQuantity: '2.5000', reason: '' },
+        { actualQuantity: '1.2345', reason: '' },
+        { actualQuantity: '0.0000', reason: '' },
+      ],
+    })
+    expect(request.actuals).toEqual([
+      { lineId: 'L1', actualQuantity: 2.5 },
+      { lineId: 'L3', actualQuantity: 0 },
+    ])
+    expect(blocked).toEqual([{ index: 1, kind: 'no-quantity' }])
+  })
+
   it('produces an empty batch and an empty block list when nothing changed', () => {
     const lines = [line({ id: 'L1', actualQuantity: 3 })]
     const { request, blocked, reasons } = planCountLineSaves(1, lines, {
@@ -260,5 +346,13 @@ describe('countLineDifference', () => {
   it('previews the live difference', () => {
     expect(countLineDifference(line(), '7')).toBe(-3)
     expect(countLineDifference(line(), '10')).toBe(0)
+  })
+
+  it('shows nothing for an over-precise entry and previews trailing zeros and zero exactly', () => {
+    expect(countLineDifference(line(), '1.2345')).toBeNull()
+    expect(countLineDifference(line(), '999999999.9990000001')).toBeNull()
+    expect(countLineDifference(line(), '1.23000')).toBe(-8.77)
+    expect(countLineDifference(line(), '0.0000')).toBe(-10)
+    expect(countLineDifference(line(), '0.0001')).toBeNull()
   })
 })

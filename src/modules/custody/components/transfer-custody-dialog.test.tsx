@@ -56,6 +56,35 @@ const custody: Custody = {
 }
 
 /**
+ * A serial-tracked durable row: `custodyId` IS the tracked unit id, and the row
+ * has no asset number. Transfer is the same endpoint, subject-aware body.
+ */
+const durableCustody: Custody = {
+  ...custody,
+  subjectType: 'TrackedUnit',
+  custodyId: fixtureUuid(53),
+  materialKind: 'Durable',
+  assetNumber: null,
+  serialNumber: 'SN-DUR-0007',
+  status: 'Issued',
+}
+
+/** A quantity-tracked durable row: `custodyId` IS the allocation id. */
+const materialQuantityCustody: Custody = {
+  ...custody,
+  subjectType: 'MaterialQuantity',
+  custodyId: fixtureUuid(54),
+  materialKind: 'Durable',
+  trackingType: 'Quantity',
+  assetNumber: null,
+  serialNumber: null,
+  issuedQuantity: 5,
+  activeQuantity: 3,
+  returnedQuantity: 2,
+  status: 'Active',
+}
+
+/**
  * The holder kinds the live counterpart lookup serves for a transfer.
  *
  * Every kind was proved live on 2026-10-22 with a real transfer against the
@@ -130,11 +159,11 @@ function useEmployeeHandler() {
   useTransferHandler('Employee', EMPLOYEE)
 }
 
-function renderDialog() {
+function renderDialog(row: Custody = custody) {
   const client = createQueryClient()
   return render(
     <QueryClientProvider client={client}>
-      <TransferCustodyDialog custody={custody} canTransfer />
+      <TransferCustodyDialog custody={row} canTransfer />
     </QueryClientProvider>,
   )
 }
@@ -233,6 +262,43 @@ describe('TransferCustodyDialog', () => {
       expectedRowVersion: 3,
       note: `مبادلة مسؤولية إلى ${holderCase.displayName}`,
     })
+  })
+
+  it.each([
+    ['TrackedUnit', durableCustody],
+    ['MaterialQuantity', materialQuantityCustody],
+  ] as const)('posts a %s transfer to its own custody id', async (_type, durableRow) => {
+    useEmployeeHandler()
+    let postedPath = ''
+    let postedBody: Record<string, unknown> | undefined
+    server.use(
+      http.post(
+        `${API_BASE_URL}/custodies/${durableRow.custodyId}/transfer`,
+        async ({ request }) => {
+          postedPath = new URL(request.url).pathname
+          postedBody = (await request.json()) as Record<string, unknown>
+          return apiJson({}, { status: 200 })
+        },
+      ),
+    )
+
+    const user = userEvent.setup()
+    renderDialog(durableRow)
+    // The dialog names the durable subject; a durable row has no asset number.
+    expect(screen.queryByText(/null/)).toBeNull()
+    await openDialogAndSelectEmployee(user)
+    await user.click(screen.getByRole('button', { name: 'تأكيد المبادلة' }))
+
+    await waitFor(() => expect(postedBody).toBeDefined())
+    // The durable transfer travels to the SAME custodyId-keyed endpoint, with
+    // the durable subject type and the durable row version.
+    expect(postedPath).toBe(`/api/v1/custodies/${durableRow.custodyId}/transfer`)
+    expect(postedBody).toEqual(
+      expect.objectContaining({
+        subjectType: durableRow.subjectType,
+        expectedRowVersion: durableRow.rowVersion,
+      }),
+    )
   })
 
   it('drops a holder captured under another kind', async () => {

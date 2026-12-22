@@ -32,6 +32,8 @@ export const documentQueryKeys = {
     queryKeys.scoped(scope, DOCUMENT_RESOURCE, 'documents', documentId, 'history'),
   policy: (scope: ScopeCacheKey, documentId: string) =>
     queryKeys.scoped(scope, DOCUMENT_RESOURCE, 'documents', documentId, 'policy'),
+  transferDestinations: (scope: ScopeCacheKey, documentId: string) =>
+    queryKeys.scoped(scope, DOCUMENT_RESOURCE, 'documents', documentId, 'transfer-destinations'),
 }
 
 function useActiveScopeCacheKey() {
@@ -125,6 +127,28 @@ export function useDocumentPolicyQuery(
         ? queryKeys.unscoped(DOCUMENT_RESOURCE, 'documents', documentId, 'policy')
         : documentQueryKeys.policy(scope, documentId),
     queryFn: () => documentService.getDocumentPolicy(documentId ?? ''),
+    enabled: scope !== undefined && documentId !== null && (options.enabled ?? true),
+    staleTime: OPERATIONAL_STALE_TIME,
+  })
+}
+
+/**
+ * The Transfer destination picker's server-authorized list. The endpoint
+ * requires a document id (it derives the source warehouse and its site from
+ * the document), so the query stays idle until one exists.
+ */
+export function useTransferDestinationsQuery(
+  documentId: string | null,
+  options: DocumentQueryOptions = {},
+) {
+  const scope = useActiveScopeCacheKey()
+  return useQuery({
+    ...options,
+    queryKey:
+      scope === undefined || documentId === null
+        ? queryKeys.unscoped(DOCUMENT_RESOURCE, 'documents', documentId, 'transfer-destinations')
+        : documentQueryKeys.transferDestinations(scope, documentId),
+    queryFn: () => documentService.getTransferDestinations(documentId ?? ''),
     enabled: scope !== undefined && documentId !== null && (options.enabled ?? true),
     staleTime: OPERATIONAL_STALE_TIME,
   })

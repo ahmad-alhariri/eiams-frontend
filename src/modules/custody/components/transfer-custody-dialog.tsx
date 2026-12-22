@@ -78,6 +78,22 @@ function custodyKindForHolder(holderType: CounterpartType): CustodyKind {
 }
 
 /**
+ * The row's ONE human identifier for the dialog copy: an Asset's asset number,
+ * a TrackedUnit's serial number, a MaterialQuantity's material name. Falls
+ * back to the material name so a nullable wire field is never rendered.
+ */
+function subjectIdentifier(custody: Custody): string {
+  switch (custody.subjectType) {
+    case 'Asset':
+      return custody.assetNumber ?? custody.materialNameAr
+    case 'TrackedUnit':
+      return custody.serialNumber ?? custody.materialNameAr
+    case 'MaterialQuantity':
+      return custody.materialNameAr
+  }
+}
+
+/**
  * Custody responsibility transfer (e19-t05 / PRD §12.8 step 2 variant):
  * closes the current row and opens a new one for the chosen holder via the
  * live `POST /custodies/{custodyId}/transfer`. Composed on the custody detail
@@ -142,9 +158,14 @@ export function TransferCustodyDialog({ custody, canTransfer }: TransferCustodyD
         <DialogHeader>
           <DialogTitle>مبادلة مسؤولية العهدة</DialogTitle>
           <DialogDescription>
-            يُغلق سطر العهدة الحالي ويُفتح سطر جديد بالحائز المحدد على الأصل{' '}
-            <span dir="ltr" className="font-mono">
-              {custody.assetNumber}
+            {custody.subjectType === 'Asset'
+              ? 'يُغلق سطر العهدة الحالي ويُفتح سطر جديد بالحائز المحدد على الأصل '
+              : 'يُنقل الحائز المسؤول عن السجل '}
+            <span
+              dir={custody.subjectType === 'MaterialQuantity' ? undefined : 'ltr'}
+              className={custody.subjectType === 'MaterialQuantity' ? undefined : 'font-mono'}
+            >
+              {subjectIdentifier(custody)}
             </span>
             . نوع الحائز يحدد نوع العهدة: الموظف عهدة شخصية، والوحدة التنظيمية أو الموقع أو الجهة
             الخارجية عهدة تشغيلية.

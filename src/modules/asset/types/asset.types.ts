@@ -54,6 +54,11 @@ export interface Asset {
   readonly currentStatus: AssetCurrentStatus
   readonly activeCustodyId: string | null
   readonly holderType: CounterpartType | null
+  /**
+   * Masked to null by the server unless the actor has Employees.View AND party access
+   * to the holder - the same rule as the custody surfaces. `holderType` stays served;
+   * the shared presenter falls back to its Arabic label when the id is null.
+   */
   readonly holderId: string | null
   readonly acquisitionDate: string
   readonly warrantyExpiry: string | null
@@ -62,6 +67,11 @@ export interface Asset {
 
 /** `GET /assets/{assetId}` row (`AssetDetailsResponse`) — the list row plus the detail-only fields. */
 export interface AssetDetails extends Asset {
+  /**
+   * `MaterialNameEn` is `string?` on the server: the English catalog name is
+   * optional. Renderers fall back to `materialNameAr` (or a dash) and keep the
+   * row visible when it is null.
+   */
   readonly materialNameEn: string | null
   readonly custodyKind: CustodyKind | null
   readonly latestMovementType: AssetMovementType | null
@@ -86,19 +96,28 @@ export interface AssetCurrentStatusInfo {
   readonly currentStatus: AssetCurrentStatus
   readonly activeCustodyId: string | null
   readonly holderType: CounterpartType | null
+  /** Masked like `Asset.holderId`: null without Employees.View and party access. */
   readonly holderId: string | null
   readonly custodyKind: CustodyKind | null
   readonly latestMovementType: AssetMovementType | null
   readonly latestMovementAtUtc: string | null
 }
 
-/** `GET /assets/{assetId}/movements` row (`AssetMovementResponse`). */
+/**
+ * `GET /assets/{assetId}/movements` row (`AssetMovementResponse`).
+ *
+ * `documentId` is a `Guid?` on the server: when the movement's document sits
+ * outside the caller's visible scope the handler redacts the whole document
+ * trio (`documentId`, `documentReferenceNumber`, `documentType`) to null
+ * together, so all three are `| null` here and the renderer falls back
+ * instead of linking or printing an empty reference.
+ */
 export interface AssetMovement {
   readonly id: string
   readonly assetId: string
-  readonly documentId: string
-  readonly documentReferenceNumber: string
-  readonly documentType: string
+  readonly documentId: string | null
+  readonly documentReferenceNumber: string | null
+  readonly documentType: string | null
   readonly movementType: AssetMovementType
   readonly movedAtUtc: string
 }
@@ -108,14 +127,19 @@ export interface AssetMovement {
  *
  * The holder travels as `holderType` + `holderId`; the live row carries NO
  * holder display name, so the UI shows the typed pair rather than inventing one.
+ *
+ * `holderId` and `issueDocumentId` are `Guid?` on the server: the handler
+ * sends null when the holder's identity or the issue document sits outside
+ * the caller's visible scope, so both are `| null` here. The holder TYPE
+ * still renders (via the shared presenter); a null id is never exposed.
  */
 export interface AssetCustodyTimelineRow {
   readonly custodyId: string
   readonly assetId: string
   readonly holderType: CounterpartType
-  readonly holderId: string
+  readonly holderId: string | null
   readonly custodyKind: CustodyKind
-  readonly issueDocumentId: string
+  readonly issueDocumentId: string | null
   readonly returnDocumentId: string | null
   /** `Active` for an open custody row, `Closed` for a returned one. */
   readonly status: 'Active' | 'Closed'

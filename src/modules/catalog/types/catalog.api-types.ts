@@ -33,7 +33,9 @@
  *     {@link RecordStatus} / {@link RecordStatusOrdinal} and
  *     {@link MaterialStatus} / {@link MaterialStatusOrdinal}.
  *  3. `expectedCatalogVersion` exists on Material and NOWHERE ELSE — and it is
- *     NOT called `rowVersion`. The frontend used to send `rowVersion` on every
+ *     NOT called `rowVersion`. (A material unit conversion has its own,
+ *     separate `expectedRowVersion`; see the unit-conversions section.) The
+ *     frontend used to send `rowVersion` on every
  *     material update, which the backend answers with 400
  *     `REQUEST_VALIDATION_FAILED`. See the Materials section.
  *  4. Every create answers HTTP 200 with `{ id }` (`ResourceIdResponse`),
@@ -380,9 +382,10 @@ export interface CreateMaterialRequest {
  * updatable, and sending them is how the old upsert shape tried to move a
  * material between families through a route that binds no such field.
  *
- * Changing `materialKind`/`trackingType` is what bumps the version and what
- * `MATERIALS_CLASSIFICATION_LOCKED` can refuse once the material is in
- * operational use — the edit itself is legal here, the refusal is server-side.
+ * Any accepted details change bumps the version (as does a status change), and
+ * `MATERIALS_CLASSIFICATION_LOCKED` can refuse a classification change once the
+ * material is in operational use — the edit itself is legal here, the refusal
+ * is server-side.
  */
 export interface UpdateMaterialRequest {
   readonly nameAr: string
@@ -395,12 +398,17 @@ export interface UpdateMaterialRequest {
 }
 
 /**
- * `PUT /catalog/materials/{materialId}/status` body — the ONLY status command
- * in this module whose ordinal space has three values, because Material is the
+ * `PUT /catalog/materials/{materialId}/status` body. BOTH members are
+ * `[JsonRequired]`: the ordinal status and the `catalogVersion` the read
+ * served. The version is Material's own concurrency token (not
+ * `rowVersion`); a stale echo is refused with 409
+ * `MATERIALS_CATALOG_VERSION_MISMATCH`. This is the ONLY status command in
+ * this module whose ordinal space has three values, because Material is the
  * only entity with `Archived`. See {@link MaterialStatusOrdinal}.
  */
 export interface SetMaterialStatusRequest {
   readonly status: MaterialStatusOrdinal
+  readonly expectedCatalogVersion: number
 }
 
 export type MaterialPage = ApiPage<Material>
@@ -419,11 +427,16 @@ export interface CreateMaterialUnitConversionRequest {
 
 /**
  * `PUT /catalog/materials/{materialId}/unit-conversions/{conversionId}` body
- * — `factor` ONLY. Correcting a factor does not re-point the units: changing
- * `fromUnitId`/`toBaseUnitId` means remove-and-add, not update. Not versioned.
+ * — `factor` plus the `rowVersion` the read served as `expectedRowVersion`.
+ * Both are `[JsonRequired]`; a stale token is refused with 409
+ * `MaterialUnitConversions.RowVersionMismatch`. Correcting a factor does not
+ * re-point the units: changing `fromUnitId`/`toBaseUnitId` means
+ * remove-and-add, not update. Do not take the token from the material's
+ * `catalogVersion`; the conversion versions independently.
  */
 export interface UpdateMaterialUnitConversionRequest {
   readonly factor: number
+  readonly expectedRowVersion: number
 }
 
 // ---------------------------------------------------------------------------

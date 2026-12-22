@@ -15,7 +15,6 @@ import { DataTableServer } from '@/shared/ui/data-table-server'
 import { AsyncSelect } from '@/shared/ui/async-select'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { ExportButton } from '@/modules/reports/components/export-button'
-import { PrintButton } from '@/shared/ui/print-button'
 import { formatNumber } from '@/shared/utils/format'
 import { pageRows } from '@/shared/utils/table-data'
 
@@ -154,16 +153,16 @@ function AssetReportTableImpl() {
               </Select>
             </div>
 
-            {/* Report actions — D-RPT-03 §6 informal print + §3 export */}
+            {/* Report actions — D-RPT-03 §3 formal CSV export; the §6 interim
+                print bridge is retired now that the formal export is live. */}
             <div
               className="col-span-full flex items-center justify-end gap-1"
               role="toolbar"
               aria-label="إجراءات التقرير"
             >
-              <PrintButton aria-label="طباعة تقرير الأصول والتكليف" />
               <ExportButton
                 reportType="assets"
-                requiredPermission="asset.view"
+                requiredPermission="report.view"
                 filters={{
                   ...(warehouseId === undefined ? {} : { warehouseId }),
                   ...(status === undefined ? {} : { status }),

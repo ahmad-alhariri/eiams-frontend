@@ -106,7 +106,7 @@ export function useUserQuery(userId: string | undefined) {
  * `AssignmentNotFound` 404 to `null`, so this query resolves normally for a user
  * whose assignment has not been made yet.
  */
-export function useUserRoleScopeQuery(userId: string | undefined) {
+export function useUserRoleScopeQuery(userId: string | undefined, enabled = true) {
   const scope = useActiveScopeCacheKey()
   return useQuery({
     queryKey:
@@ -114,7 +114,7 @@ export function useUserRoleScopeQuery(userId: string | undefined) {
         ? queryKeys.unscoped(ADMIN_RESOURCE, 'users', userId, 'role-scope')
         : adminQueryKeys.userRoleScope(scope, userId),
     queryFn: ({ signal }) => adminService.getUserRoleScope(userId ?? '', { signal }),
-    enabled: scope !== undefined && userId !== undefined,
+    enabled: enabled && scope !== undefined && userId !== undefined,
     staleTime: OPERATIONAL_STALE_TIME,
   })
 }

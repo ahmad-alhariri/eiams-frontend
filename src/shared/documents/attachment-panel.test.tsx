@@ -152,7 +152,7 @@ describe('AttachmentPanel — single signed-original slot', () => {
 describe('AttachmentPanel — pending upload rows', () => {
   it('shows a spinner while uploading and cancels instantly without a confirm', async () => {
     const file = makeFile('scan.jpg', 'image/jpeg')
-    const pending: PendingAttachmentUpload = { file, attachmentType: 'Supporting' }
+    const pending: PendingAttachmentUpload = { file, attachmentType: 'Supporting', uploading: true }
     const user = userEvent.setup()
     const { onCancelPending } = renderPanel({ pendingUploads: [pending], isUploading: true })
 
@@ -182,6 +182,35 @@ describe('AttachmentPanel — pending upload rows', () => {
 
     await user.click(screen.getByTestId('pending-upload-retry'))
     expect(onUpload).toHaveBeenCalledWith([file], 'SignedOriginal')
+  })
+
+  it('marks only the file on the wire as uploading and leaves the queued ones waiting', () => {
+    const active = makeFile('active.pdf')
+    const queued = makeFile('queued.pdf')
+    renderPanel({
+      pendingUploads: [
+        { file: active, attachmentType: 'Supporting', uploading: true },
+        { file: queued, attachmentType: 'Supporting' },
+      ],
+      isUploading: true,
+    })
+
+    const rows = screen.getAllByTestId('pending-upload-row')
+    expect(within(rows[0]!).getByText('جارٍ الرفع...')).toBeInTheDocument()
+    expect(within(rows[1]!).getByText('في الانتظار...')).toBeInTheDocument()
+    expect(within(rows[1]!).queryByText('جارٍ الرفع...')).not.toBeInTheDocument()
+  })
+
+  it('prefers the per-file Arabic error over the shared one', () => {
+    const file = makeFile('broken.pdf')
+    renderPanel({
+      pendingUploads: [
+        { file, attachmentType: 'Supporting', failed: true, error: 'خطأ خاص بالملف' },
+      ],
+      uploadError: 'خطأ عام',
+    })
+
+    expect(screen.getByTestId('pending-upload-error')).toHaveTextContent('خطأ خاص بالملف')
   })
 })
 

@@ -15,7 +15,6 @@ import { DataTableServer } from '@/shared/ui/data-table-server'
 import { DatePicker } from '@/shared/ui/date-picker'
 import { AsyncSelect } from '@/shared/ui/async-select'
 import { ExportButton } from '@/modules/reports/components/export-button'
-import { PrintButton } from '@/shared/ui/print-button'
 import { pageRows } from '@/shared/utils/table-data'
 import { formatNumber } from '@/shared/utils/format'
 
@@ -190,16 +189,16 @@ function CountAdjustmentReportTableImpl() {
               />
             </div>
 
-            {/* Report actions — D-RPT-03 §6 informal print + §3 export */}
+            {/* Report actions — D-RPT-03 §3 formal CSV export; the §6 interim
+                print bridge is retired now that the formal export is live. */}
             <div
               className="col-span-full flex items-center justify-end gap-1"
               role="toolbar"
               aria-label="إجراءات التقرير"
             >
-              <PrintButton aria-label="طباعة تقرير الجرد والتسويات" />
               <ExportButton
                 reportType="count-adjustments"
-                requiredPermission="inventory.view"
+                requiredPermission="report.view"
                 filters={{
                   ...(warehouseId === undefined ? {} : { warehouseId }),
                   ...(dateFromIso === undefined ? {} : { fromUtc: dateFromIso }),

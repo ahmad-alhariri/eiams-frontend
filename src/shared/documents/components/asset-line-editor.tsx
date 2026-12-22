@@ -56,6 +56,15 @@ export interface AssetLineEditorProps {
   warehouseId: string | undefined
   disabled?: boolean
   /**
+   * Whether the per-unit cards offer the internal asset-number input.
+   * True by DEFAULT: Opening (and import) may carry an existing institutional
+   * number under the approved uniqueness rule. Ordinary Receiving passes
+   * false because the institutional number is server-owned and allocated at
+   * posting, so the form must neither offer nor send a client value (target
+   * contract baseline, Receiving detail).
+   */
+  allowAssetNumber?: boolean
+  /**
    * Form-group name the editor's FieldArray reads. Pages that compose the
    * quantity and asset editors side by side pass a distinct group (e.g.
    * `assetLines`) so the two `lines`-shaped containers coexist in one form.
@@ -88,9 +97,9 @@ export type AssetLineCapabilityGate =
 const ASSET_NUMBER_MAX_LENGTH = 100
 const SERIAL_NUMBER_MAX_LENGTH = 200
 
-/** Inbound opening balances share the Receiving capability operation. */
+/** Capability operations follow the document operation, including Opening. */
 function capabilityOperationFor(documentType: AssetLineDocumentType): CapabilityOperation {
-  return documentType === 'Opening' ? 'Receiving' : documentType
+  return documentType
 }
 
 function capabilityGateForLines(
@@ -167,6 +176,7 @@ function MaterialSelectorControl({
 }
 
 interface AssetUnitCardProps {
+  allowAssetNumber: boolean
   disabled: boolean
   lineIndex: number
   namePrefix: AssetLineFieldName
@@ -176,8 +186,8 @@ interface AssetUnitCardProps {
 
 /**
  * One per-unit sub-card inside an asset line: the optional `AssetInput`
- * identifiers the wire can actually carry (asset number — server-allocated
- * when empty at posting — and the manufacturer serial) plus the remove-unit
+ * identifiers the wire can actually carry (the manufacturer serial, plus the
+ * internal asset number only when the page allows one) and the remove-unit
  * action. Every control is a FormField with Arabic labels and inline errors;
  * ltr text inputs for the identifiers.
  *
@@ -187,6 +197,7 @@ interface AssetUnitCardProps {
  * matching fields (see the contract-gap note in document-lines.schemas.ts).
  */
 function AssetUnitCard({
+  allowAssetNumber,
   disabled,
   lineIndex,
   namePrefix,
@@ -205,34 +216,36 @@ function AssetUnitCard({
         الوحدة {toArabicDigits(unitIndex + 1)}
       </legend>
       <div className="grid gap-3 sm:grid-cols-2">
-        <FormField
-          control={control}
-          name={`${basePath}.assetNumber`}
-          render={({ field: assetNumberField, fieldState }) => (
-            <FormItem>
-              <FormLabel>رقم الأصل (اختياري)</FormLabel>
-              <FormControl>
-                <Input
-                  dir="ltr"
-                  className="text-start"
-                  placeholder="رقم الأصل الداخلي (اختياري — يُمنح آلياً عند الترحيل)"
-                  aria-invalid={fieldState.invalid || undefined}
-                  value={assetNumberField.value ?? ''}
-                  onChange={assetNumberField.onChange}
-                />
-              </FormControl>
-              <FormDescription>
-                الحروف: {toArabicDigits((assetNumberField.value ?? '').length)}/
-                {toArabicDigits(ASSET_NUMBER_MAX_LENGTH)}
-              </FormDescription>
-              <p className="text-xs text-muted-foreground">
-                رقم الأصل الداخلي فريد ولا يُعاد استخدامه بعد إلغاء التسجيل؛ لإعادة إدخال الجهاز
-                نفسه، استخدم رقمًا داخليًا جديدًا، ويمكن إبقاء رقمه التسلسلي المصنعي.
-              </p>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
+        {allowAssetNumber ? (
+          <FormField
+            control={control}
+            name={`${basePath}.assetNumber`}
+            render={({ field: assetNumberField, fieldState }) => (
+              <FormItem>
+                <FormLabel>رقم الأصل (اختياري)</FormLabel>
+                <FormControl>
+                  <Input
+                    dir="ltr"
+                    className="text-start"
+                    placeholder="رقم الأصل الداخلي (اختياري — يُمنح آلياً عند الترحيل)"
+                    aria-invalid={fieldState.invalid || undefined}
+                    value={assetNumberField.value ?? ''}
+                    onChange={assetNumberField.onChange}
+                  />
+                </FormControl>
+                <FormDescription>
+                  الحروف: {toArabicDigits((assetNumberField.value ?? '').length)}/
+                  {toArabicDigits(ASSET_NUMBER_MAX_LENGTH)}
+                </FormDescription>
+                <p className="text-xs text-muted-foreground">
+                  رقم الأصل الداخلي فريد ولا يُعاد استخدامه بعد إلغاء التسجيل؛ لإعادة إدخال الجهاز
+                  نفسه، استخدم رقمًا داخليًا جديدًا، ويمكن إبقاء رقمه التسلسلي المصنعي.
+                </p>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        ) : null}
         <FormField
           control={control}
           name={`${basePath}.serialNumber`}
@@ -277,6 +290,7 @@ function AssetUnitCard({
 }
 
 interface AssetLineRowProps {
+  allowAssetNumber: boolean
   disabled: boolean
   index: number
   loadMaterials: OptionLoader<Material>
@@ -301,6 +315,7 @@ interface AssetLineRowProps {
  * count the contract maps to `quantity` + one `AssetInput` per unit.
  */
 function AssetLineRow({
+  allowAssetNumber,
   disabled,
   index,
   loadMaterials,
@@ -447,6 +462,7 @@ function AssetLineRow({
           {assetInputs.map((_unit, unitIndex) => (
             <AssetUnitCard
               key={`${unitIndex}-${line.lineId ?? 'new'}`}
+              allowAssetNumber={allowAssetNumber}
               lineIndex={index}
               namePrefix={namePrefix}
               unitIndex={unitIndex}
@@ -519,9 +535,12 @@ function AssetLineRow({
  * (quantity + asset lines in one form) pass `namePrefix="assetLines"` so the
  * two `lines`-shaped containers coexist. The server allocates a missing
  * institutional asset number at POST, so drafts accept rows with empty asset
- * numbers.
+ * numbers. Ordinary Receiving opts the input out (`allowAssetNumber={false}`):
+ * the number is server-owned there and the client must not send one; Opening
+ * keeps the input because it may carry an existing institutional number.
  */
 export function AssetLineEditor({
+  allowAssetNumber = true,
   capabilityValidation,
   documentType,
   warehouseId,
@@ -582,6 +601,7 @@ export function AssetLineEditor({
         fields.map((field, index) => (
           <AssetLineRow
             key={field.id}
+            allowAssetNumber={allowAssetNumber}
             index={index}
             disabled={disabled}
             loadMaterials={loadAssetMaterials}

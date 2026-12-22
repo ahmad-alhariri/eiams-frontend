@@ -43,10 +43,11 @@ const CREATE_PASSWORD_RULES: ReadonlyArray<{
  *
  * Creation and metadata editing overlap on four fields and differ on four
  * (`password`, `roleId`, `scopeType`, `scopeId`). A single superset shape keeps the
- * form typed without a union, and the differing fields are made REQUIRED only in
- * create mode by {@link userFormSchema} — which is what the backend enforces:
- * `CreateUserController-RequestBody` binds them all, while
- * `UpdateUserController-RequestBody` binds none of them.
+ * form typed without a union: the differing fields stay part of the shape in both
+ * modes (the edit dialog seeds them with {@link emptyUserForm}'s defaults), and
+ * {@link userFormSchema} adds their semantic checks only in create mode. That is
+ * what the backend enforces: `CreateUserController-RequestBody` binds them all,
+ * while `UpdateUserController-RequestBody` binds none of them.
  *
  * NO `status` FIELD, deliberately. Neither request body binds one: creation has no
  * status member at all, and suspension is its own operation behind

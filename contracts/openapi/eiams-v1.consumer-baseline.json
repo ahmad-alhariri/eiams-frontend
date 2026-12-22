@@ -936,11 +936,13 @@
         "src/modules/organization/services/organization.service.ts"
       ],
       "responseProperties": [
+        "email",
         "employeeNumber",
         "fullName",
         "id",
         "jobTitle",
         "orgUnitId",
+        "phone",
         "status"
       ]
     },
@@ -959,11 +961,13 @@
         "src/modules/organization/services/organization.service.ts"
       ],
       "responseProperties": [
+        "email",
         "employeeNumber",
         "fullName",
         "id",
         "jobTitle",
         "orgUnitId",
+        "phone",
         "status"
       ]
     },
@@ -1320,6 +1324,7 @@
         "src/modules/organization/services/organization.service.ts"
       ],
       "responseProperties": [
+        "code",
         "id",
         "name",
         "parentId",
@@ -1343,6 +1348,7 @@
         "src/modules/organization/services/organization.service.ts"
       ],
       "responseProperties": [
+        "code",
         "id",
         "name",
         "parentId",
@@ -1412,9 +1418,7 @@
         "src/modules/receiving/services/receiving.service.ts"
       ],
       "responseProperties": [
-        "code",
-        "id",
-        "nameAr"
+        "name"
       ]
     },
     {
@@ -1723,6 +1727,14 @@
       "responseProperties": []
     },
     {
+      "path": "/warehouse-documents/{documentId}/transfer-info",
+      "method": "PUT",
+      "sources": [
+        "src/shared/documents/document-transport.ts"
+      ],
+      "responseProperties": []
+    },
+    {
       "path": "/warehouse-documents/{documentId}",
       "method": "GET",
       "sources": [
@@ -1738,6 +1750,8 @@
         "inventoryAdjustment",
         "issueTo",
         "lines",
+        "openingAsOfDate",
+        "openingIsZeroStock",
         "paperDocumentNumber",
         "paperDocumentYear",
         "postedAtUtc",
@@ -1771,6 +1785,8 @@
         "inventoryAdjustment",
         "issueTo",
         "lines",
+        "openingAsOfDate",
+        "openingIsZeroStock",
         "paperDocumentNumber",
         "paperDocumentYear",
         "postedAtUtc",
@@ -1799,6 +1815,8 @@
         "documentStatus",
         "documentType",
         "id",
+        "openingAsOfDate",
+        "openingIsZeroStock",
         "paperDocumentNumber",
         "paperDocumentYear",
         "postedAtUtc",
@@ -1918,6 +1936,14 @@
         "status",
         "warehouseId"
       ]
+    },
+    {
+      "path": "/warehouses/{warehouseId}/status",
+      "method": "PUT",
+      "sources": [
+        "src/modules/warehouse/services/warehouse.service.ts"
+      ],
+      "responseProperties": []
     },
     {
       "path": "/warehouses/{warehouseId}",

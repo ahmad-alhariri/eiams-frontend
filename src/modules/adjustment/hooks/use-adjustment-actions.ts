@@ -123,7 +123,10 @@ export function useReverseAdjustmentAction(adjustmentId: string | null) {
     },
     onSuccess: (result) => {
       idempotencyKeyRef.current = null
-      toast.success({ title: 'تم عكس السند وإنشاء السند المقابل' })
+      toast.success({
+        title: 'تم إنشاء مسودة العكس',
+        description: 'يسري أثر العكس عند ترحيل السند المقابل',
+      })
       invalidate()
       navigate(ROUTE_PATHS.adjustmentDetail.replace(':adjustmentId', result.id))
     },

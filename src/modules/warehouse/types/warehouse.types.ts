@@ -4,6 +4,7 @@ export type {
   WarehouseMaterialSetting,
   WarehouseCreateRequest,
   WarehouseUpdateRequest,
+  SetWarehouseStatusRequest,
   GrantWarehouseCapabilityRequest,
   AddWarehouseCapabilityOperationRequest,
   CreateWarehouseMaterialSettingRequest,

@@ -204,7 +204,11 @@ describe('MaterialDetailPage', () => {
     const confirmation = await screen.findByRole('alertdialog', { name: 'تعطيل مادة' })
     await user.click(within(confirmation).getByRole('button', { name: 'تعطيل المادة' }))
 
-    await waitFor(() => expect(statusBodies).toEqual([{ status: 1 }]))
+    await waitFor(() =>
+      expect(statusBodies).toEqual([
+        { status: 1, expectedCatalogVersion: material.catalogVersion },
+      ]),
+    )
   })
 
   it('offers no status action for an archived material, because Archived is terminal', async () => {
@@ -228,12 +232,19 @@ describe('MaterialDetailPage', () => {
     expect(screen.queryByRole('button', { name: /أرشفة نهائية/ })).not.toBeInTheDocument()
   })
 
-  it('warns in Arabic that archiving is terminal and offers no way back', async () => {
+  it('warns in Arabic that archiving is terminal and sends the loaded catalog version', async () => {
     const material = makeMaterial({ status: 'Inactive' })
     permissions.canManage = true
+    const statusBodies: unknown[] = []
     const user = userEvent.setup()
     registerReferenceHandlers()
-    server.use(http.get(`${API_BASE_URL}/catalog/materials/${MATERIAL_ID}`, () => okJson(material)))
+    server.use(
+      http.get(`${API_BASE_URL}/catalog/materials/${MATERIAL_ID}`, () => okJson(material)),
+      http.put(`${API_BASE_URL}/catalog/materials/${MATERIAL_ID}/status`, async ({ request }) => {
+        statusBodies.push(await request.json())
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
 
     render(<MaterialDetailPage />, { wrapper: PageWrapper })
     await user.click(await screen.findByRole('button', { name: 'أرشفة نهائية' }))
@@ -245,6 +256,12 @@ describe('MaterialDetailPage', () => {
     expect(
       within(confirmation).getByText(/لا يعرض النظام أي طريقة للخروج من حالة الأرشيف/),
     ).toBeInTheDocument()
+
+    await user.click(within(confirmation).getByRole('button', { name: 'أرشفة نهائية' }))
+
+    // The detail row was loaded with catalogVersion 4; archive is ordinal 2.
+    // Both members are `[JsonRequired]`, so this body is the whole contract.
+    await waitFor(() => expect(statusBodies).toEqual([{ status: 2, expectedCatalogVersion: 4 }]))
   })
 
   it('retries an unavailable material and provides a return path', async () => {

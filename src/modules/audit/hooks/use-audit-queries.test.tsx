@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createQueryClient } from '@/shared/services/query.client'
 import { server } from '@/test/msw/server'
 import type { AuditLogDetail, AuditLogHeader } from '@/modules/audit/types/audit.api-types'
+import type { ListAuditLogsQuery } from '@/modules/audit/types/audit.types'
 
 import { useAuditLogQuery, useAuditLogsQuery } from './use-audit-queries'
 
@@ -93,6 +94,90 @@ describe('audit query hooks', () => {
     const { wrapper } = createWrapper()
     const { result } = renderHook(() => useAuditLogsQuery(), { wrapper })
     expect(result.current.fetchStatus).toBe('idle')
+  })
+
+  it('stays idle while the caller holds it for a filter that cannot be sent', () => {
+    server.use(
+      http.get(`${API_BASE_URL}/audit-logs`, () => {
+        throw new Error('no audit request should fire while the list is held')
+      }),
+    )
+
+    const { wrapper } = createWrapper()
+    const { result } = renderHook(
+      () => useAuditLogsQuery({ entityId: '11111111' }, { enabled: false }),
+      { wrapper },
+    )
+    expect(result.current.fetchStatus).toBe('idle')
+  })
+
+  it('keeps a same-entity page placeholder but drops it when the ID is cleared', async () => {
+    let release = () => {}
+    const pending = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    server.use(
+      http.get(`${API_BASE_URL}/audit-logs`, async ({ request }) => {
+        if (new URL(request.url).searchParams.get('page') === '2') await pending
+        return okPageJson([HEADER])
+      }),
+    )
+
+    const { wrapper } = createWrapper()
+    const initialQuery: ListAuditLogsQuery = { page: 1, entityId: HEADER.entityId }
+    const { result, rerender } = renderHook(
+      (query: ListAuditLogsQuery) => useAuditLogsQuery(query),
+      {
+        wrapper,
+        initialProps: initialQuery,
+      },
+    )
+    await waitFor(() => expect(result.current.data?.items[0]).toEqual(HEADER))
+
+    try {
+      rerender({ page: 2, entityId: HEADER.entityId })
+      expect(result.current.isPlaceholderData).toBe(true)
+      expect(result.current.data?.items[0]).toEqual(HEADER)
+
+      rerender({ page: 2 })
+      expect(result.current.isLoading).toBe(true)
+      expect(result.current.isPlaceholderData).toBe(false)
+      expect(result.current.data).toBeUndefined()
+    } finally {
+      release()
+    }
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+  })
+
+  it('drops the placeholder when a filter changes even if the page and entity id stay', async () => {
+    let release = () => {}
+    const pending = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    server.use(
+      http.get(`${API_BASE_URL}/audit-logs`, async ({ request }) => {
+        if (new URL(request.url).searchParams.get('entityType') === 'User') await pending
+        return okPageJson([HEADER])
+      }),
+    )
+
+    const { wrapper } = createWrapper()
+    const { result, rerender } = renderHook(
+      (query: ListAuditLogsQuery) => useAuditLogsQuery(query),
+      { wrapper, initialProps: { page: 1 } as ListAuditLogsQuery },
+    )
+    await waitFor(() => expect(result.current.data?.items[0]).toEqual(HEADER))
+
+    try {
+      rerender({ page: 1, entityType: 'User' })
+      // The previous rows belong to another filter; they must not be shown
+      // while the new one loads.
+      expect(result.current.isPlaceholderData).toBe(false)
+      expect(result.current.data).toBeUndefined()
+    } finally {
+      release()
+    }
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
   })
 
   it('reads one redacted audit detail by exact id', async () => {

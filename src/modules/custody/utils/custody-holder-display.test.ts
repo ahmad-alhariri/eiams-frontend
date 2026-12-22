@@ -79,6 +79,16 @@ describe('formatCustodyHolder', () => {
     expect(formatCustodyHolder({ holderType: null, holderId: null })).toEqual({ label: '—' })
   })
 
+  it('keeps the holder type when identity fields are masked', () => {
+    expect(
+      formatCustodyHolder({
+        holderType: 'Employee',
+        holderId: null,
+        holderDisplayName: null,
+      }),
+    ).toEqual({ label: HOLDER_TYPE_LABELS_AR.Employee })
+  })
+
   it('reuses the transfer dialog holder-type wording', () => {
     expect(HOLDER_TYPE_LABELS_AR).toEqual({
       Employee: 'موظف',

@@ -11,6 +11,7 @@ import { createSessionUser, createSessionRole, createSessionScope } from '@/test
 import {
   ACTION_PERMISSION_CODES,
   getActionPermissionCode,
+  TRANSFER_POST_PERMISSION_CODE,
   useDocumentLifecyclePermissions,
 } from '@/shared/documents/use-document-permissions'
 
@@ -66,6 +67,10 @@ describe('document action → permission mapping', () => {
     expect(getActionPermissionCode('Edit')).toBe('document.update')
     expect(getActionPermissionCode('UploadAttachment')).toBe('document.update')
     expect(getActionPermissionCode('DeleteAttachment')).toBe('document.update')
+  })
+
+  it('names the FQ12 Transfer opt-in code exactly as the backend catalog does', () => {
+    expect(TRANSFER_POST_PERMISSION_CODE).toBe('document.transfer.post')
   })
 })
 
@@ -139,5 +144,63 @@ describe('useDocumentLifecyclePermissions', () => {
       expect(result.current.isActionPermitted('Revise')).toBe(false)
       expect([...result.current.permittedActions]).toEqual([])
     })
+  })
+
+  it('permits Post for a Transfer document under the opt-in document.transfer.post', () => {
+    activeSession.permissionCodes = ['document.view', 'document.transfer.post']
+
+    const { result } = renderHook(() => useDocumentLifecyclePermissions('Transfer'), {
+      wrapper: createQueryWrapper().wrapper,
+    })
+
+    expect(result.current.isActionPermitted('Post')).toBe(true)
+    // The opt-in is Post-only: it grants nothing else.
+    expect([...result.current.permittedActions]).toEqual(['Post'])
+  })
+
+  it('keeps the generic document.post path for Transfer documents', () => {
+    activeSession.permissionCodes = ['document.view', 'document.post']
+
+    const { result } = renderHook(() => useDocumentLifecyclePermissions('Transfer'), {
+      wrapper: createQueryWrapper().wrapper,
+    })
+
+    expect(result.current.isActionPermitted('Post')).toBe(true)
+  })
+
+  it('does not widen non-transfer documents with document.transfer.post', () => {
+    activeSession.permissionCodes = ['document.view', 'document.transfer.post']
+
+    const issue = renderHook(() => useDocumentLifecyclePermissions('Issue'), {
+      wrapper: createQueryWrapper().wrapper,
+    })
+    const untyped = renderHook(() => useDocumentLifecyclePermissions(), {
+      wrapper: createQueryWrapper().wrapper,
+    })
+
+    expect(issue.result.current.isActionPermitted('Post')).toBe(false)
+    expect([...issue.result.current.permittedActions]).toEqual([])
+    expect(untyped.result.current.isActionPermitted('Post')).toBe(false)
+  })
+
+  it('hides Post for a Transfer document without document.post or document.transfer.post', () => {
+    activeSession.permissionCodes = ['document.view']
+
+    const { result } = renderHook(() => useDocumentLifecyclePermissions('Transfer'), {
+      wrapper: createQueryWrapper().wrapper,
+    })
+
+    expect(result.current.isActionPermitted('Post')).toBe(false)
+  })
+
+  it('still requires document.view for the Transfer opt-in', () => {
+    activeSession.permissionCodes = ['document.transfer.post']
+
+    const { result } = renderHook(() => useDocumentLifecyclePermissions('Transfer'), {
+      wrapper: createQueryWrapper().wrapper,
+    })
+
+    expect(result.current.canView).toBe(false)
+    expect(result.current.isActionPermitted('Post')).toBe(false)
   })
 })

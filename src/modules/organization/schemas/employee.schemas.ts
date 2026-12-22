@@ -148,8 +148,9 @@ export function toCreateEmployeeRequest(values: EmployeeFormValues): EmployeeCre
 
 /**
  * Maps edit values to `PUT /employees/{id}`: the create-only `orgUnitId` and
- * `employeeNumber` are dropped, `status` is dropped because Employee has no
- * status command, and both contact fields are included in canonical form.
+ * `employeeNumber` are dropped, `status` is dropped because status changes go
+ * through the separate `PUT /employees/{id}/status` route, and both contact
+ * fields are included in canonical form.
  */
 export function toUpdateEmployeeRequest(values: EmployeeFormValues): EmployeeUpdateRequest {
   return {

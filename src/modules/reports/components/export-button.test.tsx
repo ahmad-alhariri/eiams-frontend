@@ -5,18 +5,21 @@ import type { PropsWithChildren } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { HttpResponse, delay, http } from 'msw'
 
+import type { PermissionCode } from '@/config/permissions'
 import { server } from '@/test/msw/server'
 
-let permissionGranted = false
+let grantedPermissions: ReadonlySet<PermissionCode> = new Set()
 
 vi.mock('@/modules/auth/hooks/use-permission', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/modules/auth/hooks/use-permission')>()
   return {
     ...actual,
     usePermission: () => ({
-      has: () => permissionGranted,
-      hasAll: () => permissionGranted,
-      hasAny: () => permissionGranted,
+      has: (code: PermissionCode) => grantedPermissions.has(code),
+      hasAll: (codes: readonly PermissionCode[]) =>
+        codes.every((code) => grantedPermissions.has(code)),
+      hasAny: (codes: readonly PermissionCode[]) =>
+        codes.some((code) => grantedPermissions.has(code)),
     }),
   }
 })
@@ -67,15 +70,17 @@ beforeEach(() => {
 afterEach(() => {
   anchorClickSpy.mockRestore()
   vi.restoreAllMocks()
-  permissionGranted = false
+  grantedPermissions = new Set()
 })
 
 describe('ExportButton', () => {
-  it('renders nothing without the required permission', () => {
-    permissionGranted = false
+  it('renders nothing without report.view, even with the domain permission', () => {
+    // FQ19: the four /reports exports mirror their source read endpoint
+    // (report.view); a domain-only holder (inventory.view) sees no export.
+    grantedPermissions = new Set(['inventory.view'])
 
     const { container } = render(
-      <ExportButton reportType="inventory" requiredPermission="inventory.view" />,
+      <ExportButton reportType="inventory" requiredPermission="report.view" />,
       { wrapper: createWrapper() },
     )
 
@@ -84,23 +89,24 @@ describe('ExportButton', () => {
   })
 
   it('renders the CSV button with the permission and the default Arabic label', () => {
-    permissionGranted = true
+    grantedPermissions = new Set(['report.view'])
 
-    render(<ExportButton reportType="inventory" requiredPermission="inventory.view" />, {
+    render(<ExportButton reportType="inventory" requiredPermission="report.view" />, {
       wrapper: createWrapper(),
     })
 
     expect(screen.getByRole('button', { name: 'تصدير CSV' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'تصدير CSV' })).toBeEnabled()
     expect(screen.queryByRole('button', { name: /PDF/i })).not.toBeInTheDocument()
   })
 
   it('keeps the label prop override', () => {
-    permissionGranted = true
+    grantedPermissions = new Set(['report.view'])
 
     render(
       <ExportButton
         reportType="assets"
-        requiredPermission="asset.view"
+        requiredPermission="report.view"
         label="تصدير تقرير الأصول والتكليف"
       />,
       { wrapper: createWrapper() },
@@ -110,7 +116,7 @@ describe('ExportButton', () => {
   })
 
   it('downloads a .csv blob from the export endpoint on click', async () => {
-    permissionGranted = true
+    grantedPermissions = new Set(['report.view'])
     const user = userEvent.setup()
     const seen: string[] = []
     server.use(
@@ -123,7 +129,7 @@ describe('ExportButton', () => {
     render(
       <ExportButton
         reportType="count-adjustments"
-        requiredPermission="inventory.view"
+        requiredPermission="report.view"
         filters={{
           warehouseId: 'wh-001',
           fromUtc: '2026-01-01T00:00:00.000Z',
@@ -146,6 +152,78 @@ describe('ExportButton', () => {
     expect(await screen.findByRole('button', { name: 'تصدير تقرير الجرد والتسويات' })).toBeEnabled()
   })
 
+  it('forwards only warehouseId and status to the assets export', async () => {
+    // FQ19: the assets endpoint binds warehouseId + status only; keys the
+    // caller passes for other reports (search, materialId) must never reach
+    // it — and no pagination key may appear in the CSV request.
+    grantedPermissions = new Set(['report.view'])
+    const user = userEvent.setup()
+    const seen: Record<string, string>[] = []
+    server.use(
+      http.get(`${API_BASE_URL}/reports/assets/export`, ({ request }) => {
+        seen.push(Object.fromEntries(new URL(request.url).searchParams))
+        return csvResponse()
+      }),
+    )
+
+    render(
+      <ExportButton
+        reportType="assets"
+        requiredPermission="report.view"
+        filters={{
+          warehouseId: 'wh-001',
+          status: 'Issued',
+          search: 'حاسوب',
+          materialId: 'mat-001',
+        }}
+        label="تصدير تقرير الأصول والتكليف"
+      />,
+      { wrapper: createWrapper() },
+    )
+
+    await user.click(screen.getByRole('button', { name: 'تصدير تقرير الأصول والتكليف' }))
+
+    await waitFor(() => expect(downloads).toHaveLength(1))
+    expect(seen).toEqual([{ format: 'csv', warehouseId: 'wh-001', status: 'Issued' }])
+  })
+
+  it('forwards only warehouseId, materialId and search to the inventory export', async () => {
+    // FQ19: the inventory endpoint binds warehouseId + materialId + search
+    // only; a status filter (valid for other reports) must not reach it — and
+    // no pagination key may appear in the CSV request.
+    grantedPermissions = new Set(['report.view'])
+    const user = userEvent.setup()
+    const seen: Record<string, string>[] = []
+    server.use(
+      http.get(`${API_BASE_URL}/reports/inventory/export`, ({ request }) => {
+        seen.push(Object.fromEntries(new URL(request.url).searchParams))
+        return csvResponse()
+      }),
+    )
+
+    render(
+      <ExportButton
+        reportType="inventory"
+        requiredPermission="report.view"
+        filters={{
+          warehouseId: 'wh-002',
+          materialId: 'mat-002',
+          search: 'حاسوب',
+          status: 'InStock',
+        }}
+        label="تصدير تقرير أرصدة المخزون"
+      />,
+      { wrapper: createWrapper() },
+    )
+
+    await user.click(screen.getByRole('button', { name: 'تصدير تقرير أرصدة المخزون' }))
+
+    await waitFor(() => expect(downloads).toHaveLength(1))
+    expect(seen).toEqual([
+      { format: 'csv', warehouseId: 'wh-002', materialId: 'mat-002', search: 'حاسوب' },
+    ])
+  })
+
   it('builds the deterministic ASCII filename', () => {
     expect(buildExportFilename('inventory', new Date(2026, 0, 5, 9, 7))).toBe(
       'EIAMS-inventory-20260105-0907.csv',
@@ -156,7 +234,7 @@ describe('ExportButton', () => {
   })
 
   it('shows the pending label and disables the button while exporting', async () => {
-    permissionGranted = true
+    grantedPermissions = new Set(['report.view'])
     const user = userEvent.setup()
     server.use(
       http.get(`${API_BASE_URL}/reports/assets/export`, async () => {
@@ -165,7 +243,7 @@ describe('ExportButton', () => {
       }),
     )
 
-    render(<ExportButton reportType="assets" requiredPermission="asset.view" />, {
+    render(<ExportButton reportType="assets" requiredPermission="report.view" />, {
       wrapper: createWrapper(),
     })
 
@@ -179,7 +257,7 @@ describe('ExportButton', () => {
   })
 
   it('renders an inline Arabic error when the export fails', async () => {
-    permissionGranted = true
+    grantedPermissions = new Set(['report.view'])
     const user = userEvent.setup()
     server.use(
       http.get(`${API_BASE_URL}/reports/documents/export`, () =>
@@ -198,7 +276,7 @@ describe('ExportButton', () => {
       ),
     )
 
-    render(<ExportButton reportType="documents" requiredPermission="document.view" />, {
+    render(<ExportButton reportType="documents" requiredPermission="report.view" />, {
       wrapper: createWrapper(),
     })
 

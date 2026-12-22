@@ -50,6 +50,14 @@ describe('ReceivingDocumentsListPage', () => {
       warehouse: { id: warehouse.id, displayName: warehouse.name },
       receivingInfo: { receivingType: 'Supplier', supplierRef: 'EXT-SUP-001' },
     })
+    // Both warehouse reads on this page share `GET /warehouses` but are
+    // distinct contracts: this page's label lookup asks for `pageSize: 100`,
+    // while the shared scoped warehouse filter (`useScopedWarehouseSelector`)
+    // asks for its default `pageSize: 10`. Record every request so the test
+    // can assert each contract explicitly after render instead of asserting
+    // inside the handler (where the filter's AsyncSelect would swallow the
+    // failure and the label assertion would misfire on the filter request).
+    const warehouseRequests: { page: string | null; pageSize: string | null }[] = []
     server.use(
       http.get(`${API_BASE_URL}/warehouse-documents`, async ({ request }) => {
         const url = new URL(request.url)
@@ -61,9 +69,22 @@ describe('ReceivingDocumentsListPage', () => {
       }),
       http.get(`${API_BASE_URL}/warehouses`, ({ request }) => {
         const params = new URL(request.url).searchParams
-        expect(params.get('page')).toBe('1')
-        expect(params.get('pageSize')).toBe('100')
-        return okPageJson([warehouse])
+        const pageSize = params.get('pageSize')
+        warehouseRequests.push({ page: params.get('page'), pageSize })
+        if (pageSize === '100') {
+          // Label lookup: the only response that may resolve the document
+          // row's warehouse label.
+          return okPageJson([warehouse])
+        }
+        if (pageSize === '10') {
+          // Scoped warehouse filter: a deliberately different (empty)
+          // response, so `warehouse.name` appearing in a row below can only
+          // have come from the `pageSize: 100` lookup above.
+          return okPageJson([])
+        }
+        // Any other page size is not a contract this page may use; the
+        // post-render assertions on `warehouseRequests` fail the test.
+        return apiJson({ titleAr: 'طلب مستودعات غير متوقع' }, { status: 400 })
       }),
     )
 
@@ -80,6 +101,22 @@ describe('ReceivingDocumentsListPage', () => {
     // The seam resolves the projection's `warehouseId` against the warehouse
     // list, so the row shows a readable label instead of the raw UUID.
     expect(await screen.findByText(warehouse.name)).toBeInTheDocument()
+    // Explicit contract assertions: the label lookup must have requested
+    // `page=1&pageSize=100`, the scoped filter `page=1&pageSize=10`, and no
+    // other page size may appear.
+    await waitFor(() =>
+      expect(warehouseRequests.map((request) => request.pageSize)).toContain('100'),
+    )
+    expect(warehouseRequests).toContainEqual({ page: '1', pageSize: '100' })
+    await waitFor(() =>
+      expect(warehouseRequests.map((request) => request.pageSize)).toContain('10'),
+    )
+    expect(
+      warehouseRequests.every(
+        (request) =>
+          request.page === '1' && (request.pageSize === '100' || request.pageSize === '10'),
+      ),
+    ).toBe(true)
     expect(screen.queryByText(document.warehouse.id)).not.toBeInTheDocument()
     expect(screen.getByText('مسودة')).toBeInTheDocument()
   })

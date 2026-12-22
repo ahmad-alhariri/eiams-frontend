@@ -232,6 +232,67 @@ describe('WarehouseService', () => {
     expect(sentUpdate).not.toHaveProperty('code')
   })
 
+  it('sends the exact status command body and resolves the empty response', async () => {
+    const service = setupService()
+    const warehouse = wireWarehouse({ rowVersion: 5 })
+    const received: Array<{ method: string; path: string; body: unknown }> = []
+
+    server.use(
+      http.put(`${API_BASE_URL}/warehouses/${warehouse.id}/status`, async ({ request }) => {
+        received.push({
+          method: request.method,
+          path: new URL(request.url).pathname,
+          body: await request.json(),
+        })
+        // The route answers 200 with an empty ApiResponse payload.
+        return new HttpResponse(null, { status: 200 })
+      }),
+    )
+
+    await expect(
+      service.setWarehouseStatus(warehouse.id, {
+        // Domain.Common.Status: Active = 0, Inactive = 1.
+        status: 1,
+        expectedRowVersion: warehouse.rowVersion,
+      }),
+    ).resolves.toBeUndefined()
+
+    expect(received).toEqual([
+      {
+        method: 'PUT',
+        path: `${API_BASE_URL}/warehouses/${warehouse.id}/status`,
+        body: { status: 1, expectedRowVersion: 5 },
+      },
+    ])
+    // The command binds exactly these two fields: no warehouseId (route
+    // parameter), no status name string, no rowVersion alias.
+    const body = received[0]?.body as Record<string, unknown>
+    expect(Object.keys(body).sort()).toEqual(['expectedRowVersion', 'status'])
+  })
+
+  it('surfaces a status-command 409 as the contract error for the Arabic normalizer', async () => {
+    const service = setupService()
+
+    server.use(
+      http.put(`${API_BASE_URL}/warehouses/${WAREHOUSE_ID}/status`, () =>
+        errJson(409, {
+          // Domain.Warehouses.WarehouseErrors.RowVersionMismatch
+          code: 'Warehouses.RowVersionMismatch',
+          message: 'The warehouse was modified by another request.',
+        }),
+      ),
+    )
+
+    const error = await service
+      .setWarehouseStatus(WAREHOUSE_ID, { status: 1, expectedRowVersion: 1 })
+      .catch((reason: unknown) => reason)
+
+    expect(normalizeApiError(error)).toMatchObject({
+      status: 409,
+      code: 'WAREHOUSES_ROW_VERSION_MISMATCH',
+    })
+  })
+
   it('binds capability grants, revokes, and per-operation add/remove to the live wire', async () => {
     const service = setupService()
     const capability = createWarehouseCapability({ id: CAPABILITY_ID, warehouseId: WAREHOUSE_ID })

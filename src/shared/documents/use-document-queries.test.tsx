@@ -29,6 +29,7 @@ import {
   useDocumentHistoryQuery,
   useDocumentListQuery,
   useDocumentPolicyQuery,
+  useTransferDestinationsQuery,
 } from './use-document-queries'
 
 const API_BASE_URL = '/api/v1'
@@ -129,6 +130,15 @@ describe('document query hooks', () => {
       DOCUMENT_ID,
       'policy',
     ])
+    expect(documentQueryKeys.transferDestinations(scope, DOCUMENT_ID)).toEqual([
+      'scoped',
+      'enterprise',
+      null,
+      'document',
+      'documents',
+      DOCUMENT_ID,
+      'transfer-destinations',
+    ])
   })
 
   it('reads documents, detail, history, and policy through scoped operational queries', async () => {
@@ -136,12 +146,16 @@ describe('document query hooks', () => {
     const detail = createDetailFixture()
     const history = createHistoryFixture()
     const policy = createPolicyFixture()
+    const destinations = [{ id: fixtureUuid(31), name: 'مستودع الفرع الشمالي', code: 'WD-02' }]
 
     server.use(
       http.get(`${API_BASE_URL}/warehouse-documents`, () => okPageJson([summary])),
       http.get(`${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}`, () => okJson(detail)),
       http.get(`${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}/history`, () => okJson(history)),
       http.get(`${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}/policy`, () => okJson(policy)),
+      http.get(`${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}/transfer-destinations`, () =>
+        okJson(destinations),
+      ),
     )
 
     const list = renderHook(
@@ -157,18 +171,23 @@ describe('document query hooks', () => {
     const policyHook = renderHook(() => useDocumentPolicyQuery(DOCUMENT_ID), {
       wrapper: createWrapper(),
     })
+    const destinationsHook = renderHook(() => useTransferDestinationsQuery(DOCUMENT_ID), {
+      wrapper: createWrapper(),
+    })
 
     await waitFor(() => {
       expect(list.result.current.isSuccess).toBe(true)
       expect(detailHook.result.current.isSuccess).toBe(true)
       expect(historyHook.result.current.isSuccess).toBe(true)
       expect(policyHook.result.current.isSuccess).toBe(true)
+      expect(destinationsHook.result.current.isSuccess).toBe(true)
     })
 
     expect(list.result.current.data?.items).toEqual([summary])
     expect(detailHook.result.current.data).toEqual(detail)
     expect(historyHook.result.current.data).toEqual(history)
     expect(policyHook.result.current.data).toEqual(policy)
+    expect(destinationsHook.result.current.data).toEqual(destinations)
   })
 
   it('does not request document data before a server-selected scope exists', async () => {
@@ -193,7 +212,7 @@ describe('document query hooks', () => {
     expect(requestCount).toBe(0)
   })
 
-  it('does not request detail, history, or policy without a document id', async () => {
+  it('does not request detail, history, policy, or transfer destinations without a document id', async () => {
     let requestCount = 0
     server.use(
       http.get(`${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}`, () => {
@@ -208,6 +227,10 @@ describe('document query hooks', () => {
         requestCount += 1
         return okJson(createPolicyFixture())
       }),
+      http.get(`${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}/transfer-destinations`, () => {
+        requestCount += 1
+        return okJson([])
+      }),
     )
 
     const detail = renderHook(() => useDocumentDetailQuery(null), {
@@ -219,11 +242,15 @@ describe('document query hooks', () => {
     const policyHook = renderHook(() => useDocumentPolicyQuery(null), {
       wrapper: createWrapper(),
     })
+    const destinationsHook = renderHook(() => useTransferDestinationsQuery(null), {
+      wrapper: createWrapper(),
+    })
 
     await waitFor(() => {
       expect(detail.result.current.fetchStatus).toBe('idle')
       expect(historyHook.result.current.fetchStatus).toBe('idle')
       expect(policyHook.result.current.fetchStatus).toBe('idle')
+      expect(destinationsHook.result.current.fetchStatus).toBe('idle')
     })
 
     expect(requestCount).toBe(0)

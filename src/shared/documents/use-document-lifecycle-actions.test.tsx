@@ -37,6 +37,7 @@ import {
   usePostDocumentMutation,
   useRejectDocumentMutation,
   useReverseDocumentMutation,
+  useReviseDocumentMutation,
   useSubmitDocumentMutation,
 } from './use-document-lifecycle-actions'
 import {
@@ -456,11 +457,79 @@ describe('useDocumentLifecycleAction family', () => {
       })
     })
 
-    await waitFor(() => expect(screen.getByText('تم عكس السند')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('تم إنشاء مسودة العكس')).toBeInTheDocument())
     expect(result.current.error).toBeNull()
 
     await waitFor(() => expect(cachedDocument(client)?.documentStatus).toBe('Reversed'))
     expect(cachedDocument(client)?.rowVersion).toBe(3)
+  })
+
+  it('sends the confirmed rowVersion and reason to the reversals route in a single keyed POST', async () => {
+    const { toastWrapper } = createHarness()
+    const key = 'reverse-body-key-1'
+    const reason = 'خطأ في الترحيل'
+    const received: Array<{ body: string; idempotencyKey: string | null }> = []
+    server.use(
+      http.post(
+        `${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}/reversals`,
+        async ({ request }) => {
+          received.push({
+            body: await request.text(),
+            idempotencyKey: request.headers.get('Idempotency-Key'),
+          })
+          return apiJson({ id: fixtureUuid(151) }, { status: 201 })
+        },
+      ),
+    )
+
+    const { result } = renderHook(() => useReverseDocumentMutation(DOCUMENT_ID), {
+      wrapper: toastWrapper,
+    })
+
+    act(() => {
+      result.current.mutate({ rowVersion: 7, reason, idempotencyKey: key })
+    })
+
+    await waitFor(() => expect(screen.getByText('تم إنشاء مسودة العكس')).toBeInTheDocument())
+    expect(result.current.error).toBeNull()
+    expect(received).toHaveLength(1)
+    expect(JSON.parse(received[0]!.body)).toEqual({ expectedRowVersion: 7, reason })
+    expect(received[0]?.idempotencyKey).toBe(key)
+  })
+
+  it('sends the confirmed rowVersion and reason to return-to-draft in a single keyed POST', async () => {
+    const { toastWrapper } = createHarness()
+    const key = 'revise-body-key-1'
+    const reason = 'تصحيح الرقم التسلسلي للمادة'
+    const received: Array<{ body: string; idempotencyKey: string | null }> = []
+    server.use(
+      http.post(
+        `${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}/return-to-draft`,
+        async ({ request }) => {
+          received.push({
+            body: await request.text(),
+            idempotencyKey: request.headers.get('Idempotency-Key'),
+          })
+          return okJson({})
+        },
+      ),
+    )
+
+    const { result } = renderHook(() => useReviseDocumentMutation(DOCUMENT_ID), {
+      wrapper: toastWrapper,
+    })
+
+    act(() => {
+      result.current.mutate({ rowVersion: 7, reason, idempotencyKey: key })
+    })
+
+    await waitFor(() => expect(screen.getByText('تمت مراجعة السند')).toBeInTheDocument())
+    expect(result.current.error).toBeNull()
+    expect(received).toHaveLength(1)
+    // Exactly the fields the backend RequestBody binds: ExpectedRowVersion
+    // (required) and Reason (optional, maximum 1000).
+    expect(JSON.parse(received[0]!.body)).toEqual({ expectedRowVersion: 7, reason })
+    expect(received[0]?.idempotencyKey).toBe(key)
   })
 
   it('is a zero-network mutation when the documentId is null', async () => {

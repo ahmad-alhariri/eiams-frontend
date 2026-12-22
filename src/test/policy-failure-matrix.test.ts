@@ -76,12 +76,13 @@ const ALL_DOCUMENT_TYPES: readonly DocumentType[] = [
 /** v1 outbound types carry a balance ceiling; everything else does not. */
 const OUTBOUND: readonly DocumentType[] = ['Issue', 'Transfer']
 
-/** v1 capability operations; Adjustment and Opening have none. */
+/** v1 capability operations; Adjustment has none. */
 const CAPABILITY_OPERATION: Partial<Record<DocumentType, CapabilityOperation>> = {
   Receiving: 'Receiving',
   Issue: 'Issue',
   Transfer: 'Transfer',
   Return: 'Return',
+  Opening: 'Opening',
 }
 
 const DOMAIN_ID = '10000000-0000-4000-8000-0000000000d0'

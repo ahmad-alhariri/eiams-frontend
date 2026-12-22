@@ -59,6 +59,13 @@ const custodyRow: Custody = {
   rowVersion: 1,
 }
 
+/** FQ17: an asset whose current warehouse is null serves null warehouse fields. */
+const warehouselessRow: Custody = {
+  ...custodyRow,
+  warehouseId: null,
+  warehouseName: null,
+}
+
 /** The serial-tracked durable row: its status vocabulary is Issued/Returned/Disposed. */
 const issuedTrackedUnitRow: Custody = {
   ...custodyRow,
@@ -72,19 +79,55 @@ const issuedTrackedUnitRow: Custody = {
   status: 'Issued',
 }
 
+/** The quantity-tracked durable row: its status vocabulary is Active/FullyReturned. */
+const materialQuantityRow: Custody = {
+  ...custodyRow,
+  subjectType: 'MaterialQuantity',
+  custodyId: '44444444-4444-4444-8444-444444444446',
+  materialNameAr: 'ورق تصوير',
+  materialCode: 'OF-PAP-001',
+  materialKind: 'Durable',
+  trackingType: 'Quantity',
+  assetNumber: null,
+  serialNumber: null,
+  issuedQuantity: 5,
+  activeQuantity: 3,
+  returnedQuantity: 2,
+  status: 'FullyReturned',
+}
+
+/** A quantity-tracked durable still holding stock, so transfer is allowed. */
+const activeMaterialQuantityRow: Custody = {
+  ...materialQuantityRow,
+  status: 'Active',
+}
+
+/** A returned serial-tracked durable: its holder can no longer be transferred. */
+const returnedTrackedUnitRow: Custody = {
+  ...issuedTrackedUnitRow,
+  status: 'Returned',
+}
+
 /**
- * The live `GET /custodies` honours `status`; the fixtures carry the
- * subject-dependent status values, so an unpinned request keeps every row.
+ * The live `GET /custodies` honours `status` and `subjectType`; the fixtures
+ * carry the subject-dependent status values, so an unpinned request keeps
+ * every row.
  */
-function filterByStatus(rows: readonly Custody[], request: Request): Custody[] {
-  const requested = new URL(request.url).searchParams.get('status')
-  return requested === null ? [...rows] : rows.filter((row) => row.status === requested)
+function filterByRequest(rows: readonly Custody[], request: Request): Custody[] {
+  const params = new URL(request.url).searchParams
+  const requestedStatus = params.get('status')
+  const requestedSubjectType = params.get('subjectType')
+  return rows.filter(
+    (row) =>
+      (requestedStatus === null || row.status === requestedStatus) &&
+      (requestedSubjectType === null || row.subjectType === requestedSubjectType),
+  )
 }
 
 function useCustodyHandlers(rows: readonly Custody[] = [custodyRow]) {
   server.use(
     http.get(`${API_BASE_URL}/custodies`, ({ request }) => {
-      const data = filterByStatus(rows, request)
+      const data = filterByRequest(rows, request)
       return okPageJson(data, {
         page: 1,
         pageSize: 20,
@@ -187,22 +230,6 @@ describe('Active custody list + detail', () => {
   })
 
   it('identifies an Asset, a TrackedUnit and a MaterialQuantity subject per row', async () => {
-    const materialQuantityRow: Custody = {
-      ...custodyRow,
-      subjectType: 'MaterialQuantity',
-      custodyId: '44444444-4444-4444-8444-444444444446',
-      materialNameAr: 'ورق تصوير',
-      materialCode: 'OF-PAP-001',
-      materialKind: 'Durable',
-      trackingType: 'Quantity',
-      assetNumber: null,
-      serialNumber: null,
-      issuedQuantity: 5,
-      activeQuantity: 3,
-      returnedQuantity: 2,
-      status: 'FullyReturned',
-    }
-
     server.use(
       http.get(`${API_BASE_URL}/custodies`, () =>
         okPageJson([custodyRow, issuedTrackedUnitRow, materialQuantityRow], {
@@ -231,6 +258,34 @@ describe('Active custody list + detail', () => {
     expect(screen.getByText('ورق تصوير')).toBeInTheDocument()
     expect(screen.getByText('المتبقي في العهدة: ٣')).toBeInTheDocument()
     expect(screen.getByText('مرتجعة بالكامل')).toBeInTheDocument()
+    // Every row links to ITS OWN custody id, so no row sends the operator to a
+    // page that cannot resolve it.
+    expect(screen.getByRole('link', { name: 'AST-2023-C099' })).toHaveAttribute(
+      'href',
+      `/custody/${custodyRow.custodyId}`,
+    )
+    expect(screen.getByRole('link', { name: 'SN-DUR-0007' })).toHaveAttribute(
+      'href',
+      `/custody/${issuedTrackedUnitRow.custodyId}`,
+    )
+    expect(screen.getByRole('link', { name: 'ورق تصوير' })).toHaveAttribute(
+      'href',
+      `/custody/${materialQuantityRow.custodyId}`,
+    )
+  })
+
+  // FQ17: the list serves warehouseless asset rows to enterprise actors only,
+  // with null warehouse fields; the table must show the Arabic placeholder and
+  // never the raw null.
+  it('renders the Arabic warehouse fallback for a custody whose asset has no warehouse', async () => {
+    useCustodyHandlers([warehouselessRow])
+    render(<ActiveCustodyListPage />, {
+      wrapper: createWrapper('/custody/register'),
+    })
+
+    expect(await screen.findByRole('link', { name: /AST-2023-C099/ })).toBeInTheDocument()
+    expect(screen.getByText('غير محدد')).toBeInTheDocument()
+    expect(document.body.textContent).not.toContain('null')
   })
 
   it('states that the rows are custody and links the stock balances screen', async () => {
@@ -251,7 +306,7 @@ describe('Active custody list + detail', () => {
     server.use(
       http.get(`${API_BASE_URL}/custodies`, ({ request }) => {
         requestedParams.push(Object.fromEntries(new URL(request.url).searchParams))
-        const rows = filterByStatus([custodyRow, issuedTrackedUnitRow], request)
+        const rows = filterByRequest([custodyRow, issuedTrackedUnitRow], request)
         return okPageJson(rows, {
           page: 1,
           pageSize: 20,
@@ -290,6 +345,62 @@ describe('Active custody list + detail', () => {
     expect(screen.getByText('SN-DUR-0007')).toBeInTheDocument()
   })
 
+  it.each([
+    ['TrackedUnit', issuedTrackedUnitRow, 'SN-DUR-0007', 'مصروفة'],
+    ['MaterialQuantity', activeMaterialQuantityRow, 'ورق تصوير', 'نشطة'],
+  ] as const)(
+    'resolves the %s register link into a detail page that shows the row',
+    { timeout: 15000 },
+    async (_type, durableRow, identifier, statusLabel) => {
+      useCustodyHandlers([durableRow])
+      const user = userEvent.setup()
+      render(
+        <MemoryRouter initialEntries={['/custody/register']}>
+          <QueryClientProvider client={createQueryClient()}>
+            <Routes>
+              <Route path="/custody/register" element={<ActiveCustodyListPage />} />
+              <Route path="/custody/:custodyId" element={<CustodyDetailPage />} />
+            </Routes>
+          </QueryClientProvider>
+        </MemoryRouter>,
+      )
+
+      // The register links EVERY subject kind to the detail route; clicking a
+      // durable row must land on its row, not on "not found".
+      await user.click(await screen.findByRole('link', { name: identifier }))
+
+      await screen.findByText('الحائز', undefined, { timeout: 10000 })
+      expect(screen.queryByText('لم يتم العثور على العهدة.')).not.toBeInTheDocument()
+      if (durableRow.holderDisplayName !== null) {
+        expect(screen.getAllByText(durableRow.holderDisplayName).length).toBeGreaterThan(0)
+      }
+      expect(screen.getAllByText(statusLabel).length).toBeGreaterThan(0)
+      // The subject-dependent status is transferable, and no nullable
+      // identifier is ever rendered as `null`.
+      expect(screen.getByText('مبادلة المسؤولية')).toBeInTheDocument()
+      expect(document.body.textContent).not.toContain('null')
+    },
+  )
+
+  it.each([
+    ['TrackedUnit', returnedTrackedUnitRow],
+    ['MaterialQuantity', materialQuantityRow],
+  ] as const)(
+    'offers no transfer for a %s row that can no longer be transferred',
+    { timeout: 15000 },
+    async (_type, durableRow) => {
+      useCustodyHandlers([durableRow])
+      render(<CustodyDetailPage />, {
+        wrapper: createWrapper(`/custody/${durableRow.custodyId}`),
+      })
+
+      await screen.findByText('الحائز', undefined, { timeout: 10000 })
+      // The domain refuses transfer for a returned unit / fully returned
+      // allocation, so the page must not offer it.
+      expect(screen.queryByText('مبادلة المسؤولية')).not.toBeInTheDocument()
+    },
+  )
+
   it(
     'renders the detail page with holder and transfer card for an active row',
     { timeout: 15000 },
@@ -313,6 +424,24 @@ describe('Active custody list + detail', () => {
         screen.getByText('تُنشأ عهدة إلزامية، ويُسجّل كل أصل في سجل الأصول بمعرّف داخلي للمؤسسة.'),
       ).toBeInTheDocument()
       expect(screen.getByText('مبادلة المسؤولية')).toBeInTheDocument()
+    },
+  )
+
+  // FQ17: the detail page of a warehouseless asset shows the Arabic warehouse
+  // placeholder instead of the raw null.
+  it(
+    'renders the Arabic warehouse fallback on the detail page of a warehouseless asset',
+    { timeout: 15000 },
+    async () => {
+      useCustodyHandlers([warehouselessRow])
+      render(<CustodyDetailPage />, {
+        wrapper: createWrapper(`/custody/${CUSTODY_ID}`),
+      })
+
+      await screen.findByText('الحائز', undefined, { timeout: 10000 })
+      expect(screen.getByText('المستودع')).toBeInTheDocument()
+      expect(screen.getByText('غير محدد')).toBeInTheDocument()
+      expect(document.body.textContent).not.toContain('null')
     },
   )
 

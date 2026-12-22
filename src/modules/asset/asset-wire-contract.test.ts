@@ -129,6 +129,14 @@ const ASSET_MOVEMENT_SAMPLE: AssetMovement = {
   movedAtUtc: '2026-08-21T10:00:00.000Z',
 }
 
+/** Server-valid redacted movement row: the `Guid?`/`string?` document trio is null. */
+const ASSET_MOVEMENT_NULL_DOCUMENT_SAMPLE: AssetMovement = {
+  ...ASSET_MOVEMENT_SAMPLE,
+  documentId: null,
+  documentReferenceNumber: null,
+  documentType: null,
+}
+
 const ASSET_CUSTODY_TIMELINE_SAMPLE: AssetCustodyTimelineRow = {
   custodyId: '00000000-0000-4000-8000-000000000053',
   assetId: ASSET_SAMPLE.id,
@@ -141,6 +149,13 @@ const ASSET_CUSTODY_TIMELINE_SAMPLE: AssetCustodyTimelineRow = {
   fromUtc: '2026-08-21T08:00:00.000Z',
   toUtc: null,
   rowVersion: 1,
+}
+
+/** Server-valid redacted timeline row: `Guid? HolderId` / `Guid? IssueDocumentId` are null. */
+const ASSET_CUSTODY_TIMELINE_NULL_HOLDER_SAMPLE: AssetCustodyTimelineRow = {
+  ...ASSET_CUSTODY_TIMELINE_SAMPLE,
+  holderId: null,
+  issueDocumentId: null,
 }
 
 describe('asset wire contract', () => {
@@ -170,5 +185,22 @@ describe('asset wire contract', () => {
     expect(Object.keys(ASSET_CUSTODY_TIMELINE_SAMPLE).sort()).toEqual(
       responseProperties('/assets/{assetId}/custody-timeline'),
     )
+  })
+
+  // The null samples are typed constants: they only compile while the
+  // declared fields stay `| null`, and they keep the same wire shape.
+  it('accepts the server-redacted null document trio on a movement row', () => {
+    expect(Object.keys(ASSET_MOVEMENT_NULL_DOCUMENT_SAMPLE).sort()).toEqual(
+      responseProperties('/assets/{assetId}/movements'),
+    )
+    expect(ASSET_MOVEMENT_NULL_DOCUMENT_SAMPLE.documentId).toBeNull()
+  })
+
+  it('accepts the server-redacted null holder/issue ids on a timeline row', () => {
+    expect(Object.keys(ASSET_CUSTODY_TIMELINE_NULL_HOLDER_SAMPLE).sort()).toEqual(
+      responseProperties('/assets/{assetId}/custody-timeline'),
+    )
+    expect(ASSET_CUSTODY_TIMELINE_NULL_HOLDER_SAMPLE.holderId).toBeNull()
+    expect(ASSET_CUSTODY_TIMELINE_NULL_HOLDER_SAMPLE.issueDocumentId).toBeNull()
   })
 })

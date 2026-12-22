@@ -178,6 +178,21 @@ export interface TransferInfoResponse {
   readonly transferReason: string
 }
 
+/**
+ * `Application.TransferInfos.GetDestinations.TransferDestinationResponse`.
+ *
+ * The minimal readable destination warehouse served by
+ * `GET /warehouse-documents/{documentId}/transfer-destinations`: identity,
+ * Arabic name and code only. The endpoint already narrows the list to active
+ * same-site siblings of the document's source warehouse and excludes the
+ * source itself, so the client renders exactly these records.
+ */
+export interface TransferDestinationResponse {
+  readonly id: Uuid
+  readonly name: string
+  readonly code: string
+}
+
 export interface ReturnInfoResponse {
   readonly originalIssueDocumentId: Uuid
   readonly returnReason: string
@@ -356,6 +371,20 @@ export interface UpdatePaperReferenceRequest {
   readonly expectedRowVersion: number
   readonly paperDocumentNumber: string
   readonly paperDocumentYear: number
+}
+
+/**
+ * `Web.Api.Controllers.TransferInfos.UpsertTransferInfoController.RequestBody`
+ * (`PUT /warehouse-documents/{documentId}/transfer-info`).
+ *
+ * Exactly the two TransferInfo petal members plus the document version the
+ * write is guarded on (`UpsertTransferInfoCommandValidator`: destination
+ * non-empty, reason non-empty and at most 200 characters, version > 0).
+ */
+export interface UpsertTransferInfoRequest {
+  readonly destinationWarehouseId: Uuid
+  readonly transferReason: string
+  readonly expectedRowVersion: number
 }
 
 /** `Application.WarehouseDocuments.Post.PostDocumentResponse` */

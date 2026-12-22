@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event'
 import { HttpResponse, http } from 'msw'
 import type { PropsWithChildren } from 'react'
+import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { errJson, okPageJson } from '@/test/msw/envelope'
@@ -34,7 +35,31 @@ function createWrapper(options: { retry?: false } = {}) {
   })
 
   return function QueryWrapper({ children }: PropsWithChildren) {
-    return <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    return (
+      <MemoryRouter initialEntries={['/organization/sites']}>
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      </MemoryRouter>
+    )
+  }
+}
+
+function LocationProbe() {
+  const { pathname } = useLocation()
+  return <span data-testid="current-path">{pathname}</span>
+}
+
+function createRouterWrapper() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+
+  return function RouterWrapper({ children }: PropsWithChildren) {
+    return (
+      <MemoryRouter initialEntries={['/organization/sites']}>
+        <QueryClientProvider client={client}>
+          {children}
+          <LocationProbe />
+        </QueryClientProvider>
+      </MemoryRouter>
+    )
   }
 }
 
@@ -77,6 +102,61 @@ describe('SitesListPage', () => {
     // REQUEST_VALIDATION_FAILED (`details.Page` must be between 1 and 21474836).
     expect(receivedPage).toBe('1')
     expect(receivedPageSize).toBe('10')
+  })
+
+  it('renders the site name as a tabbable router link to the canonical detail route for a viewer', async () => {
+    const user = userEvent.setup()
+    const site = createSite()
+
+    server.use(http.get(`${API_BASE_URL}/sites`, () => okPageJson([site])))
+
+    render(<SitesListPage />, { wrapper: createRouterWrapper() })
+
+    const link = await screen.findByRole('link', { name: site.name })
+    expect(link).toHaveAttribute('href', `/organization/sites/${site.id}`)
+    // Exactly one tab stop carries the site name; the row itself must not be a
+    // second, link-less stop (the AXI reader saw `tabIndex=-1` with no href).
+    expect(screen.getAllByRole('link', { name: site.name })).toHaveLength(1)
+    expect(link.className).toMatch(/focus-visible:ring/)
+    expect(screen.getByTestId('current-path')).toHaveTextContent('/organization/sites')
+
+    // Reachable by keyboard alone, in DOM order.
+    let reachedByTab = false
+    for (let attempt = 0; attempt < 25 && !reachedByTab; attempt += 1) {
+      await user.tab()
+      reachedByTab = document.activeElement === link
+    }
+    expect(reachedByTab).toBe(true)
+
+    await user.click(link)
+    await waitFor(() =>
+      expect(screen.getByTestId('current-path')).toHaveTextContent(
+        `/organization/sites/${site.id}`,
+      ),
+    )
+  })
+
+  it('keeps the detail link distinct from the edit and status actions for a manager', async () => {
+    permissions.canManage = true
+    const user = userEvent.setup()
+    const site = createSite()
+
+    server.use(
+      http.get(`${API_BASE_URL}/sites`, () => okPageJson([site])),
+      http.get(`${API_BASE_URL}/organizations`, () => okPageJson([createOrganization()])),
+    )
+
+    render(<SitesListPage />, { wrapper: createWrapper() })
+
+    const link = await screen.findByRole('link', { name: site.name })
+    expect(link).toHaveAttribute('href', `/organization/sites/${site.id}`)
+    expect(screen.getAllByRole('link', { name: site.name })).toHaveLength(1)
+    // The manager actions stay separate buttons beside the link, not merged into it.
+    expect(screen.getByRole('button', { name: `تعديل ${site.name}` })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: `تعطيل ${site.name}` })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: `تعديل ${site.name}` }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
   })
 
   it('falls back to a dash for a site with no location or governorate code', async () => {

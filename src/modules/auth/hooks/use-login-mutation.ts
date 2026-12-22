@@ -1,6 +1,5 @@
 import { useMutation } from '@tanstack/react-query'
 
-import { authService } from '@/modules/auth/services/auth.service'
 import { authSessionLifecycle } from '@/modules/auth/services/auth-session-runtime'
 
 /**
@@ -11,8 +10,9 @@ import { authSessionLifecycle } from '@/modules/auth/services/auth-session-runti
  */
 export function useLoginMutation() {
   return useMutation({
-    mutationFn: authService.login,
-    onSuccess: authSessionLifecycle.installLogin,
+    mutationFn: authSessionLifecycle.submitLogin,
+    onSuccess: ({ response, attempt }) =>
+      authSessionLifecycle.installLoginAttempt(response, attempt),
     // Login variables contain a password. The page resets its observer after
     // settlement, and this prevents an unobserved mutation from retaining the
     // credentials in TanStack Query's mutation cache.

@@ -16,6 +16,7 @@ import {
 import { unwrapData } from '@/shared/api/envelope'
 import type { ApiSuccessResponse } from '@/shared/api/api-contracts'
 import type { AuthTokenResponse } from '@/shared/auth/session.types'
+import { createSessionSync, type SessionSync } from '@/shared/services/session-sync'
 
 /**
  * The two auth paths, declared locally rather than checked against
@@ -31,11 +32,13 @@ const AUTH_REFRESH_PATH = '/auth/refresh'
 
 type RetriableRequestConfig = InternalAxiosRequestConfig & {
   _eiamsAuthRetry?: true
+  _eiamsAuthorizationContext?: string | null
 }
 
 export interface ApiClientBundle {
   client: AxiosInstance
   sessionAdapter: SessionAdapter
+  sessionSync: SessionSync
   dispose: () => void
 }
 
@@ -182,6 +185,7 @@ export function createApiClient({
     withCredentials: true,
   })
 
+  const sessionSync = createSessionSync()
   const sessionAdapter = createSessionAdapter(
     refreshSession ??
       (async () => {
@@ -202,6 +206,7 @@ export function createApiClient({
         const response = await client.post<ApiSuccessResponse<AuthTokenResponse>>(AUTH_REFRESH_PATH)
         return unwrapData(response.data)
       }),
+    sessionSync.runExclusive,
   )
 
   const requestInterceptor = client.interceptors.request.use((config) => {
@@ -211,7 +216,31 @@ export function createApiClient({
     config.headers = headers
 
     if (!isRefreshExcluded(config.url)) {
-      sessionAdapter.applyAuthorizationHeader(headers)
+      const retryConfig = config as RetriableRequestConfig
+      // Replay dispatch (after a refresh) rechecks the captured context
+      // against the current one and never overwrites the capture: a request
+      // first dispatched under one principal must not ride out under another
+      // principal's credential, however the shared refresh cookie changed
+      // while it was in flight.
+      if (
+        retryConfig._eiamsAuthRetry === true &&
+        (!retryConfig._eiamsAuthorizationContext ||
+          retryConfig._eiamsAuthorizationContext !== sessionAdapter.getAuthorizationContext())
+      ) {
+        throw new Error('The authorization context changed before request replay')
+      }
+      if (!headers.has('Authorization')) {
+        // Only an automatically attached credential is bound to its context
+        // at first dispatch. A caller-supplied Authorization header is left
+        // unbound (the capture stays undefined), so its 401 below can never
+        // refresh-and-replay under the shared cookie. The logout flow's
+        // retained credential is exactly such a caller-supplied header and
+        // keeps its single-request behavior.
+        if (retryConfig._eiamsAuthorizationContext === undefined) {
+          retryConfig._eiamsAuthorizationContext = sessionAdapter.getAuthorizationContext()
+        }
+        sessionAdapter.applyAuthorizationHeader(headers)
+      }
     } else {
       headers.delete('Authorization')
     }
@@ -243,8 +272,27 @@ export function createApiClient({
         throw error
       }
 
+      // Only a request whose automatically attached credential was bound to
+      // a context at first dispatch may refresh-and-replay. No capture (a
+      // caller-supplied Authorization, or an anonymous dispatch) means the
+      // shared refresh cookie is never spent on this request's behalf.
+      const requestContext = error.config._eiamsAuthorizationContext
+      if (!requestContext || requestContext !== sessionAdapter.getAuthorizationContext()) {
+        throw error
+      }
       error.config._eiamsAuthRetry = true
       await sessionAdapter.refreshSession()
+      if (requestContext !== sessionAdapter.getAuthorizationContext()) {
+        throw error
+      }
+      // Axios reuses the rejected request config. Replace its captured bearer
+      // with the credential installed by refresh before replaying it. The
+      // headers instance is assigned back so the replacement cannot be lost
+      // on a detached copy; the request interceptor then rechecks the
+      // captured context at dispatch without rebinding it.
+      const replayHeaders = headersFor(error.config)
+      error.config.headers = replayHeaders
+      sessionAdapter.applyAuthorizationHeader(replayHeaders)
       return client.request(error.config)
     },
   )
@@ -252,9 +300,11 @@ export function createApiClient({
   return {
     client,
     sessionAdapter,
+    sessionSync,
     dispose: () => {
       client.interceptors.request.eject(requestInterceptor)
       client.interceptors.response.eject(responseInterceptor)
+      sessionSync.dispose()
     },
   }
 }
@@ -273,3 +323,4 @@ const sharedApiClient = createApiClient(
 
 export const apiClient = sharedApiClient.client
 export const sessionAdapter = sharedApiClient.sessionAdapter
+export const sessionSync = sharedApiClient.sessionSync

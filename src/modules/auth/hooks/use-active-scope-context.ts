@@ -1,9 +1,5 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-
-import { createActiveScopeContext } from '@/modules/auth/services/active-scope-context'
-import { authService } from '@/modules/auth/services/auth.service'
-import { authSessionQueryKey } from '@/modules/auth/services/session-lifecycle'
-import { useAuthSessionStore } from '@/modules/auth/store/auth-session.store'
+import { toScopeCacheKey } from '@/modules/auth/services/active-scope-context'
+import { useCachedSession } from '@/modules/auth/hooks/use-cached-session'
 
 /**
  * Reads the sole cached server session and exposes its server-assigned active
@@ -11,19 +7,12 @@ import { useAuthSessionStore } from '@/modules/auth/store/auth-session.store'
  * intentionally exposes no mutation.
  */
 export function useActiveScopeContext() {
-  const authStatus = useAuthSessionStore((state) => state.status)
-  const queryClient = useQueryClient()
-  const sessionQuery = useQuery({
-    queryKey: authSessionQueryKey,
-    queryFn: authService.getSession,
-    enabled: authStatus === 'authenticated',
-    staleTime: Number.POSITIVE_INFINITY,
-  })
-  const scopeContext = createActiveScopeContext(queryClient)
+  const session = useCachedSession()
+  const activeScope = session?.activeScope
+  const activeScopeCacheKey = activeScope === undefined ? undefined : toScopeCacheKey(activeScope)
 
   return {
-    ...sessionQuery,
-    activeScope: scopeContext.getActiveScope(),
-    activeScopeCacheKey: scopeContext.getActiveScopeCacheKey(),
+    activeScope,
+    activeScopeCacheKey,
   }
 }

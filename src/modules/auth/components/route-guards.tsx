@@ -1,11 +1,12 @@
 import { IconLockAccess, IconShieldLock } from '@tabler/icons-react'
 import type { ReactNode } from 'react'
-import { Link, Navigate } from 'react-router'
+import { Link, Navigate, useLocation } from 'react-router'
 
 import { ROUTE_PATHS, type RouteKey } from '@/config/routes'
 import { useCachedSession } from '@/modules/auth/hooks/use-cached-session'
 import { useRoutePermission } from '@/modules/auth/hooks/use-permission'
 import { useAuthSessionStore } from '@/modules/auth/store/auth-session.store'
+import { getSafeReturnPath } from '@/modules/auth/components/return-path'
 import { FullPageSpinner } from '@/shared/feedback/full-page-spinner'
 import { Button } from '@/shared/ui/button'
 
@@ -30,7 +31,7 @@ function AuthLoadingBoundary() {
  * active scope. Scope assignment is server-owned, so this gate is terminal:
  * there is deliberately no selection UI or route to recover from.
  */
-function ScopeUnavailable() {
+function ScopeUnavailable({ onRetry }: { onRetry?: () => void }) {
   return (
     <main
       dir="rtl"
@@ -50,6 +51,11 @@ function ScopeUnavailable() {
         <p className="mt-3 leading-7 text-muted-foreground">
           لا توجد صلاحيات نطاق فعّالة مرتبطة بحسابك حالياً. تواصل مع مسؤول النظام للمساعدة.
         </p>
+        {onRetry ? (
+          <Button className="mt-6" onClick={onRetry}>
+            العودة إلى تسجيل الدخول
+          </Button>
+        ) : null}
       </section>
     </main>
   )
@@ -61,10 +67,17 @@ function ScopeUnavailable() {
  */
 function AnonymousRoute({ children }: RouteGuardProps) {
   const status = useAuthSessionStore((state) => state.status)
+  const noAssignment = useAuthSessionStore((state) => state.noAssignment)
+  const clearNoAssignment = useAuthSessionStore((state) => state.clearNoAssignment)
   const session = useCachedSession()
+  const location = useLocation()
 
   if (status === 'initializing') {
     return <AuthLoadingBoundary />
+  }
+
+  if (status === 'unauthenticated' && noAssignment) {
+    return <ScopeUnavailable onRetry={clearNoAssignment} />
   }
 
   if (status === 'unauthenticated') {
@@ -75,7 +88,8 @@ function AnonymousRoute({ children }: RouteGuardProps) {
     return <AuthLoadingBoundary />
   }
 
-  return <Navigate to={ROUTE_PATHS.dashboard} replace />
+  const state = location.state as { from?: unknown } | null
+  return <Navigate to={getSafeReturnPath(state?.from)} replace />
 }
 
 /**
@@ -86,13 +100,15 @@ function AnonymousRoute({ children }: RouteGuardProps) {
 function RequireActiveScope({ children }: RouteGuardProps) {
   const status = useAuthSessionStore((state) => state.status)
   const session = useCachedSession()
+  const location = useLocation()
 
   if (status === 'initializing') {
     return <AuthLoadingBoundary />
   }
 
   if (status === 'unauthenticated') {
-    return <Navigate to={ROUTE_PATHS.login} replace />
+    const from = `${location.pathname}${location.search}${location.hash}`
+    return <Navigate to={ROUTE_PATHS.login} state={{ from }} replace />
   }
 
   if (!session) {

@@ -527,6 +527,60 @@ describe('AsyncSelect', () => {
     expect(screen.getByRole('option', { name: '🏭 مستودع دمشق (W1)' })).toBeInTheDocument()
   })
 
+  it('adopts a late-resolving initialOption label while the seeded value is untouched', () => {
+    const loadOptions = vi.fn(async () => warehouseOptions)
+    const onValueChange = vi.fn()
+    const { rerender } = render(
+      <AsyncSelect<WarehousePayload>
+        value="wh-damascus"
+        initialOption={{ value: 'wh-damascus', label: 'جارٍ التحميل...' }}
+        loadOptions={loadOptions}
+        onValueChange={onValueChange}
+      />,
+    )
+
+    // A deep-linked value starts as the raw id (or a placeholder) until the
+    // caller's name lookup settles.
+    expect(input()).toHaveValue('جارٍ التحميل...')
+
+    rerender(
+      <AsyncSelect<WarehousePayload>
+        value="wh-damascus"
+        initialOption={{ value: 'wh-damascus', label: 'مستودع دمشق' }}
+        loadOptions={loadOptions}
+        onValueChange={onValueChange}
+      />,
+    )
+
+    expect(input()).toHaveValue('مستودع دمشق')
+  })
+
+  it('does not let a later initialOption override a user selection', async () => {
+    const loadOptions = vi.fn(async () => warehouseOptions)
+    const onValueChange = vi.fn()
+    const { rerender } = render(
+      <AsyncSelect<WarehousePayload>
+        initialOption={{ value: 'wh-damascus', label: 'مستودع دمشق' }}
+        loadOptions={loadOptions}
+        onValueChange={onValueChange}
+      />,
+    )
+
+    await typeQuery('حلب')
+    fireEvent.click(screen.getByRole('option', { name: 'مستودع حلب' }))
+    expect(input()).toHaveValue('مستودع حلب')
+
+    rerender(
+      <AsyncSelect<WarehousePayload>
+        initialOption={{ value: 'wh-damascus', label: 'اسم أحدث من الخادم' }}
+        loadOptions={loadOptions}
+        onValueChange={onValueChange}
+      />,
+    )
+
+    expect(input()).toHaveValue('مستودع حلب')
+  })
+
   // eiams-frontend-dtvi / rzt3. Base UI's combobox popup is a MODAL focus
   // manager: opening it marks the rest of the document aria-hidden. When the
   // results land after the user has left the control, the field that holds the

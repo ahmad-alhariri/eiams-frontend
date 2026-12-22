@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { QueryClientProvider } from '@tanstack/react-query'
 import dayjs from 'dayjs'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { http } from 'msw'
 import { type ReactNode } from 'react'
@@ -53,6 +53,14 @@ const DURABLE = wireMaterial({
   baseUnitId: fixtureUuid(23),
   baseUnitSymbol: 'متر',
 })
+const OTHER_DURABLE = wireMaterial({
+  id: fixtureUuid(28),
+  nameAr: 'قماش ألياف صناعي',
+  materialKind: 'Durable',
+  materialDomainId: fixtureUuid(20),
+  baseUnitId: fixtureUuid(29),
+  baseUnitSymbol: 'علبة',
+})
 const ASSET = wireMaterial({
   id: fixtureUuid(26),
   materialKind: 'Asset',
@@ -78,7 +86,23 @@ function LinesOutput({ form }: { form: UseFormReturn<DocumentLinesContainer> }) 
   return <pre data-slot="document-lines-values">{JSON.stringify(lines)}</pre>
 }
 
+function QuantityEditorWithMaterialBalance({
+  form,
+}: {
+  form: UseFormReturn<DocumentLinesContainer>
+}) {
+  const materialId = useWatch({ control: form.control, name: 'lines.0.materialId' })
+  return (
+    <QuantityLineEditor
+      documentType="Issue"
+      warehouseId={undefined}
+      balanceForLine={() => (materialId === DURABLE.id ? 12 : undefined)}
+    />
+  )
+}
+
 function createTestHost() {
+  const queryClient = createQueryClient()
   function Host({
     children,
     initialLines = [],
@@ -94,7 +118,7 @@ function createTestHost() {
       mode: 'onSubmit',
     })
     return (
-      <QueryClientProvider client={createQueryClient()}>
+      <QueryClientProvider client={queryClient}>
         <FormProvider {...form}>
           <form aria-label="test-form" onSubmit={(event) => event.preventDefault()}>
             {children(form)}
@@ -105,6 +129,7 @@ function createTestHost() {
     )
   }
   return {
+    queryClient,
     host: (
       children: (form: UseFormReturn<DocumentLinesContainer>) => ReactNode,
       initialLines?: DocumentLinesContainer['lines'],
@@ -130,7 +155,9 @@ async function selectMaterial(name: string, index = 0) {
 /** Catalog endpoints the editor touches while a material is selected. */
 function useCatalogHandlers() {
   server.use(
-    http.get(`${API_BASE_URL}/catalog/materials`, () => okPageJson([DURABLE, ASSET])),
+    http.get(`${API_BASE_URL}/catalog/materials`, () =>
+      okPageJson([DURABLE, OTHER_DURABLE, ASSET]),
+    ),
     http.get(`${API_BASE_URL}/catalog/materials/${DURABLE.id}/unit-conversions`, () =>
       okPageJson([CARTON_CONVERSION]),
     ),
@@ -439,6 +466,159 @@ describe('QuantityLineEditor', () => {
     expect(unitTrigger).toHaveTextContent('لفة')
     expect(unitTrigger).toHaveTextContent('× 10')
     expect(unitTrigger).not.toHaveTextContent(CARTON_CONVERSION.id)
+  })
+
+  it('keeps the known balance hint tied to the selected material when quantity is cleared', async () => {
+    const user = userEvent.setup()
+    useCatalogHandlers()
+    const { host } = createTestHost()
+    render(host((form) => <QuantityEditorWithMaterialBalance form={form} />))
+    await user.click(screen.getByRole('button', { name: 'إضافة بند' }))
+    await selectMaterial('قماش قطني')
+    await waitFor(() => expect(screen.getByLabelText('وحدة البند ١')).toBeEnabled())
+    await user.click(screen.getByLabelText('وحدة البند ١'))
+    await user.click(await screen.findByRole('option', { name: /لفة/ }))
+
+    const quantity = screen.getByLabelText('الكمية')
+    await user.clear(quantity)
+
+    const balanceHint = screen.getByText('الرصيد المتاح في المستودع: ١٢')
+    const describedBy = quantity.getAttribute('aria-describedby')?.split(/\s+/) ?? []
+    expect(describedBy).toContain(balanceHint.id)
+    expect(linesValue()[0]?.baseQuantity).toBeUndefined()
+
+    await selectMaterial('قماش ألياف')
+    await waitFor(() => expect(screen.queryByText('الرصيد المتاح في المستودع: ١٢')).toBeNull())
+    expect(quantity.getAttribute('aria-describedby')?.split(/\s+/) ?? []).not.toContain(
+      balanceHint.id,
+    )
+  })
+
+  it('keeps the known balance hint when a base-unit quantity is cleared', async () => {
+    const user = userEvent.setup()
+    useCatalogHandlers()
+    const { host } = createTestHost()
+    render(
+      host(() => (
+        <QuantityLineEditor
+          documentType="Issue"
+          warehouseId={undefined}
+          balanceForLine={() => 12}
+        />
+      )),
+    )
+    await user.click(screen.getByRole('button', { name: 'إضافة بند' }))
+    await selectMaterial('قماش قطني')
+    const quantity = screen.getByLabelText('الكمية')
+    await user.type(quantity, '3')
+    await user.clear(quantity)
+
+    const balanceHint = screen.getByText('الرصيد المتاح في المستودع: ١٢')
+    const describedBy = quantity.getAttribute('aria-describedby')?.split(/\s+/) ?? []
+    expect(describedBy).toContain(balanceHint.id)
+  })
+
+  it('refreshes a selected conversion preview and resets the unit if fresh conversion data removes it', async () => {
+    let factor = 10
+    let conversionAvailable = true
+    useCatalogHandlers()
+    server.use(
+      http.get(`${API_BASE_URL}/catalog/materials/${DURABLE.id}/unit-conversions`, () =>
+        okPageJson(
+          conversionAvailable
+            ? [
+                wireMaterialUnitConversion({
+                  ...CARTON_CONVERSION,
+                  factor,
+                }),
+              ]
+            : [],
+        ),
+      ),
+    )
+    const user = userEvent.setup()
+    const { host, queryClient } = createTestHost()
+    render(host(() => <QuantityLineEditor documentType="Receiving" warehouseId={undefined} />))
+    await user.click(screen.getByRole('button', { name: 'إضافة بند' }))
+    await selectMaterial('قماش قطني')
+    const quantity = screen.getByLabelText('الكمية')
+    await user.type(quantity, '5')
+    await waitFor(() => expect(screen.getByLabelText('وحدة البند ١')).toBeEnabled())
+    await user.click(screen.getByLabelText('وحدة البند ١'))
+    await user.click(await screen.findByRole('option', { name: /لفة/ }))
+
+    await waitFor(() => expect(linesValue()[0]?.baseQuantity).toBe(50))
+
+    const refreshConversions = () =>
+      queryClient.invalidateQueries({
+        predicate: (query) => JSON.stringify(query.queryKey).includes('unitConversions'),
+      })
+    factor = 0.5
+    await act(async () => refreshConversions())
+    await waitFor(() => expect(linesValue()[0]?.baseQuantity).toBe(2.5))
+
+    conversionAvailable = false
+    await act(async () => refreshConversions())
+    await waitFor(() => {
+      expect(linesValue()[0]?.conversionId).toBeNull()
+      expect(linesValue()[0]?.unitId).toBeUndefined()
+      expect(linesValue()[0]?.baseQuantity).toBeUndefined()
+    })
+    expect(screen.getByLabelText('وحدة البند ١')).toHaveTextContent('متر')
+  })
+
+  it('withholds and resets a previous material conversion while the new material read is pending', async () => {
+    let releaseConversions!: () => void
+    const pendingConversions = new Promise<void>((resolve) => {
+      releaseConversions = resolve
+    })
+    useCatalogHandlers()
+    server.use(
+      http.get(
+        `${API_BASE_URL}/catalog/materials/${OTHER_DURABLE.id}/unit-conversions`,
+        async () => {
+          await pendingConversions
+          return okPageJson([])
+        },
+      ),
+    )
+    const user = userEvent.setup()
+    const { host } = createTestHost()
+    render(host(() => <QuantityLineEditor documentType="Receiving" warehouseId={undefined} />))
+    await user.click(screen.getByRole('button', { name: 'إضافة بند' }))
+    await selectMaterial('قماش قطني')
+    const quantity = screen.getByLabelText('الكمية')
+    await user.type(quantity, '5')
+    await waitFor(() => expect(screen.getByLabelText('وحدة البند ١')).toBeEnabled())
+    await user.click(screen.getByLabelText('وحدة البند ١'))
+    await user.click(await screen.findByRole('option', { name: /لفة/ }))
+    await waitFor(() => expect(linesValue()[0]?.baseQuantity).toBe(50))
+
+    const materialInput = screen.getByPlaceholderText('ابحث بالاسم أو الرمز...')
+    await user.click(materialInput)
+    await user.clear(materialInput)
+    await user.type(materialInput, 'قماش ألياف')
+    await user.click(await screen.findByRole('option', { name: /^قماش ألياف صناعي/ }))
+
+    // The previous material's conversion is stale: its preview is cleared, its
+    // id is not displayed, and its options are withheld behind the loading state
+    // of the new material's read (the placeholder page must not count as data).
+    const pendingUnitSelector = screen.getByLabelText('وحدة البند ١')
+    expect(pendingUnitSelector).toBeDisabled()
+    expect(screen.getByText(UNIT_CONVERSIONS_LOADING_AR)).toBeInTheDocument()
+    expect(pendingUnitSelector).toHaveTextContent('علبة')
+    expect(pendingUnitSelector).not.toHaveTextContent('× 10')
+    await waitFor(() => {
+      expect(linesValue()[0]?.conversionId).toBeNull()
+      expect(linesValue()[0]?.unitId).toBeUndefined()
+      expect(linesValue()[0]?.baseQuantity).toBeUndefined()
+    })
+
+    releaseConversions()
+    await waitFor(() => expect(screen.getByLabelText('وحدة البند ١')).toBeEnabled())
+    await user.click(screen.getByLabelText('وحدة البند ١'))
+    expect(screen.queryByRole('option', { name: /لفة.*× 10/ })).not.toBeInTheDocument()
+    expect(await screen.findByRole('option', { name: 'علبة' })).toBeInTheDocument()
   })
 
   it('surfaces a blocked warehouse capability as an Arabic hint per row', async () => {

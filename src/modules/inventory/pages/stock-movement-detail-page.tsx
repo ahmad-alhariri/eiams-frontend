@@ -3,7 +3,7 @@ import { useCallback } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 
 import { ROUTE_PATHS } from '@/config/routes'
-import { stockMovementTypeLabelAr } from '@/modules/inventory/components/stock-movement-labels'
+import { stockMovementDisplayLabelAr } from '@/modules/inventory/components/stock-movement-labels'
 import type { StockMovement } from '@/modules/inventory/types/inventory.api-types'
 import { useStockMovementQuery } from '@/modules/inventory/hooks/use-inventory-queries'
 import { arabicCopyForCode } from '@/shared/api/error-copy-ar'
@@ -150,7 +150,7 @@ function StockMovementDetailPage() {
           <DetailField label="المستودع">{movement.warehouseName}</DetailField>
           <DetailField label="المادة">{movement.materialNameAr}</DetailField>
           <DetailField label="نوع الحركة">
-            <Badge variant="outline">{stockMovementTypeLabelAr(movement.movementType)}</Badge>
+            <Badge variant="outline">{stockMovementDisplayLabelAr(movement)}</Badge>
           </DetailField>
           <DetailField label="التغير في الرصيد" ltr>
             <span

@@ -64,7 +64,9 @@ export function useDocumentPolicyGate(
   const queryOptions = options.enabled === undefined ? {} : { enabled: options.enabled }
   const detailQuery = useDocumentDetailQuery(documentId, queryOptions)
   const policyQuery = useDocumentPolicyQuery(documentId, queryOptions)
-  const permissions = useDocumentLifecyclePermissions()
+  // The FQ12 Transfer opt-in is type-dependent, so the permission gate reads
+  // the loaded document's server type (null while pending: generic mapping).
+  const permissions = useDocumentLifecyclePermissions(detailQuery.data?.documentType ?? null)
 
   const document = detailQuery.data
   const policy = policyQuery.data ?? null

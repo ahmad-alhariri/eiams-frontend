@@ -6,8 +6,11 @@ import type { PropsWithChildren } from 'react'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { apiJson, errJson, okPageJson } from '@/test/msw/envelope'
+import { organizationQueryKeys } from '@/modules/organization/hooks/use-organization-queries'
+import { warehouseService } from '@/modules/warehouse/services/warehouse.service'
+import { MAX_WIRE_PAGE_SIZE } from '@/shared/api/pagination'
 
+import { apiJson, errJson, okPageJson } from '@/test/msw/envelope'
 import {
   createOrganizationalUnit,
   createSite,
@@ -19,14 +22,20 @@ import { server } from '@/test/msw/server'
 const activeScope = vi.hoisted(() => ({
   key: { kind: 'enterprise' as const } as { kind: 'enterprise' } | undefined,
 }))
-const permissions = vi.hoisted(() => ({ canManage: false }))
+// Baseline actors hold `organization.view` (the sites read); the
+// warehouse-only case flips it off explicitly.
+const permissions = vi.hoisted(() => ({ canManage: false, canViewSites: true }))
 
 vi.mock('@/modules/auth/hooks/use-active-scope-context', () => ({
   useActiveScopeContext: () => ({ activeScopeCacheKey: activeScope.key }),
 }))
 vi.mock('@/modules/auth/hooks/use-permission', () => ({
   usePermission: () => ({
-    has: (code: string) => code === 'warehouse.manage' && permissions.canManage,
+    has: (code: string) => {
+      if (code === 'warehouse.manage') return permissions.canManage
+      if (code === 'organization.view') return permissions.canViewSites
+      return false
+    },
   }),
 }))
 
@@ -34,10 +43,12 @@ import WarehousesListPage from './warehouses-list-page'
 
 const API_BASE_URL = '/api/v1'
 
-function createWrapper(options: { retry?: false } = {}) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: options.retry === false ? false : 1 } },
-  })
+function createWrapper(options: { retry?: false; client?: QueryClient } = {}) {
+  const client =
+    options.client ??
+    new QueryClient({
+      defaultOptions: { queries: { retry: options.retry === false ? false : 1 } },
+    })
 
   return function QueryWrapper({ children }: PropsWithChildren) {
     return (
@@ -51,6 +62,8 @@ function createWrapper(options: { retry?: false } = {}) {
 afterEach(() => {
   activeScope.key = { kind: 'enterprise' }
   permissions.canManage = false
+  permissions.canViewSites = true
+  vi.restoreAllMocks()
 })
 
 function createListWrapper() {
@@ -139,6 +152,146 @@ describe('WarehousesListPage', () => {
     // Regression guard: the filter's sites read is also one-based (the org
     // service clamps a page below 1, and the page now sends 1 directly).
     expect(receivedSitesPage).toBe('1')
+  })
+
+  it('reads warehouses without a sites request or site filter for a warehouse-only actor', async () => {
+    permissions.canViewSites = false
+    const warehouse = createWarehouse()
+    const site = createSite({ id: warehouse.siteId })
+    let sitesRequests = 0
+
+    server.use(
+      http.get(`${API_BASE_URL}/sites`, () => {
+        sitesRequests += 1
+        return okPageJson([site])
+      }),
+      http.get(`${API_BASE_URL}/warehouses`, () => okPageJson([warehouse])),
+    )
+
+    render(<WarehousesListPage />, { wrapper: createWrapper() })
+
+    // The warehouse list still loads: warehouse.view alone is enough to read it.
+    expect(await screen.findByRole('link', { name: warehouse.name })).toBeInTheDocument()
+    expect(screen.getByText(warehouse.code)).toBeInTheDocument()
+    // `GET /sites` requires organization.view (GetSitesController.cs:19), so the
+    // unauthorized actor must never issue the call.
+    expect(sitesRequests).toBe(0)
+    // The optional site filter is hidden; the optional site label falls back to
+    // the existing dash instead of failing or inventing a name.
+    expect(screen.queryByRole('combobox', { name: 'تصفية حسب الموقع' })).not.toBeInTheDocument()
+    expect(screen.queryByText(site.name)).not.toBeInTheDocument()
+    expect(screen.getByText('—')).toBeInTheDocument()
+  })
+
+  it('does not render a cached site label or filter when sites access is absent', async () => {
+    permissions.canViewSites = false
+    const warehouse = createWarehouse()
+    const site = createSite({ id: warehouse.siteId })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    // Simulate an earlier authorized read (e.g. session/scope change) that left
+    // sites data in the cache; the disabled query would otherwise expose it.
+    client.setQueryData(
+      organizationQueryKeys.sites(
+        { kind: 'enterprise' },
+        { page: 1, pageSize: MAX_WIRE_PAGE_SIZE },
+      ),
+      {
+        items: [site],
+        page: 1,
+        pageSize: MAX_WIRE_PAGE_SIZE,
+        totalItems: 1,
+        totalPages: 1,
+        hasPreviousPage: false,
+        hasNextPage: false,
+      },
+    )
+    let sitesRequests = 0
+
+    server.use(
+      http.get(`${API_BASE_URL}/sites`, () => {
+        sitesRequests += 1
+        return okPageJson([site])
+      }),
+      http.get(`${API_BASE_URL}/warehouses`, () => okPageJson([warehouse])),
+    )
+
+    render(<WarehousesListPage />, { wrapper: createWrapper({ client }) })
+
+    expect(await screen.findByRole('link', { name: warehouse.name })).toBeInTheDocument()
+    expect(screen.queryByText(site.name)).not.toBeInTheDocument()
+    expect(screen.queryByRole('combobox', { name: 'تصفية حسب الموقع' })).not.toBeInTheDocument()
+    expect(screen.getByText('—')).toBeInTheDocument()
+    expect(sitesRequests).toBe(0)
+  })
+
+  it('omits the selected site filter on the first render after an in-place organization.view revoke', async () => {
+    const user = userEvent.setup()
+    const site = createSite({ name: 'موقع الاختبار' })
+    const warehouseAtSite = createWarehouse({ siteId: site.id, name: 'مستودع الموقع' })
+    const warehouseOther = createWarehouse({ siteId: fixtureUuid(888), name: 'مستودع آخر' })
+    // Spy on the service the query hook actually calls: a stale siteId would be
+    // handed to the transport here even if TanStack Query cancels the request
+    // before it reaches the network, so this is the honest red-sensitive gate.
+    const listWarehouses = vi.spyOn(warehouseService, 'listWarehouses')
+
+    server.use(
+      http.get(`${API_BASE_URL}/sites`, () => okPageJson([site])),
+      http.get(`${API_BASE_URL}/warehouses`, ({ request }) => {
+        const url = new URL(request.url)
+        // Two server pages keep the "next page" control enabled, so the test
+        // can force a render without an intermediate authorized render.
+        return okPageJson(
+          url.searchParams.get('siteId') === site.id
+            ? [warehouseAtSite]
+            : [warehouseAtSite, warehouseOther],
+          {
+            page: Number(url.searchParams.get('page') ?? 1),
+            pageSize: 10,
+            totalCount: 20,
+            totalPages: 2,
+          },
+        )
+      }),
+    )
+
+    // Initial render WITH organization.view: the user can see and select a site.
+    render(<WarehousesListPage />, { wrapper: createWrapper() })
+
+    await screen.findByRole('link', { name: warehouseAtSite.name })
+    await user.click(screen.getByRole('combobox', { name: 'تصفية حسب الموقع' }))
+    await user.click(await screen.findByRole('option', { name: site.name }))
+
+    // Selection with permission still filters: the siteId read goes out and
+    // its response replaces the unfiltered rows.
+    await waitFor(() =>
+      expect(listWarehouses.mock.calls.map(([query]) => query.siteId)).toContain(site.id),
+    )
+    await waitFor(() =>
+      expect(screen.queryByRole('link', { name: warehouseOther.name })).not.toBeInTheDocument(),
+    )
+    expect(screen.getByRole('combobox', { name: 'تصفية حسب الموقع' })).toHaveTextContent(site.name)
+
+    // Revoke organization.view in place (same mounted component) and click the
+    // next page WITHOUT awaiting a render in between: that click IS the first
+    // render after the revocation, so it exposes whether the page still hands
+    // the stale siteId to the warehouse query before the reset is applied.
+    permissions.canViewSites = false
+    const callsBeforeRevoke = listWarehouses.mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: 'الصفحة التالية' }))
+
+    // The same render already hides the filter and the cached site label.
+    expect(screen.queryByRole('combobox', { name: 'تصفية حسب الموقع' })).not.toBeInTheDocument()
+    expect(screen.queryByText(site.name)).not.toBeInTheDocument()
+    expect(screen.getByText('—')).toBeInTheDocument()
+
+    // A warehouse read follows the revocation (page 2 has no cache), and NONE
+    // of the post-revocation reads may carry the now-unreadable site filter.
+    await waitFor(() => expect(listWarehouses.mock.calls.length).toBeGreaterThan(callsBeforeRevoke))
+    const siteIdsAfterRevoke = listWarehouses.mock.calls
+      .slice(callsBeforeRevoke)
+      .map(([query]) => query.siteId)
+    expect(siteIdsAfterRevoke).not.toContain(site.id)
+    expect(siteIdsAfterRevoke.every((siteId) => siteId === undefined)).toBe(true)
   })
 
   it('falls back to a dash for a warehouse whose site is missing from the sites list', async () => {

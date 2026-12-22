@@ -29,8 +29,9 @@ import { registerTestTransportHarness } from '@/test/support/test-transport-harn
  * Every payload here is the WIRE record the live API serves — the flat summary
  * row, the denormalised detail read, the policy with `status`/`warnings`, the
  * history with `action`/`actorDisplayName`. The lifecycle routes are asserted
- * against the routes that actually exist: `return-to-draft` (not `revise`),
- * `reversals` with no body, and `expectedRowVersion` on every action body.
+ * against the routes that actually exist: `return-to-draft` (not `revise`) and
+ * `expectedRowVersion` on every action body, including the reversal initiation
+ * that also carries the confirmed reason.
  */
 
 const API_BASE_URL = '/api/v1'
@@ -161,6 +162,34 @@ describe('document transport', () => {
     await expect(service.getDocumentPolicy(DOCUMENT_ID)).resolves.toEqual(policy)
   })
 
+  it('reads Transfer destinations from the document-scoped endpoint, not the warehouse list', async () => {
+    const service = setupService()
+    // The minimal DTO the backend serves: identity, Arabic name and code only.
+    const destinations = [
+      { id: fixtureUuid(31), name: 'مستودع الفرع الشمالي', code: 'WD-02' },
+      { id: fixtureUuid(32), name: 'مستودع الفرع الجنوبي', code: 'WD-03' },
+    ]
+    const requestedPaths: string[] = []
+
+    server.use(
+      http.get(
+        `${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}/transfer-destinations`,
+        ({ request }) => {
+          requestedPaths.push(new URL(request.url).pathname)
+          return okJson(destinations)
+        },
+      ),
+      http.get(`${API_BASE_URL}/warehouses`, () => {
+        throw new Error('the destination picker must not widen to the general warehouse list')
+      }),
+    )
+
+    await expect(service.getTransferDestinations(DOCUMENT_ID)).resolves.toEqual(destinations)
+    expect(requestedPaths).toEqual([
+      `${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}/transfer-destinations`,
+    ])
+  })
+
   it('creates an empty document on the create route, keyed with a fresh key per call, and answers only its id', async () => {
     const service = setupService()
     const createRequest = { documentType: 'Receiving' as const, warehouseId: WAREHOUSE_ID }
@@ -244,6 +273,34 @@ describe('document transport', () => {
 
     await expect(service.updatePaperReference(DOCUMENT_ID, paperReference)).resolves.toBeUndefined()
     expect(received).toEqual([{ body: paperReference, idempotencyKey: null }])
+  })
+
+  it('upserts TransferInfo with exactly the petal members and the expected version', async () => {
+    const service = setupService()
+    // `UpsertTransferInfoController.RequestBody`: destination, reason, version.
+    const transferInfo = {
+      destinationWarehouseId: fixtureUuid(31),
+      transferReason: 'تغطية احتياج الفرع الشمالي',
+      expectedRowVersion: 4,
+    }
+    const received: Array<{ body: unknown; idempotencyKey: string | null }> = []
+
+    server.use(
+      http.put(
+        `${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}/transfer-info`,
+        async ({ request }) => {
+          received.push({
+            body: await request.json(),
+            idempotencyKey: request.headers.get('Idempotency-Key'),
+          })
+          // `EmptyResponse`: the caller re-reads rather than trusting a local copy.
+          return okJson({})
+        },
+      ),
+    )
+
+    await expect(service.upsertTransferInfo(DOCUMENT_ID, transferInfo)).resolves.toBeUndefined()
+    expect(received).toEqual([{ body: transferInfo, idempotencyKey: null }])
   })
 
   it('posts version-only bodies for submit/post/return-to-draft and reasoned bodies for reject/cancel', async () => {
@@ -342,9 +399,10 @@ describe('document transport', () => {
     ).resolves.toEqual(postResult)
   })
 
-  it('reverses through the bodyless reversals route and answers the NEW document id', async () => {
+  it('reverses with the expected version and confirmed reason in one POST and answers the NEW document id', async () => {
     const service = setupService()
     const key = '11111111-1111-4111-8111-000000000040'
+    const reason = 'خطأ في الترحيل'
     const received: Array<{ body: string; idempotencyKey: string | null }> = []
 
     server.use(
@@ -361,10 +419,12 @@ describe('document transport', () => {
       ),
     )
 
-    await expect(service.reverseDocument(DOCUMENT_ID, withIdempotencyKey(key))).resolves.toEqual(
-      REVERSAL_ID,
-    )
-    expect(received).toEqual([{ body: '', idempotencyKey: key }])
+    await expect(
+      service.reverseDocument(DOCUMENT_ID, 5, reason, withIdempotencyKey(key)),
+    ).resolves.toEqual(REVERSAL_ID)
+    expect(received).toHaveLength(1)
+    expect(JSON.parse(received[0]!.body)).toEqual({ expectedRowVersion: 5, reason })
+    expect(received[0]?.idempotencyKey).toBe(key)
   })
 
   it('url-encodes document identifiers in every path segment', async () => {

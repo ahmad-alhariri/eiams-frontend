@@ -173,10 +173,11 @@ describe('CatalogService', () => {
     const unitId = 'unit / دمشق'
 
     // Create bodies are strictly SMALLER than the old single "upsert" shape:
-    // no `status` (a new record is Active by definition) and no `rowVersion`
-    // (no catalog entity but Material has any version, and its field is
-    // `catalogVersion`, not `rowVersion`). A domain rename carries `name` only,
-    // not `code`, and a conversion update carries `factor` only.
+    // no `status` (a new record is Active by definition) and no version token
+    // on create (Material's is `catalogVersion`, a conversion's is
+    // `rowVersion`, and neither is accepted by a create). A domain rename
+    // carries `name` only, not `code`. A conversion update carries `factor`
+    // plus the required `expectedRowVersion` echoed from the read.
     const domainCreateRequest = { name: domain.name, code: domain.code }
     const domainUpdateRequest = { name: domain.name }
     const unitCreateRequest = { name: unit.name, symbol: unit.symbol, unitType: unit.unitType }
@@ -186,7 +187,10 @@ describe('CatalogService', () => {
       toBaseUnitId: conversion.toBaseUnitId,
       factor: conversion.factor,
     }
-    const conversionUpdateRequest = { factor: conversion.factor }
+    const conversionUpdateRequest = {
+      factor: conversion.factor,
+      expectedRowVersion: conversion.rowVersion,
+    }
 
     const receivedBodies: unknown[] = []
     const requestedPaths: string[] = []
@@ -284,6 +288,37 @@ describe('CatalogService', () => {
       unitUpdateRequest,
       conversionCreateRequest,
       conversionUpdateRequest,
+    ])
+  })
+
+  it('sends the required expectedRowVersion query on a conversion delete', async () => {
+    const service = setupService()
+    const conversion = wireMaterialUnitConversion({ rowVersion: 5 })
+    const requested: string[] = []
+
+    server.use(
+      http.delete(
+        `${MATERIALS_PATH}/${conversion.materialId}/unit-conversions/${conversion.id}`,
+        ({ request }) => {
+          const url = new URL(request.url)
+          requested.push(`${url.pathname}${url.search}`)
+          return emptyJson()
+        },
+      ),
+    )
+
+    await expect(
+      service.removeMaterialUnitConversion(
+        conversion.materialId,
+        conversion.id,
+        conversion.rowVersion,
+      ),
+    ).resolves.toBeUndefined()
+
+    // RemoveController: `[FromQuery, BindRequired] int expectedRowVersion`.
+    // The token is a QUERY parameter; a body or path token would not bind.
+    expect(requested).toEqual([
+      `${MATERIALS_PATH}/${conversion.materialId}/unit-conversions/${conversion.id}?expectedRowVersion=5`,
     ])
   })
 

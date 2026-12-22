@@ -166,6 +166,9 @@ function AsyncSelect<T>({
 }: AsyncSelectProps<T>) {
   const [inputText, setInputText] = useState(initialOption?.label ?? value ?? '')
   const [selectedOption, setSelectedOption] = useState<AsyncSelectOption<T> | null>(initialOption)
+  // Last external seed seen, so a seed that resolves AFTER mount (an async
+  // name lookup for a deep-linked value) can replace the raw-value fallback.
+  const [lastInitialOption, setLastInitialOption] = useState(initialOption)
   const [result, setResult] = useState<{
     query: string
     options: AsyncSelectOption<T>[]
@@ -235,6 +238,39 @@ function AsyncSelect<T>({
       }
     }
     setLastControlledValue(nextValue)
+  }
+
+  // A caller may only know the seed's label after an async read settles (see
+  // `initialOption`). While the control still shows that seed untouched, adopt
+  // the newly resolved option so a seeded id is never displayed as a raw value.
+  // Compared by value/label, not identity: a caller that rebuilds the object
+  // every render must not trigger an update loop. A user selection or typed
+  // query changes `selectedOption`/`inputText` away from the seed, which is
+  // what makes this ignore every later seed, as documented.
+  const initialOptionChanged =
+    initialOption !== lastInitialOption &&
+    (initialOption?.value !== lastInitialOption?.value ||
+      initialOption?.label !== lastInitialOption?.label)
+  if (initialOptionChanged) {
+    setLastInitialOption(initialOption)
+    const showsSeedOption =
+      selectedOption === null ||
+      (selectedOption.value === lastInitialOption?.value &&
+        selectedOption.label === lastInitialOption?.label)
+    const showsSeedText =
+      inputText === '' ||
+      inputText === lastInitialOption?.label ||
+      inputText === lastInitialOption?.value ||
+      inputText === (value ?? '')
+    if (
+      initialOption != null &&
+      showsSeedOption &&
+      showsSeedText &&
+      (selectedOption === null || selectedOption.value === initialOption.value)
+    ) {
+      setSelectedOption(initialOption)
+      setInputText(initialOption.label)
+    }
   }
 
   const debouncedQuery = useDebounce(inputText, DEFAULT_DEBOUNCE_MS)

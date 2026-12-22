@@ -41,11 +41,14 @@ export const CUSTODY_ROW_SCAN_FAILURE_MESSAGES_AR: readonly string[] = [
  * with a specific Arabic message instead of walking forever. Replaced by a
  * dedicated endpoint when the backend admits one.
  *
- * The scan is ASSET-SCOPED (PRD 12.8): the detail page renders Asset-subject
- * rows only, so a TrackedUnit / MaterialQuantity custody id is NOT resolvable
- * here and resolves to `null` (not found) rather than to another subject
- * type's row. The only link into the detail route is the Asset-scoped active
- * custody list, so the view is never widened silently.
+ * The scan is SUBJECT-TYPE AGNOSTIC: the detail route serves an Asset row, a
+ * serial-tracked durable (`TrackedUnit`) and a quantity-tracked durable
+ * (`MaterialQuantity`) alike, and the route carries only the custody id, not
+ * the subject kind. `GET /custodies` projects all three kinds under one
+ * `custodyId` each (the asset custody id, the tracked unit id, the allocation
+ * id), so the scan must not pin `subjectType` to `Asset`: doing so made every
+ * durable row linked from the register resolve to `null` (not found) and left
+ * durable transfer unreachable in the UI.
  *
  * The key is built with the `queryKeys.scoped` factory (e24-t10 review): the
  * earlier hand-rolled `['custody','row',scope,custodyId]` key matched neither
@@ -69,7 +72,6 @@ export function useCustodyRowQuery(custodyId: string | undefined) {
           {
             page: pageNumber,
             pageSize: MAX_WIRE_PAGE_SIZE,
-            subjectType: 'Asset',
           },
           { signal },
         )

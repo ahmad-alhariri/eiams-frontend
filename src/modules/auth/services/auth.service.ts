@@ -25,7 +25,7 @@ const AUTH_SESSION_PATH = '/auth/session'
 export interface AuthService {
   login: (request: LoginRequest) => Promise<AuthTokenResponse>
   getSession: () => Promise<SessionResponse>
-  logout: () => Promise<void>
+  logout: (accessToken?: string | null) => Promise<void>
 }
 
 /**
@@ -52,11 +52,15 @@ export function createAuthService(transport: ApiTransport): AuthService {
       })
       return response
     },
-    async logout() {
+    async logout(accessToken) {
       // 200 with a success envelope whose `data` is empty — not a 204 with no body.
       // `requestEmpty` still applies because it never reads the payload; it returns
       // no value to the caller, and the logout contract has nothing to return.
-      await transport.requestEmpty({ path: AUTH_LOGOUT_PATH, method: 'POST' })
+      await transport.requestEmpty({
+        path: AUTH_LOGOUT_PATH,
+        method: 'POST',
+        ...(accessToken ? { headers: { Authorization: `Bearer ${accessToken}` } } : {}),
+      })
     },
   }
 }

@@ -284,9 +284,8 @@ function Calendar({ className, ...props }: CalendarProps) {
                       selected &&
                         'bg-accent text-accent-foreground hover:bg-accent hover:text-accent-foreground',
                     )}
+                    // standard-allow: raw-number-interpolation — the day cell is a Gregorian date on the same shared date surface as the caption above, whose own formatter renders the same year in Latin digits; the marker sits inside the opening tag so it stays a comment and never becomes cell text
                   >
-                    // standard-allow: raw-number-interpolation — the day cell is a Gregorian date
-                    cell on the same shared date surface as the caption above
                     {date.getDate()}
                   </button>
                 </div>

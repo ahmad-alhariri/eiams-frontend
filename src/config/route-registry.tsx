@@ -31,8 +31,8 @@ const DEV_ONLY_PAGES: Partial<Record<RouteKey, LazyPage>> = import.meta.env.DEV
 const PAGES: Partial<Record<RouteKey, LazyPage>> = {
   login: lazy(() => import('@/modules/auth/pages/login-page')),
   notFound: lazy(() => import('@/app/pages/not-found-page')),
-  dashboard: routePlaceholderPage,
-  profile: routePlaceholderPage,
+  dashboard: lazy(() => import('@/app/pages/dashboard-page')),
+  profile: lazy(() => import('@/modules/auth/pages/profile-page')),
   settings: routePlaceholderPage,
   catalogDomains: lazy(() => import('@/modules/catalog/pages/material-domains-page')),
   catalogCategories: lazy(() => import('@/modules/catalog/pages/material-categories-page')),

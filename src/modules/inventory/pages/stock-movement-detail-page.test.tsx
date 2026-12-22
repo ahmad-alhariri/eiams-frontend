@@ -120,6 +120,45 @@ describe('StockMovementDetailPage', () => {
     expect(screen.queryByRole('button', { name: /تعديل|إضافة|حفظ|حذف/ })).not.toBeInTheDocument()
   })
 
+  it('qualifies a negative AdjustmentIn as decreasing the balance instead of a plain increase', async () => {
+    const movement = createMovement({ movementType: 'AdjustmentIn', quantityDelta: -2 })
+    server.use(
+      http.get(`${API_BASE_URL}/inventory/movements/${movement.id}`, () => okJson(movement)),
+    )
+
+    render(<StockMovementDetailPage />, { wrapper: PageWrapper })
+
+    expect(await screen.findByText('تسوية بالزيادة (أثرها نقص في الرصيد)')).toBeInTheDocument()
+    expect(screen.getByText('-٢')).toBeInTheDocument()
+    // The bare increase label is not shown, and no reversal link is claimed.
+    expect(screen.queryByText('تسوية بالزيادة')).not.toBeInTheDocument()
+    expect(screen.queryByText(/عكس|إلغاء|استرداد|مرتبط/)).not.toBeInTheDocument()
+  })
+
+  it('qualifies a positive AdjustmentOut as increasing the balance', async () => {
+    const movement = createMovement({ movementType: 'AdjustmentOut', quantityDelta: 2 })
+    server.use(
+      http.get(`${API_BASE_URL}/inventory/movements/${movement.id}`, () => okJson(movement)),
+    )
+
+    render(<StockMovementDetailPage />, { wrapper: PageWrapper })
+
+    expect(await screen.findByText('تسوية بالنقص (أثرها زيادة في الرصيد)')).toBeInTheDocument()
+    expect(screen.queryByText('تسوية بالنقص')).not.toBeInTheDocument()
+  })
+
+  it('keeps the literal label for a zero-delta AdjustmentIn control', async () => {
+    const movement = createMovement({ movementType: 'AdjustmentIn', quantityDelta: 0 })
+    server.use(
+      http.get(`${API_BASE_URL}/inventory/movements/${movement.id}`, () => okJson(movement)),
+    )
+
+    render(<StockMovementDetailPage />, { wrapper: PageWrapper })
+
+    expect(await screen.findByText('تسوية بالزيادة')).toBeInTheDocument()
+    expect(screen.queryByText(/أثرها/)).not.toBeInTheDocument()
+  })
+
   it('links a receipt movement to its receiving document', async () => {
     const movement = createMovement({ movementType: 'Receipt' })
     server.use(

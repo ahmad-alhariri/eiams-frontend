@@ -49,6 +49,30 @@ type SetUnitOfMeasureStatusVariables = { unitId: string; status: RecordStatus }
 type RemoveMaterialUnitConversionVariables = {
   materialId: string
   conversionId: string
+  /**
+   * The conversion's `rowVersion` from the SELECTED row, sent as the required
+   * `expectedRowVersion` DELETE query. Not the material's `catalogVersion`.
+   */
+  expectedRowVersion: number
+}
+
+/**
+ * Refuses to put a version on the wire that the read did not actually serve.
+ *
+ * The token fields are `[JsonRequired]` and validated `> 0` server-side, so a
+ * missing/zero token can only produce a 400 (or, if silently defaulted, a 409
+ * against an unrelated revision). Failing here keeps the request from being
+ * sent at all: no `?? 0`, no `|| 1`, no "best effort" token. Callers pass the
+ * version off the loaded record; a record that did not carry one is a read
+ * defect, not a write opportunity.
+ */
+function requireLoadedVersion(value: number | undefined, field: string): number {
+  if (value === undefined || !Number.isInteger(value) || value < 1) {
+    throw new Error(
+      `Refusing to send ${field}: the loaded record carried no positive integer version.`,
+    )
+  }
+  return value
 }
 
 /**
@@ -68,7 +92,17 @@ type RemoveMaterialUnitConversionVariables = {
 type SetMaterialDomainStatusVariables = { domainId: string; status: RecordStatus }
 type SetMaterialCategoryStatusVariables = { categoryId: string; status: RecordStatus }
 type SetMaterialFamilyStatusVariables = { familyId: string; status: RecordStatus }
-type SetMaterialStatusVariables = { materialId: string; status: MaterialStatus }
+type SetMaterialStatusVariables = {
+  materialId: string
+  status: MaterialStatus
+  /**
+   * The `catalogVersion` the read served for THIS material row. It is
+   * `[JsonRequired]` on `PUT .../status`: the command is guarded by the same
+   * optimistic token as the material update, so a stale row is 409
+   * `MATERIALS_CATALOG_VERSION_MISMATCH`, never overwritten.
+   */
+  expectedCatalogVersion: number
+}
 
 function useInvalidateCatalog() {
   const queryClient = useQueryClient()
@@ -172,8 +206,10 @@ export function useCreateMaterialUnitConversionMutation() {
 export function useUpdateMaterialUnitConversionMutation() {
   const invalidate = useInvalidateCatalog()
   return useMutation({
-    mutationFn: ({ materialId, conversionId, request }: UpdateMaterialUnitConversionVariables) =>
-      catalogService.updateMaterialUnitConversion(materialId, conversionId, request),
+    mutationFn: ({ materialId, conversionId, request }: UpdateMaterialUnitConversionVariables) => {
+      requireLoadedVersion(request.expectedRowVersion, 'expectedRowVersion')
+      return catalogService.updateMaterialUnitConversion(materialId, conversionId, request)
+    },
     onSuccess: invalidate,
   })
 }
@@ -188,8 +224,14 @@ export function useUpdateMaterialUnitConversionMutation() {
 export function useRemoveMaterialUnitConversionMutation() {
   const invalidate = useInvalidateCatalog()
   return useMutation({
-    mutationFn: ({ materialId, conversionId }: RemoveMaterialUnitConversionVariables) =>
-      catalogService.removeMaterialUnitConversion(materialId, conversionId),
+    mutationFn: ({
+      materialId,
+      conversionId,
+      expectedRowVersion,
+    }: RemoveMaterialUnitConversionVariables) => {
+      const version = requireLoadedVersion(expectedRowVersion, 'expectedRowVersion')
+      return catalogService.removeMaterialUnitConversion(materialId, conversionId, version)
+    },
     onSuccess: invalidate,
   })
 }
@@ -252,8 +294,13 @@ export function useSetMaterialFamilyStatusMutation() {
 export function useSetMaterialStatusMutation() {
   const invalidate = useInvalidateCatalog()
   return useMutation({
-    mutationFn: ({ materialId, status }: SetMaterialStatusVariables) =>
-      catalogService.setMaterialStatus(materialId, { status: materialStatusCommandValue[status] }),
+    mutationFn: ({ materialId, status, expectedCatalogVersion }: SetMaterialStatusVariables) => {
+      const version = requireLoadedVersion(expectedCatalogVersion, 'expectedCatalogVersion')
+      return catalogService.setMaterialStatus(materialId, {
+        status: materialStatusCommandValue[status],
+        expectedCatalogVersion: version,
+      })
+    },
     onSuccess: invalidate,
   })
 }
@@ -263,17 +310,35 @@ export function useSetMaterialStatusMutation() {
  *
  * It says nothing about whether the rejected write was applied, because a 409
  * does not carry that information — claiming "لم يتم الحفظ" (not saved) or "تم
- * الحفظ" (saved) would be a fabricated fact. The two honest moves are offered
- * and nothing else is asserted.
+ * الحفظ" (saved) would be a fabricated fact. It also states what each honest
+ * choice does: only an authoritative read that proves a NEWER version unblocks
+ * saving, and it closes the stale edit form because that form captured the
+ * refused version.
  */
 export const MATERIAL_UPDATE_CONFLICT_COPY: ConflictRecoveryDialogCopy = {
   titleAr: 'تغيّرت المادة على خادم النظام',
   descriptionAr:
-    'رفض الخادم الحفظ لأن هذه المادة تغيّرت منذ تحميلها. لم يحدّد الخادم ما إذا كان الحفظ قد نُفّذ من عدمه، ولا يزعم النظام ذلك أيضاً. يمكنك تحميل النسخة الحالية من الخادم والبدء منها، أو البقاء على ما هو معروض الآن.',
+    'رفض الخادم الحفظ لأن هذه المادة تغيّرت منذ تحميلها. لم يحدّد الخادم ما إذا كان الحفظ قد نُفّذ من عدمه، ولا يزعم النظام ذلك أيضاً. إعادة التحميل تتحقق من وجود نسخة أحدث على الخادم: إن ثبتت، أُغلق نموذج التعديل القديم حتى لا يُحفظ مرة أخرى برقم إصدار قديم. إن لم تثبت نسخة أحدث أو تعذّر التحميل، يبقى نموذجك وتعديلاتك كما هي ويبقى الحفظ موقوفاً. البقاء على المعروض لا يفعّل الحفظ.',
   recoverLabelAr: 'تحميل النسخة الحالية',
   recoveringLabelAr: 'جارٍ التحميل...',
   stayLabelAr: 'البقاء على المعروض',
   slot: 'material-conflict-dialog',
+}
+
+/**
+ * Appended to the dialog description when the reload could not VERIFY a newer
+ * version. It names what was NOT lost (the displayed edits) and what stays
+ * blocked (saving), so a failed verification is never reported as a success.
+ */
+export const MATERIAL_UPDATE_RECOVERY_FAILED_COPY_AR =
+  'تعذّر التحقق من وجود نسخة أحدث على الخادم. لم تُفقد تعديلاتك المعروضة، لكن الحفظ بقي موقوفاً؛ أعد المحاولة من الزر نفسه.'
+
+/** Dialog state plus the identity (generation) of the refusal it answers. */
+interface MaterialConflictState {
+  readonly generation: number
+  readonly isActive: boolean
+  readonly isRefreshing: boolean
+  readonly recoveryFailed: boolean
 }
 
 export interface MaterialUpdateConflictApi {
@@ -312,36 +377,92 @@ export function useMaterialUpdateConflict({
 }: {
   readonly onRecover?: (() => Promise<unknown> | unknown) | undefined
 }): MaterialUpdateConflictApi {
-  const [isActive, setIsActive] = useState(false)
-  const [isRefreshing, setIsRefreshing] = useState(false)
+  /**
+   * One state object, with the generation as its identity. Every capture and
+   * every dismiss starts a new generation, and a reload's completion settles
+   * state through a functional update that only applies when the generation
+   * is still the one it started from: a delayed reload finishing after a
+   * NEWER refusal was captured (or after this dialog was dismissed) must not
+   * close the newer dialog, stamp its failure copy, or clear its busy state.
+   */
+  const [conflictState, setConflictState] = useState<MaterialConflictState>({
+    generation: 0,
+    isActive: false,
+    isRefreshing: false,
+    recoveryFailed: false,
+  })
+  const { generation, isActive, isRefreshing, recoveryFailed } = conflictState
 
   const capture = useCallback((error: unknown) => {
     if (!isConcurrencyConflict(error)) return false
-    setIsActive(true)
+    // A fresh refusal replaces any earlier reload failure: the retry state
+    // belongs to the newest conflict, not to the previous one.
+    setConflictState((previous) => ({
+      generation: previous.generation + 1,
+      isActive: true,
+      isRefreshing: false,
+      recoveryFailed: false,
+    }))
     return true
   }, [])
 
-  const dismiss = useCallback(() => setIsActive(false), [])
+  const dismiss = useCallback(() => {
+    setConflictState((previous) => ({
+      generation: previous.generation + 1,
+      isActive: false,
+      isRefreshing: false,
+      recoveryFailed: false,
+    }))
+  }, [])
 
+  /**
+   * Authoritative reload: READ only, never a resubmit.
+   *
+   * The dialog closes ONLY after `onRecover` resolves for the generation it
+   * started from. A failed reload keeps it open with the failure copy, because
+   * closing it would look like a successful recovery and would leave the
+   * operator without the retry they still need. A completion whose generation
+   * was superseded (newer capture or dismiss) changes nothing at all.
+   */
   const recover = useCallback(() => {
     if (onRecover === undefined) {
-      setIsActive(false)
+      dismiss()
       return
     }
-    setIsRefreshing(true)
+    // The dialog element always receives the latest render's `recover`, so
+    // this closure's `isRefreshing` is current at click time; the functional
+    // update below re-checks it against the newest state regardless.
+    if (isRefreshing) return
+    const startedGeneration = generation
+    setConflictState((previous) =>
+      previous.generation === startedGeneration && !previous.isRefreshing
+        ? { ...previous, isRefreshing: true, recoveryFailed: false }
+        : previous,
+    )
     void (async () => {
       try {
         await onRecover()
-      } finally {
-        setIsRefreshing(false)
-        setIsActive(false)
+        setConflictState((previous) =>
+          previous.generation === startedGeneration
+            ? { ...previous, isActive: false, isRefreshing: false, recoveryFailed: false }
+            : previous,
+        )
+      } catch {
+        setConflictState((previous) =>
+          previous.generation === startedGeneration
+            ? { ...previous, isRefreshing: false, recoveryFailed: true }
+            : previous,
+        )
       }
     })()
-  }, [onRecover])
+  }, [dismiss, generation, isRefreshing, onRecover])
 
   const dialog: ReactElement | null = isActive
     ? createElement(ConflictRecoveryDialog, {
         ...MATERIAL_UPDATE_CONFLICT_COPY,
+        descriptionAr: recoveryFailed
+          ? `${MATERIAL_UPDATE_CONFLICT_COPY.descriptionAr} ${MATERIAL_UPDATE_RECOVERY_FAILED_COPY_AR}`
+          : MATERIAL_UPDATE_CONFLICT_COPY.descriptionAr,
         isRefreshing,
         onDismiss: dismiss,
         onRecover: recover,

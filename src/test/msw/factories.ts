@@ -523,11 +523,12 @@ export function createMaterial(overrides: FixtureOverrides<Material> = {}): Mate
 
 /**
  * `GET /catalog/materials/{materialId}/unit-conversions` — `{ id, materialId,
- * fromUnitId, toBaseUnitId, factor }`.
+ * fromUnitId, toBaseUnitId, factor, rowVersion }`.
  *
  * `factor` is a JSON NUMBER on the wire even though the column is
- * `DECIMAL(18,6)`; the old string `'12'` was the snapshot's fiction. No
- * `status`, no `material`/`unit`/`baseUnit` references, no `rowVersion`.
+ * `DECIMAL(18,6)`; the old string `'12'` was the snapshot's fiction.
+ * `rowVersion` is the conversion's own concurrency token (echoed as
+ * `expectedRowVersion` on update/delete), not the material's `catalogVersion`.
  */
 export function createMaterialUnitConversion(
   overrides: FixtureOverrides<MaterialUnitConversion> = {},
@@ -539,6 +540,7 @@ export function createMaterialUnitConversion(
       fromUnitId: fixtureUuid(26),
       toBaseUnitId: fixtureUuid(23),
       factor: 12,
+      rowVersion: 1,
     },
     overrides,
   )

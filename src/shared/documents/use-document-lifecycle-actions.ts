@@ -76,7 +76,7 @@ const SUCCESS_TOAST_TITLES_AR: Readonly<Record<LifecycleActionKind, string>> = {
   Reject: 'تم رفض السند',
   Revise: 'تمت مراجعة السند',
   Cancel: 'تم إلغاء السند',
-  Reverse: 'تم عكس السند',
+  Reverse: 'تم إنشاء مسودة العكس',
 }
 
 /**
@@ -112,8 +112,9 @@ async function runLifecycleAction(
         ),
       }
     case 'Revise':
-      // The live route is `POST /{documentId}/return-to-draft` and it REQUIRES a
-      // reason; there is no reason-less revise.
+      // The live route is `POST /{documentId}/return-to-draft`: the body carries
+      // the version the user was shown plus the reason the policy requires for
+      // Revise, and the server records that reason on the lifecycle event.
       await documentService.returnToDraft(
         documentId,
         variables.rowVersion,
@@ -138,9 +139,16 @@ async function runLifecycleAction(
       )
       return { kind: 'Acknowledged' }
     case 'Reverse':
+      // Reversal initiation is versioned and reasoned like Reject/Cancel: the
+      // server needs the version the user was shown and the confirmed reason.
       return {
         kind: 'Reversed',
-        reversalDocumentId: await documentService.reverseDocument(documentId, idempotentRequest),
+        reversalDocumentId: await documentService.reverseDocument(
+          documentId,
+          variables.rowVersion,
+          reason,
+          idempotentRequest,
+        ),
       }
   }
 }

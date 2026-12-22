@@ -19,7 +19,60 @@ import type {
 /** Decimal grammar for an operator-entered quantity: unsigned, finite, no exponent. */
 const ACTUAL_QUANTITY_PATTERN = /^\d+(?:\.\d+)?$/u
 
+/**
+ * Deliberately stricter than the backend column: the wire accepts any
+ * `decimal(18,3)`, but an operator-entered count quantity above a billion is
+ * not a realistic entry, and the narrower cap keeps the exact-string max check
+ * and its Arabic copy simple. This is a safe limit, not the backend bound;
+ * widening it is a product decision.
+ */
 export const ACTUAL_QUANTITY_MAX = 999_999_999.999
+
+/** Decimal string form of {@link ACTUAL_QUANTITY_MAX}, split for exact comparison. */
+const ACTUAL_QUANTITY_MAX_INTEGER_PART = '999999999'
+const ACTUAL_QUANTITY_MAX_FRACTION_PART = '999'
+
+/**
+ * The backend validators (`RecordInventoryCountActual(s)CommandValidator`)
+ * accept exactly the decimals where `decimal.Round(value, 3) == value`.
+ * Mirrored on the typed characters: a non-zero digit past the third decimal
+ * place fails, while trailing zeros past it keep the same numeric value
+ * (`1.23000` is `1.23`) and pass. Decided from the string, never from
+ * `Number(value)` — a binary64 float rounds `999999999.9990000001` onto the
+ * max itself and would mask the offending digit.
+ */
+function hasNonZeroDigitBeyondThirdDecimalPlace(value: string): boolean {
+  if (!ACTUAL_QUANTITY_PATTERN.test(value)) {
+    return false
+  }
+  const fraction = value.split('.')[1] ?? ''
+  return /[1-9]/u.test(fraction.slice(3))
+}
+
+/**
+ * Exact string comparison against {@link ACTUAL_QUANTITY_MAX} for a
+ * grammar-valid entry, so a value a float would round onto the max is still
+ * recognised as over it (and trailing zeros at the max stay at the max).
+ */
+function exceedsActualQuantityMax(value: string): boolean {
+  const [integerPartRaw = '', fractionPart = ''] = value.split('.')
+  const integerPart = integerPartRaw.replace(/^0+(?=\d)/u, '')
+  if (integerPart.length !== ACTUAL_QUANTITY_MAX_INTEGER_PART.length) {
+    return integerPart.length > ACTUAL_QUANTITY_MAX_INTEGER_PART.length
+  }
+  if (integerPart !== ACTUAL_QUANTITY_MAX_INTEGER_PART) {
+    return integerPart > ACTUAL_QUANTITY_MAX_INTEGER_PART
+  }
+  const width = Math.max(fractionPart.length, ACTUAL_QUANTITY_MAX_FRACTION_PART.length)
+  return fractionPart.padEnd(width, '0') > ACTUAL_QUANTITY_MAX_FRACTION_PART.padEnd(width, '0')
+}
+
+/** Arabic copy for a non-numeric, signed, exponent or over-max entry. */
+const ACTUAL_QUANTITY_INVALID_MESSAGE_AR = 'أدخل كمية فعلية رقمية غير سالبة.'
+
+/** Arabic copy for an over-precise entry, matching the backend validator wording. */
+const ACTUAL_QUANTITY_PRECISION_MESSAGE_AR =
+  'لا يمكن أن تحتوي الكمية الفعلية على أكثر من ثلاث خانات عشرية.'
 
 /**
  * Single source of truth for the operator-entry grammar. The Zod refine and
@@ -31,8 +84,13 @@ export function isValidActualQuantityInput(value: string): boolean {
   if (trimmed === '' || !ACTUAL_QUANTITY_PATTERN.test(trimmed)) {
     return false
   }
-  const parsed = Number(trimmed)
-  return Number.isFinite(parsed) && parsed <= ACTUAL_QUANTITY_MAX
+  if (hasNonZeroDigitBeyondThirdDecimalPlace(trimmed)) {
+    return false
+  }
+  if (exceedsActualQuantityMax(trimmed)) {
+    return false
+  }
+  return Number.isFinite(Number(trimmed))
 }
 
 export type ParsedActualQuantity =
@@ -64,8 +122,12 @@ export const countLineDraftSchema = z.object({
     .string()
     .trim()
     .refine(
+      (value) => value === '' || !hasNonZeroDigitBeyondThirdDecimalPlace(value),
+      ACTUAL_QUANTITY_PRECISION_MESSAGE_AR,
+    )
+    .refine(
       (value) => value === '' || isValidActualQuantityInput(value),
-      'أدخل كمية فعلية رقمية غير سالبة.',
+      ACTUAL_QUANTITY_INVALID_MESSAGE_AR,
     ),
   reason: z.string().trim().max(200, 'يجب ألا يتجاوز سبب الفرق 200 محرف.'),
 })

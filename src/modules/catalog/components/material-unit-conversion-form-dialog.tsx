@@ -51,10 +51,11 @@ type MaterialUnitConversionFormDialogProps = {
  * unit is offering a request that cannot succeed — and the failure arrived as a
  * generic toast with nothing pointing at the cause.
  *
- * There is NO status field: a conversion is not a suspendable master record,
- * its lifecycle ends in DELETE, and the update route binds `factor` ONLY. So an
- * existing conversion shows its unit read-only — re-pointing the units means
- * remove-and-add rather than an edit.
+ * There is NO status field in this screen: its conversion lifecycle ends in
+ * DELETE, and the update route binds `factor` plus `expectedRowVersion` (the
+ * parent echoes the selected row's token). So an existing conversion shows its
+ * unit read-only — re-pointing the units means remove-and-add rather than an
+ * edit.
  */
 /** A unit may arrive without its type: compare what is there instead of dying on it. */
 const normalizeUnitType = (unitType: string | null | undefined): string =>

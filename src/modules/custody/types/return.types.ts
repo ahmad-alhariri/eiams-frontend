@@ -16,7 +16,12 @@ export interface ReturnEligibleItem {
   readonly subjectId: string
   readonly materialId: string
   readonly materialNameAr: string
-  readonly materialNameEn: string
+  /**
+   * `MaterialNameEn` is `string?` on the server: the English catalog name is
+   * optional. A renderer falls back to `materialNameAr` (or a dash) and keeps
+   * the row visible when it is null.
+   */
+  readonly materialNameEn: string | null
   readonly materialCode: string
   readonly materialKind: string
   readonly trackingType: string

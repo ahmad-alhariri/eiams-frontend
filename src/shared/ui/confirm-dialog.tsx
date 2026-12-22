@@ -27,6 +27,12 @@ export type ConfirmDialogProps = {
   requireReason?: boolean
   reasonLabel?: string
   reasonPlaceholder?: string
+  /**
+   * Server-enforced maximum reason length. When set, an over-long reason is
+   * blocked here with the same Arabic inline treatment as a missing one, so
+   * the user learns before the request instead of from a 422 envelope.
+   */
+  reasonMaxLength?: number
   reason?: string
   onReasonChange?: (reason: string) => void
   busy?: boolean
@@ -58,7 +64,7 @@ function ConfirmDialog(props: ConfirmDialogProps) {
     props.onReasonChange !== undefined
 
   const [internalReason, setInternalReason] = useState('')
-  const [reasonError, setReasonError] = useState(false)
+  const [reasonError, setReasonError] = useState<'required' | 'tooLong' | null>(null)
   const isReasonControlled = props.reason !== undefined
   const reasonValue = isReasonControlled ? (props.reason ?? '') : internalReason
 
@@ -66,7 +72,7 @@ function ConfirmDialog(props: ConfirmDialogProps) {
   if (open !== previousOpen) {
     setPreviousOpen(open)
     if (!open) {
-      setReasonError(false)
+      setReasonError(null)
       if (!isReasonControlled) {
         setInternalReason('')
       }
@@ -83,17 +89,28 @@ function ConfirmDialog(props: ConfirmDialogProps) {
       setInternalReason(nextReason)
     }
     props.onReasonChange?.(nextReason)
-    setReasonError(false)
+    setReasonError(null)
   }
 
   const handleConfirmClick = () => {
     const trimmedReason = reasonValue.trim()
     if (requireReason && trimmedReason === '') {
-      setReasonError(true)
+      setReasonError('required')
+      return
+    }
+    if (props.reasonMaxLength !== undefined && trimmedReason.length > props.reasonMaxLength) {
+      setReasonError('tooLong')
       return
     }
     onConfirm(trimmedReason === '' ? undefined : trimmedReason)
   }
+
+  const reasonErrorMessageAr =
+    reasonError === 'required'
+      ? 'سبب الإجراء مطلوب'
+      : reasonError === 'tooLong'
+        ? `سبب الإجراء يتجاوز الحد الأقصى المسموح (${props.reasonMaxLength} حرف).`
+        : null
 
   return (
     <AlertDialog open={open} onOpenChange={handleOpenChange}>
@@ -126,13 +143,13 @@ function ConfirmDialog(props: ConfirmDialogProps) {
                 value={reasonValue}
                 onChange={(event) => handleReasonChange(event.target.value)}
                 placeholder={props.reasonPlaceholder}
-                aria-invalid={reasonError || undefined}
+                aria-invalid={reasonError !== null || undefined}
               />
-              {reasonError ? (
+              {reasonErrorMessageAr === null ? null : (
                 <p role="alert" className="text-sm text-destructive">
-                  سبب الإجراء مطلوب
+                  {reasonErrorMessageAr}
                 </p>
-              ) : null}
+              )}
             </div>
           ) : null}
           <AlertDialogFooter>

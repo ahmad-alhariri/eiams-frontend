@@ -194,8 +194,8 @@ export function isOutboundDocumentType(documentType: DocumentType): boolean {
 
 /**
  * Maps the document type to the warehouse-capability operation the document
- * exercises. Adjustment/Opening have no capability operation in v1 → the
- * capability gate is not applicable for them.
+ * exercises. Adjustment has no capability operation in v1; Opening exercises
+ * the Opening operation.
  */
 export function capabilityOperationForDocumentType(
   documentType: DocumentType,
@@ -209,8 +209,9 @@ export function capabilityOperationForDocumentType(
       return 'Transfer'
     case 'Return':
       return 'Return'
-    case 'Adjustment':
     case 'Opening':
+      return 'Opening'
+    case 'Adjustment':
       return undefined
   }
 }
@@ -491,15 +492,17 @@ export interface AttachmentLimits {
 }
 
 /**
- * Human Arabic labels for the MIME types the attachment endpoint accepts.
+ * Human Arabic labels for known MIME types the attachment endpoint accepts.
  *
- * Mirrors `DROPZONE_ACCEPT`'s known set. An unknown type falls back to its raw
- * MIME string rather than being dropped, so a server that adds a type this
- * build has never seen still surfaces it instead of silently hiding a limit.
+ * Display only — this map never changes which uploads are accepted. An
+ * unknown type falls back to its raw MIME string rather than being dropped,
+ * so a server that adds a type this build has never seen still surfaces it
+ * instead of silently hiding a limit.
  */
 const CONTENT_TYPE_LABELS_AR: Readonly<Record<string, string>> = {
   'image/jpeg': 'JPG',
   'image/png': 'PNG',
+  'image/tiff': 'TIFF',
   'application/pdf': 'PDF',
 }
 
@@ -510,7 +513,11 @@ export function attachmentContentTypesLabelAr(
   if (contentTypes === null || contentTypes === undefined || contentTypes.length === 0) {
     return null
   }
-  return contentTypes.map((type) => CONTENT_TYPE_LABELS_AR[type] ?? type).join(' / ')
+  // The server list can arrive duplicated (the Opening detail screenshot
+  // repeated PDF / JPG / PNG / TIFF twice); collapse duplicate display
+  // labels, keeping the first occurrence's position.
+  const labels = contentTypes.map((type) => CONTENT_TYPE_LABELS_AR[type] ?? type)
+  return [...new Set(labels)].join(' / ')
 }
 
 /** Arabic size label for the server's max upload size, or `null` when unset. */

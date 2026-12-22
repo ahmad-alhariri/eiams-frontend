@@ -259,7 +259,7 @@ describe('receiving lifecycle and policy gates (e13-t07)', () => {
     const dialog = await screen.findByRole('alertdialog', { name: 'تأكيد الإجراء' })
     await user.type(within(dialog).getByLabelText('سبب الإجراء'), 'خطأ في الترحيل')
     await user.click(within(dialog).getAllByRole('button', { name: 'عكس' })[0]!)
-    await screen.findByText('تم عكس السند')
+    await screen.findByText('تم إنشاء مسودة العكس')
     await waitFor(() => expect(screen.getAllByText('معكوس').length).toBeGreaterThanOrEqual(1))
     expect(store[0]).toMatchObject({ documentStatus: 'Reversed', rowVersion: 4 })
   })

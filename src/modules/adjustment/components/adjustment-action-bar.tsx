@@ -11,6 +11,7 @@ import {
   policyBlockerMessageAr,
 } from '@/shared/documents/document-policy-gates'
 import { isSignedOriginalBlocker } from '@/shared/documents/policy-blocker-codes'
+import { toDocumentActionType } from '@/shared/documents/types/document-action.types'
 import type {
   DocumentActionAvailability,
   DocumentPolicyAdvisory,
@@ -18,6 +19,29 @@ import type {
 } from '@/shared/documents/types/document-wire.types'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
+
+/**
+ * The adjustment action bar's own lifecycle vocabulary: only Post (Draft) and
+ * Reverse (Posted, non-disposal) exist here (D-ADJ-01).
+ */
+const ADJUSTMENT_BAR_ACTIONS: ReadonlySet<string> = new Set(['Post', 'Reverse'])
+
+/**
+ * A blocker belongs on this bar only when it targets an action the bar can
+ * actually perform. GetPolicy evaluates Submit for every submit-ready Draft, so
+ * an adjustment Draft carries a Submit-only blocker (`PaperReferenceRequired`)
+ * even though the server presents Post as Enabled and posts straight from
+ * Draft; alerting it claimed the posting was missing its paper reference when
+ * it was not.
+ *
+ * A blocker whose action is not in the shared document vocabulary (or is empty)
+ * cannot be attributed to another surface, so it is preserved as global rather
+ * than silently dropped.
+ */
+function isBlockerRelevantToAdjustmentBar(blocker: { readonly action: string }): boolean {
+  const action = toDocumentActionType(blocker.action)
+  return action === null || ADJUSTMENT_BAR_ACTIONS.has(action)
+}
 
 /**
  * Manager-owned adjustment action bar (e21-t06). Composes the server policy —
@@ -91,15 +115,33 @@ export function AdjustmentActionBar({
   // eiams-frontend-n31q: the signed-original reason is stated once per screen,
   // by the attachment gate row this bar is always mounted beside — so this bar
   // omits that blocker instead of printing the identical sentence twice.
-  const alertedBlockers = blockers.filter((blocker) => !isSignedOriginalBlocker(blocker))
+  //
+  // FQ15-ADJ-BLOCKERS: GetPolicy also evaluates Submit for any submit-ready
+  // Draft, so an adjustment Draft carries Submit-only blockers (for example
+  // `PaperReferenceRequired`) for an action this bar never offers. Only a
+  // blocker that belongs to Post/Reverse — or to no recognised action, treated
+  // as global — is alerted; the rest would state a requirement that cannot
+  // apply here.
+  const alertedBlockers = blockers.filter(
+    (blocker) => !isSignedOriginalBlocker(blocker) && isBlockerRelevantToAdjustmentBar(blocker),
+  )
   const hasBlockers = alertedBlockers.length > 0
 
   // A Disabled action's reason used to live only in the button `title`
   // (hover-only). State it in the body too, like the shared lifecycle bar:
   // skip a sentence the blocker alert already prints, and print each distinct
   // reason once.
+  //
+  // The signed-original blocker is filtered out of the alert above because the
+  // attachment gate row owns its reason (eiams-frontend-n31q) — but it is still
+  // stated on the screen, by the gate row. Its sentence must therefore suppress
+  // a Disabled action's identical reason as well; otherwise the ownership rule
+  // only moved the duplicate from the alert to the body. A blocker that is
+  // neither alerted nor gate-owned (a Submit-only blocker on a Draft, F-01)
+  // still suppresses nothing.
+  const gateOwnedBlockers = blockers.filter((blocker) => isSignedOriginalBlocker(blocker))
   const blockerMessagesAr = new Set(
-    blockers
+    [...alertedBlockers, ...gateOwnedBlockers]
       .map((blocker) => policyBlockerMessageAr(blocker))
       .filter((messageAr): messageAr is string => messageAr !== null),
   )

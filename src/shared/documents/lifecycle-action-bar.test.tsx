@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -420,6 +420,95 @@ describe('LifecycleActionBar', () => {
 
     expect(screen.getByRole('button', { name: 'إرسال للترحيل' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'ترحيل' })).toBeInTheDocument()
+  })
+})
+
+/**
+ * FQ10: the server policy marks Revise as `reasonRequired` without also asking
+ * for a confirmation. The bar used to open the dialog only for
+ * `confirmationRequired`, so a Rejected document could be sent back to Draft
+ * with no reason channel at all. These pin the reason-only branch.
+ */
+describe('LifecycleActionBar — reason-required actions (FQ10)', () => {
+  it('opens the reason dialog for Revise when the policy requires a reason without a confirmation', async () => {
+    const { onExecute, user } = renderBar({
+      policy: makePolicy([
+        availability({
+          action: 'Revise',
+          confirmationRequired: false,
+          reasonRequired: true,
+        }),
+      ]),
+    })
+
+    await user.click(screen.getByRole('button', { name: 'مراجعة' }))
+
+    const dialog = await screen.findByRole('alertdialog', { name: 'تأكيد الإجراء' })
+    await user.type(within(dialog).getByLabelText('سبب الإجراء'), 'تصحيح الرقم التسلسلي')
+    await user.click(within(dialog).getByRole('button', { name: 'مراجعة' }))
+
+    await waitFor(() => expect(onExecute).toHaveBeenCalledWith('Revise', 'تصحيح الرقم التسلسلي'))
+  })
+
+  it('blocks an empty Revise reason in Arabic and sends nothing', async () => {
+    const { onExecute, user } = renderBar({
+      policy: makePolicy([
+        availability({ action: 'Revise', confirmationRequired: false, reasonRequired: true }),
+      ]),
+    })
+
+    await user.click(screen.getByRole('button', { name: 'مراجعة' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'تأكيد الإجراء' })
+    await user.click(within(dialog).getByRole('button', { name: 'مراجعة' }))
+
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('سبب الإجراء مطلوب')
+    expect(onExecute).not.toHaveBeenCalled()
+  })
+
+  it('blocks a Revise reason longer than the server limit in Arabic and sends nothing', async () => {
+    const { onExecute, user } = renderBar({
+      policy: makePolicy([
+        availability({ action: 'Revise', confirmationRequired: false, reasonRequired: true }),
+      ]),
+    })
+
+    await user.click(screen.getByRole('button', { name: 'مراجعة' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'تأكيد الإجراء' })
+    // 1001 characters: one past ReturnDocumentToDraftCommandValidator's
+    // MaximumLength(1000).
+    fireEvent.change(within(dialog).getByLabelText('سبب الإجراء'), {
+      target: { value: 'س'.repeat(1001) },
+    })
+    await user.click(within(dialog).getByRole('button', { name: 'مراجعة' }))
+
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('1000')
+    expect(onExecute).not.toHaveBeenCalled()
+  })
+
+  it('sends nothing when the Revise reason dialog is cancelled', async () => {
+    const { onExecute, user } = renderBar({
+      policy: makePolicy([
+        availability({ action: 'Revise', confirmationRequired: false, reasonRequired: true }),
+      ]),
+    })
+
+    await user.click(screen.getByRole('button', { name: 'مراجعة' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'تأكيد الإجراء' })
+    await user.type(within(dialog).getByLabelText('سبب الإجراء'), 'سبب لن يُرسل')
+    await user.click(within(dialog).getByRole('button', { name: 'إلغاء' }))
+
+    expect(onExecute).not.toHaveBeenCalled()
+  })
+
+  it('keeps the immediate Revise execution when the policy does not require a reason', async () => {
+    const { onExecute, user } = renderBar({
+      policy: makePolicy([availability({ action: 'Revise', confirmationRequired: false })]),
+    })
+
+    await user.click(screen.getByRole('button', { name: 'مراجعة' }))
+
+    expect(onExecute).toHaveBeenCalledWith('Revise', undefined)
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
 })
 

@@ -141,7 +141,8 @@ export function toCreateMaterialRequest(values: MaterialFormValues): CreateMater
  * `expectedCatalogVersion` is REQUIRED and is the `catalogVersion` the read
  * served, VERBATIM — echoed from `material.catalogVersion`, never invented,
  * decremented or omitted. A stale echo is refused with 409
- * `MATERIALS_CATALOG_VERSION_MISMATCH`; the server bumps the version only when
+ * `MATERIALS_CATALOG_VERSION_MISMATCH`; the server bumps the version on every
+ * accepted details change (and on a status change), not only when
  * `materialKind`/`trackingType` change.
  *
  * `familyId`, `baseUnitId` and `code` are NOT emitted: they are not updatable,

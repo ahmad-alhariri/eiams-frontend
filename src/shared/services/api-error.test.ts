@@ -180,6 +180,130 @@ describe('normalizeApiError — real backend envelope', () => {
     expect(result.code).toBe('VALIDATION_GENERAL')
   })
 
+  it('reads the real backend FluentValidation shape and normalizes PascalCase `field` paths to camelCase form keys', () => {
+    // The backend validation decorator copies the FluentValidation PropertyName into
+    // `field`, serialized alongside code/description/type/details (and `field` is
+    // omitted entirely when null). PropertyName is PascalCase and may be indexed
+    // (`Lines[0].Quantity`), while form keys are camelCase, so `normalizeApiError`
+    // must reduce and decapitalize or `setFormServerErrors` can never match the input.
+    const result = normalizeApiError(
+      responseError(
+        wireError('VALIDATION_GENERAL', 'Validation failed.', {
+          errors: [
+            {
+              code: 'VALIDATION_GENERAL',
+              description: 'The WarehouseId field is required.',
+              type: 2,
+              details: null,
+              field: 'WarehouseId',
+            },
+            {
+              code: 'VALIDATION_GENERAL',
+              description: 'The Quantity field must be greater than 0.',
+              type: 2,
+              details: null,
+              field: 'Lines[0].Quantity',
+            },
+          ],
+        }),
+        400,
+      ),
+    )
+
+    expect(result.code).toBe('VALIDATION_GENERAL')
+    expect(result.fieldErrors.map((f) => f.field)).toEqual(['warehouseId', 'quantity'])
+    const approved = arabicCopyForCode('VALIDATION_GENERAL')
+    expect(approved).not.toBeNull()
+    for (const field of result.fieldErrors) {
+      expect(field.code).toBe('VALIDATION_GENERAL')
+      expect(field.messageAr).toBe(approved?.detailAr ?? approved?.titleAr)
+      expect(arabicLettersOnly(field.messageAr)).toBe(true)
+      expect(field.messageAr).not.toContain('required')
+      expect(field.messageAr).not.toContain('Quantity')
+    }
+  })
+
+  it('falls back to the operation Arabic when the inner code is an unmapped FluentValidation default or dotted domain code', () => {
+    // Real FluentValidation failures carry default codes (`NotEmptyValidator`) or
+    // dotted domain codes (`WarehouseDocuments.BareCreateUnsupportedType`), neither
+    // of which is in the Arabic table. The entry must survive on the OPERATION
+    // code's governed Arabic (outer envelope `VALIDATION_GENERAL`), keeping its
+    // normalized field and its inner code — dropping it was the F-01 defect.
+    expect(arabicCopyForCode('NOT_EMPTY_VALIDATOR')).toBeNull()
+    expect(arabicCopyForCode('WAREHOUSE_DOCUMENTS_BARE_CREATE_UNSUPPORTED_TYPE')).toBeNull()
+    const approved = arabicCopyForCode('VALIDATION_GENERAL')
+    expect(approved).not.toBeNull()
+    const operationArabic = approved?.detailAr ?? approved?.titleAr
+
+    const result = normalizeApiError(
+      responseError(
+        wireError('VALIDATION_GENERAL', 'Validation failed.', {
+          errors: [
+            {
+              code: 'NotEmptyValidator',
+              description: 'The WarehouseId field is required.',
+              type: 2,
+              details: null,
+              field: 'WarehouseId',
+            },
+            {
+              name: 'Lines[0].Quantity',
+              code: 'WarehouseDocuments.BareCreateUnsupportedType',
+              description: 'The Quantity field is required.',
+            },
+          ],
+        }),
+        400,
+      ),
+    )
+
+    expect(result.fieldErrors).toEqual([
+      { field: 'warehouseId', code: 'NotEmptyValidator', messageAr: operationArabic },
+      {
+        field: 'quantity',
+        code: 'WarehouseDocuments.BareCreateUnsupportedType',
+        messageAr: operationArabic,
+      },
+    ])
+    for (const field of result.fieldErrors) {
+      expect(arabicLettersOnly(field.messageAr)).toBe(true)
+    }
+  })
+
+  it('prefers a mapped inner code Arabic over the operation fallback', () => {
+    // `RESOURCE_CONFLICT` is governed with Arabic distinct from
+    // `VALIDATION_GENERAL`'s, so this fails if the fallback ever wins over a
+    // mapped inner code (or if the inner code is replaced by the operation code).
+    const innerApproved = arabicCopyForCode('RESOURCE_CONFLICT')
+    const operationApproved = arabicCopyForCode('VALIDATION_GENERAL')
+    expect(innerApproved).not.toBeNull()
+    expect(operationApproved).not.toBeNull()
+    const innerArabic = innerApproved?.detailAr ?? innerApproved?.titleAr
+    const operationArabic = operationApproved?.detailAr ?? operationApproved?.titleAr
+    expect(innerArabic).not.toBe(operationArabic)
+
+    const result = normalizeApiError(
+      responseError(
+        wireError('VALIDATION_GENERAL', 'Validation failed.', {
+          errors: [
+            {
+              code: 'RESOURCE_CONFLICT',
+              description: 'The WarehouseId field is required.',
+              type: 2,
+              details: null,
+              field: 'WarehouseId',
+            },
+          ],
+        }),
+        400,
+      ),
+    )
+
+    expect(result.fieldErrors).toEqual([
+      { field: 'warehouseId', code: 'RESOURCE_CONFLICT', messageAr: innerArabic },
+    ])
+  })
+
   it('produces no field errors for a domain error with empty details', () => {
     const result = normalizeApiError(
       responseError(wireError('CUSTODIES_NO_ACTIVE_CUSTODY', 'x'), 409),
@@ -427,6 +551,43 @@ describe('Arabic copy table integrity', () => {
       expect(toast.error).toHaveBeenCalledWith({
         title: expect.any(String),
         description: 'تجاوز مخصص',
+      })
+    })
+
+    it('409 duplicate organization code renders only its mapped copy, never the row-version guidance', () => {
+      // `Organizations.CodeNotUnique` (Domain/Organizations/OrganizationErrors.cs:11)
+      // is mapped in the copy table, so the 409 fallback must not append the
+      // stale-row sentence: a duplicate code is not a row-version conflict.
+      const error = responseError(
+        wireError('ORGANIZATIONS_CODE_NOT_UNIQUE', 'Organization code is not unique.'),
+        409,
+      )
+      reportApiError(error)
+      expect(toast.error).toHaveBeenCalledWith({ title: 'رمز الجهة مستخدم مسبقاً.' })
+      expect(JSON.stringify(vi.mocked(toast.error).mock.calls)).not.toContain(CONFLICT_GUIDANCE_AR)
+    })
+
+    it('409 row-version mismatch still renders the shared conflict guidance', () => {
+      // Every optimistic-concurrency code ends in VERSION_MISMATCH
+      // (`shared/services/mutation-safety.ts`), and that family keeps the
+      // reload-and-retry guidance even when the code has its own title.
+      const error = responseError(
+        wireError('WAREHOUSE_DOCUMENTS_ROW_VERSION_MISMATCH', 'The row was modified.'),
+        409,
+      )
+      reportApiError(error)
+      expect(toast.error).toHaveBeenCalledWith({
+        title: 'تغيرت البيانات من قبل مستخدم آخر. حدّث الصفحة ثم أعد المحاولة.',
+        description: CONFLICT_GUIDANCE_AR,
+      })
+    })
+
+    it('generic 409 keeps the status fallback and the shared guidance', () => {
+      const error = responseError(wireError('SOMETHING_UNMAPPED', 'Conflict'), 409)
+      reportApiError(error)
+      expect(toast.error).toHaveBeenCalledWith({
+        title: 'تغيرت البيانات. حدّث الصفحة ثم حاول مجدداً.',
+        description: CONFLICT_GUIDANCE_AR,
       })
     })
   })

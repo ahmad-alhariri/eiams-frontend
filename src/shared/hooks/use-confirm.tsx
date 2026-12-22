@@ -11,6 +11,7 @@ export type ConfirmRequest = {
   requireReason?: boolean
   reasonLabel?: string
   reasonPlaceholder?: string
+  reasonMaxLength?: number
   execute?: (reason: string | undefined) => void | Promise<void>
 }
 
@@ -119,6 +120,7 @@ export function useConfirm() {
     ...(request?.reasonPlaceholder !== undefined
       ? { reasonPlaceholder: request.reasonPlaceholder }
       : {}),
+    ...(request?.reasonMaxLength !== undefined ? { reasonMaxLength: request.reasonMaxLength } : {}),
     ...(hasReasonUi ? { reason, onReasonChange: setReason } : {}),
   }
 

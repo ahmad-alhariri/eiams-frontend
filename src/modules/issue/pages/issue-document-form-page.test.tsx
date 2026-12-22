@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { HttpResponse, http } from 'msw'
 import { createMemoryRouter, RouterProvider, useParams } from 'react-router'
@@ -16,7 +16,11 @@ import {
   createWarehouseCapability,
   fixtureUuid,
 } from '@/test/msw/factories'
-import { wireMaterial } from '@/test/msw/catalog-wire-fixtures'
+import {
+  wireMaterial,
+  wireMaterialUnitConversion,
+  wireUnitOfMeasure,
+} from '@/test/msw/catalog-wire-fixtures'
 import { wireDocumentDetails } from '@/test/msw/document-wire-fixtures'
 import { errJson, okJson, okPageJson } from '@/test/msw/envelope'
 import { server } from '@/test/msw/server'
@@ -45,6 +49,8 @@ const SOURCE_WAREHOUSE_ID = '55555555-5555-4555-8555-555555555501'
 const MATERIAL_ID = '77777777-7777-4777-8777-777777777703'
 const MATERIAL_DOMAIN_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa20'
 const UNIT_OF_MEASURE_ID = '99999999-9999-4999-8999-999999999901'
+const ALTERNATIVE_UNIT_ID = '99999999-9999-4999-8999-999999999902'
+const CONVERSION_ID = '99999999-9999-4999-8999-999999999903'
 
 /** The Employee counterpart the recipient selector reads from `GET /counterparts`. */
 const EMPLOYEE_RECIPIENT: CounterpartResolution = {
@@ -357,6 +363,103 @@ describe('IssueDocumentFormPage', () => {
     const perLineHint = await screen.findByText(/^الكمية المطلوبة تتجاوز الرصيد المتاح/)
     expect(perLineHint).toHaveTextContent('(٣)')
     expect(perLineHint).not.toHaveTextContent('3')
+  }, 40000)
+
+  it('blocks a converted quantity that exceeds the base-unit balance after quantity edits', async () => {
+    useHandlers(15)
+    server.use(
+      http.get(`${API_BASE_URL}/catalog/materials/:materialId/unit-conversions`, () =>
+        okJson([
+          wireMaterialUnitConversion({
+            id: CONVERSION_ID,
+            materialId: MATERIAL_ID,
+            fromUnitId: ALTERNATIVE_UNIT_ID,
+            toBaseUnitId: UNIT_OF_MEASURE_ID,
+            factor: 10,
+          }),
+        ]),
+      ),
+      http.get(`${API_BASE_URL}/catalog/units-of-measure`, () =>
+        okPageJson([
+          wireUnitOfMeasure({ id: ALTERNATIVE_UNIT_ID, name: 'صندوق' }),
+          wireUnitOfMeasure({ id: UNIT_OF_MEASURE_ID, name: 'قطعة' }),
+        ]),
+      ),
+    )
+    const user = userEvent.setup()
+    renderPage()
+
+    await screen.findByText('سند صرف جديد')
+    await chooseSourceWarehouse(user)
+    await chooseMaterial(user)
+    const quantity = screen.getByLabelText('الكمية')
+    await user.clear(quantity)
+    await user.type(quantity, '1')
+    await user.click(screen.getByRole('combobox', { name: 'وحدة البند ١' }))
+    await user.click(await screen.findByRole('option', { name: /صندوق/ }))
+    await user.clear(quantity)
+    await user.type(quantity, '2')
+
+    expect
+      .soft(screen.queryByText(/الكمية المطلوبة في البند ١ تتجاوز الرصيد المتاح/))
+      .toBeInTheDocument()
+    expect.soft(screen.getByRole('button', { name: 'حفظ المسودة' })).toBeDisabled()
+    const form = document.querySelector<HTMLFormElement>('form[data-slot="issue-document-form"]')
+    if (form === null) throw new Error('issue form not found')
+    fireEvent.submit(form)
+    expect.soft(postedBody).toBeUndefined()
+  }, 40000)
+
+  it('uses fractional conversions entered after unit selection and clears the preview on base-unit reset', async () => {
+    useHandlers(2.5)
+    server.use(
+      http.get(`${API_BASE_URL}/catalog/materials/:materialId/unit-conversions`, () =>
+        okJson([
+          wireMaterialUnitConversion({
+            id: CONVERSION_ID,
+            materialId: MATERIAL_ID,
+            fromUnitId: ALTERNATIVE_UNIT_ID,
+            toBaseUnitId: UNIT_OF_MEASURE_ID,
+            factor: 0.5,
+          }),
+        ]),
+      ),
+      http.get(`${API_BASE_URL}/catalog/units-of-measure`, () =>
+        okPageJson([
+          wireUnitOfMeasure({ id: ALTERNATIVE_UNIT_ID, name: 'صندوق' }),
+          wireUnitOfMeasure({ id: UNIT_OF_MEASURE_ID, name: 'قطعة' }),
+        ]),
+      ),
+    )
+    const user = userEvent.setup()
+    renderPage()
+
+    await screen.findByText('سند صرف جديد')
+    await chooseSourceWarehouse(user)
+    await chooseMaterial(user)
+    await waitFor(() => expect(screen.getByLabelText('وحدة البند ١')).toBeEnabled())
+    await user.click(screen.getByRole('combobox', { name: 'وحدة البند ١' }))
+    await user.click(await screen.findByRole('option', { name: /صندوق/ }))
+
+    const quantity = screen.getByLabelText('الكمية')
+    await user.type(quantity, '4')
+    expect(screen.queryByText(/تتجاوز الرصيد المتاح/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'حفظ المسودة' })).toBeEnabled()
+
+    await user.clear(quantity)
+    await user.type(quantity, '6')
+    expect(
+      await screen.findByText(/الكمية المطلوبة في البند ١ تتجاوز الرصيد المتاح/),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/^الكمية المطلوبة تتجاوز الرصيد المتاح/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'حفظ المسودة' })).toBeDisabled()
+
+    await user.click(screen.getByRole('combobox', { name: 'وحدة البند ١' }))
+    await user.click(await screen.findByRole('option', { name: 'قطعة' }))
+    await user.clear(quantity)
+    await user.type(quantity, '2')
+    expect(screen.queryByText(/تتجاوز الرصيد المتاح/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'حفظ المسودة' })).toBeEnabled()
   }, 40000)
 
   // eiams-frontend-dtvi / rzt3. Base UI's combobox popup is a MODAL focus

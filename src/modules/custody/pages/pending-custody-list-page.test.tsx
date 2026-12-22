@@ -5,10 +5,12 @@ import userEvent from '@testing-library/user-event'
 import { http } from 'msw'
 import type { PropsWithChildren } from 'react'
 import { MemoryRouter } from 'react-router'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createQueryClient } from '@/shared/services/query.client'
 import type { PendingCustody } from '@/modules/custody/types/custody.types'
+import type { Warehouse } from '@/shared/types/warehouse.wire-types'
+import { createWarehouse } from '@/test/msw/factories'
 import { server } from '@/test/msw/server'
 
 import PendingCustodyListPage from './pending-custody-list-page'
@@ -20,10 +22,22 @@ const WAREHOUSE_ID = '33333333-3333-4333-8333-333333333333'
 const activeScope = vi.hoisted(() => ({
   key: { kind: 'warehouse' as const, id: '33333333-3333-4333-8333-333333333333' } as
     { kind: 'warehouse'; id: string } | { kind: 'enterprise' },
+  /** The server's own name for the scope; empty reproduces an unresolvable name. */
+  name: 'المستودع المركزي',
 }))
 
 vi.mock('@/modules/auth/hooks/use-active-scope-context', () => ({
-  useActiveScopeContext: () => ({ activeScopeCacheKey: activeScope.key }),
+  useActiveScopeContext: () => ({
+    activeScope:
+      activeScope.key.kind === 'warehouse'
+        ? {
+            scopeType: 'Warehouse' as const,
+            scopeId: activeScope.key.id,
+            scopeName: activeScope.name,
+          }
+        : { scopeType: 'Enterprise' as const, scopeId: null, scopeName: 'الهيئة' },
+    activeScopeCacheKey: activeScope.key,
+  }),
 }))
 
 const permissionState = vi.hoisted(() => ({ canAssign: true }))
@@ -58,6 +72,33 @@ function usePendingHandler() {
   )
 }
 
+/**
+ * The scope-limited warehouse list the filter searches. It mirrors the server's
+ * search envelope, so a test can leave the selected id out of the results.
+ */
+function useWarehouseListHandler(warehouses: readonly Warehouse[]) {
+  server.use(
+    http.get(`${API_BASE_URL}/warehouses`, ({ request }) => {
+      const search = new URL(request.url).searchParams.get('search')?.trim() ?? ''
+      const items =
+        search === ''
+          ? [...warehouses]
+          : warehouses.filter(
+              (warehouse) =>
+                warehouse.id === search ||
+                warehouse.name.includes(search) ||
+                warehouse.code.includes(search),
+            )
+      return okPageJson(items, {
+        page: 1,
+        pageSize: 10,
+        totalCount: items.length,
+        totalPages: items.length === 0 ? 0 : 1,
+      })
+    }),
+  )
+}
+
 function createWrapper() {
   const client = createQueryClient()
   return function Wrapper({ children }: PropsWithChildren) {
@@ -70,6 +111,48 @@ function createWrapper() {
 }
 
 describe('PendingCustodyListPage', () => {
+  beforeEach(() => {
+    activeScope.key = { kind: 'warehouse', id: WAREHOUSE_ID }
+    activeScope.name = 'المستودع المركزي'
+    useWarehouseListHandler([createWarehouse({ id: WAREHOUSE_ID, name: 'المستودع المركزي' })])
+  })
+
+  it('names the scope warehouse in the filter instead of showing its raw id', async () => {
+    usePendingHandler()
+    render(<PendingCustodyListPage />, { wrapper: createWrapper() })
+
+    const filter = screen.getByLabelText('تصفية حسب المستودع')
+    expect(filter).toHaveValue('المستودع المركزي')
+    expect(document.body.textContent).not.toContain(WAREHOUSE_ID)
+    await screen.findByRole('link', { name: /AST-2023-C099/ })
+  })
+
+  it('falls back to a neutral Arabic label when the id has no matching option or name', async () => {
+    // The scope names no warehouse and the scope-limited list does not contain
+    // the id: nothing can name it, so the raw GUID must not be rendered.
+    activeScope.name = ''
+    useWarehouseListHandler([])
+    usePendingHandler()
+    render(<PendingCustodyListPage />, { wrapper: createWrapper() })
+
+    const filter = screen.getByLabelText('تصفية حسب المستودع')
+    expect(filter).toHaveValue('مستودع محدد')
+    expect(document.body.textContent).not.toContain(WAREHOUSE_ID)
+    await screen.findByRole('link', { name: /AST-2023-C099/ })
+  })
+
+  it('keeps the picked warehouse name in the filter', async () => {
+    activeScope.key = { kind: 'enterprise' }
+    usePendingHandler()
+    const user = userEvent.setup()
+    render(<PendingCustodyListPage />, { wrapper: createWrapper() })
+
+    await user.type(screen.getByLabelText('تصفية حسب المستودع'), 'المركزي')
+    await user.click(await screen.findByRole('option', { name: 'المستودع المركزي' }))
+
+    expect(screen.getByLabelText('تصفية حسب المستودع')).toHaveValue('المستودع المركزي')
+  })
+
   it('reads the live pending endpoint for the active warehouse', async () => {
     usePendingHandler()
     render(<PendingCustodyListPage />, { wrapper: createWrapper() })

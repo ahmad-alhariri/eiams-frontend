@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
@@ -58,7 +59,7 @@ describe('Lazy route registry', () => {
   })
 
   it('produces an element for a module placeholder route', () => {
-    const element = createLazyPageElement('dashboard')
+    const element = createLazyPageElement('settings')
     expect(element.type).toBeDefined()
   })
 
@@ -70,14 +71,77 @@ describe('Lazy route registry', () => {
   it('wraps a lazy route in the per-domain error boundary within its suspense composition', async () => {
     const route = toRouteObject('dashboard')
     const router = createMemoryRouter([{ ...route, path: '/' }], { initialEntries: ['/'] })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouteSuspense>
+          <RouterProvider router={router} />
+        </RouteSuspense>
+      </QueryClientProvider>,
+    )
+
+    // The dashboard page is a LAZY route, so its module graph is transformed on
+    // demand; under full-suite CPU load the default 1000 ms assertion budget can
+    // expire while the Suspense fallback is still showing.
+    expect(
+      await screen.findByRole('heading', { name: 'لوحة المعلومات' }, { timeout: 10_000 }),
+    ).toBeInTheDocument()
+    expect(document.querySelector('[data-slot="domain-error-boundary"]')).not.toBeNull()
+    // The dashboard is a delivered page now, not the shared placeholder.
+    expect(screen.queryByText(/هذه الواجهة جاهزة ضمن خريطة التنقل/)).not.toBeInTheDocument()
+  })
+
+  it('shows the honest settings empty state with a profile link', async () => {
+    const route = toRouteObject('settings')
+    const router = createMemoryRouter([{ ...route, path: ROUTE_PATHS.settings }], {
+      initialEntries: [ROUTE_PATHS.settings],
+    })
     render(
       <RouteSuspense>
         <RouterProvider router={router} />
       </RouteSuspense>,
     )
 
-    expect(await screen.findByRole('heading', { name: 'لوحة المعلومات' })).toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', { name: 'لا توجد تفضيلات شخصية قابلة للتعديل' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'لا تتيح المنظومة حالياً إعدادات أو تفضيلات شخصية للتعديل. يمكنك الاطلاع على بيانات حسابك من الملف الشخصي.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'الانتقال إلى الملف الشخصي' })).toHaveAttribute(
+      'href',
+      ROUTE_PATHS.profile,
+    )
+    expect(screen.queryByText(/هذه الواجهة جاهزة ضمن خريطة التنقل/)).not.toBeInTheDocument()
+  })
+
+  it('wraps the delivered profile page in the per-domain error boundary within its suspense composition', async () => {
+    const route = toRouteObject('profile')
+    const router = createMemoryRouter([{ ...route, path: ROUTE_PATHS.profile }], {
+      initialEntries: [ROUTE_PATHS.profile],
+    })
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <RouteSuspense>
+          <RouterProvider router={router} />
+        </RouteSuspense>
+      </QueryClientProvider>,
+    )
+
+    // The profile page is a LAZY route, so its module graph is transformed on
+    // demand; under full-suite CPU load the default 1000 ms assertion budget can
+    // expire while the Suspense fallback is still showing.
+    expect(
+      await screen.findByRole('heading', { name: 'الملف الشخصي' }, { timeout: 10_000 }),
+    ).toBeInTheDocument()
     expect(document.querySelector('[data-slot="domain-error-boundary"]')).not.toBeNull()
+    // The profile is a delivered page now, not the shared placeholder. With an
+    // empty session cache it renders its deliberate no-session empty state.
+    expect(screen.queryByText(/هذه الواجهة جاهزة ضمن خريطة التنقل/)).not.toBeInTheDocument()
+    expect(screen.getByText('لا توجد جلسة نشطة')).toBeInTheDocument()
   })
 
   it('wraps the not-found catch-all in the per-domain error boundary too', () => {

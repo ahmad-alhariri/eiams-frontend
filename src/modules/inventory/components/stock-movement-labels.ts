@@ -20,3 +20,28 @@ export const STOCK_MOVEMENT_TYPE_LABELS_AR = {
 export function stockMovementTypeLabelAr(type: MovementType): string {
   return STOCK_MOVEMENT_TYPE_LABELS_AR[type]
 }
+
+/**
+ * Display label for one movement row/detail. The literal type label above
+ * stays the filter/report vocabulary and never changes, but an adjustment
+ * whose signed delta runs opposite to its type's implied direction — a real
+ * compensating count adjustment can arrive as an `AdjustmentIn` with a
+ * negative delta — is qualified with its actual balance effect so the row
+ * does not read as the opposite change. The qualifier states only that
+ * effect; without provenance fields on the movement it never claims the
+ * movement reverses another movement. Zero deltas, normal-sign adjustments,
+ * and every other movement type keep the literal label.
+ */
+export function stockMovementDisplayLabelAr(movement: {
+  movementType: MovementType
+  quantityDelta: number
+}): string {
+  const label = stockMovementTypeLabelAr(movement.movementType)
+  if (movement.movementType === 'AdjustmentIn' && movement.quantityDelta < 0) {
+    return `${label} (أثرها نقص في الرصيد)`
+  }
+  if (movement.movementType === 'AdjustmentOut' && movement.quantityDelta > 0) {
+    return `${label} (أثرها زيادة في الرصيد)`
+  }
+  return label
+}
