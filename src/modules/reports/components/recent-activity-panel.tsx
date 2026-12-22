@@ -4,7 +4,10 @@ import { Link } from 'react-router'
 
 import { ROUTE_PATHS } from '@/config/routes'
 import { useAuditLogsQuery } from '@/modules/audit/hooks/use-audit-queries'
-import { getAuditActionDisplay } from '@/modules/audit/types/audit-display'
+import {
+  getAuditActionDisplay,
+  toAuditRowAccessibleName,
+} from '@/modules/audit/types/audit-display'
 import { InventoryLowStockBadge } from '@/modules/inventory/components/inventory-low-stock-badge'
 import { useInventoryBalancesQuery } from '@/modules/inventory/hooks/use-inventory-queries'
 import type { InventoryBalance } from '@/modules/inventory/types/inventory.api-types'
@@ -86,12 +89,17 @@ function RecentAuditSection() {
         auditColumnHelper.accessor('action', {
           id: 'Action',
           header: 'الإجراء',
-          cell: ({ getValue }) => {
-            const display = getAuditActionDisplay(getValue())
-            return (
-              <span className={display.isKnown ? '' : 'font-mono text-sm text-muted-foreground'}>
+          // Same label path as the audit explorer: the server's Arabic label
+          // wins, and the module's table is only the fallback when the server
+          // sent none (or echoed the raw code).
+          cell: ({ getValue, row }) => {
+            const display = getAuditActionDisplay(getValue(), row.original.actionDisplayAr)
+            return display.isKnown ? (
+              <span>{display.text}</span>
+            ) : (
+              <code dir="ltr" className="text-xs font-medium text-muted-foreground">
                 {display.text}
-              </span>
+              </code>
             )
           },
         }),
@@ -101,7 +109,7 @@ function RecentAuditSection() {
           cell: ({ getValue, row }) => (
             <Link
               to={`${ROUTE_PATHS.audit}?auditLogId=${encodeURIComponent(row.original.id)}`}
-              aria-label={`عرض تفاصيل سجل التدقيق ${formatUuid(row.original.id)}`}
+              aria-label={toAuditRowAccessibleName(row.original)}
               className="font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             >
               <span dir="ltr">{formatUuid(getValue())}</span>
@@ -134,9 +142,9 @@ function RecentAuditSection() {
         isFetching={auditQuery.isFetching}
         isError={auditQuery.isError}
         onRetry={() => void auditQuery.refetch()}
-        errorTitle="تعذّر تحميل نشاط التدقيق"
-        errorMessage="تعذّر جلب أحدث عمليات التدقيق. حاول مرة أخرى."
-        emptyTitle="لا توجد عمليات تدقيق حديثة"
+        errorTitle="تعذّر تحميل سجل التدقيق"
+        errorMessage="تعذّر جلب عمليات التدقيق من الخادم. تحقق من الاتصال ثم أعد المحاولة."
+        emptyTitle="لا توجد عمليات تدقيق"
         emptyDescription="لم يتم تسجيل أي عمليات تدقيق في النطاق الحالي."
         page={currentPage}
         pageSize={pageSize}

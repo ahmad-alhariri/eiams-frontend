@@ -49,6 +49,7 @@ function makeConversion(overrides: Partial<MaterialUnitConversion> = {}): Materi
     fromUnitId: fixtureUuid(26),
     toBaseUnitId: fixtureUuid(23),
     factor: 12,
+    rowVersion: 1,
     ...overrides,
   }
 }
@@ -241,8 +242,9 @@ describe('MaterialUnitConversionFormDialog', () => {
       />,
     )
 
-    // The update route binds `factor` ONLY: no status field, and the alternative
-    // unit is shown read-only because re-pointing the units is remove-and-add.
+    // The update route binds `factor` plus `expectedRowVersion`: no status
+    // field, and the alternative unit is shown read-only because re-pointing
+    // the units is remove-and-add.
     expect(screen.queryByLabelText('الحالة')).not.toBeInTheDocument()
     expect(screen.getByText('الوحدة البديلة')).toBeInTheDocument()
     expect(screen.getByText('كرتونة')).toBeInTheDocument()

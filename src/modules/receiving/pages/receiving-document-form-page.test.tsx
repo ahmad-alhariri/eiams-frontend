@@ -34,7 +34,9 @@ vi.mock('@/shared/ui/toast-manager', () => ({
   toast: { success: toastSuccess },
 }))
 
-import ReceivingDocumentFormPage from './receiving-document-form-page'
+import ReceivingDocumentFormPage, {
+  toOrdinaryReceivingAssetLines,
+} from './receiving-document-form-page'
 
 const API_BASE_URL = '/api/v1'
 const WAREHOUSE_ID = fixtureUuid(300)
@@ -418,7 +420,43 @@ describe('ReceivingDocumentFormPage', () => {
       quantity: 1,
       assetInputs: [{ serialNumber: 'SN-77' }],
     })
+    // Exact shape: the wire asset input carries the serial and no assetNumber key.
+    expect(created.lines[1]?.assetInputs).toEqual([{ serialNumber: 'SN-77' }])
   }, 10_000)
+
+  it('does not offer the internal asset number for a new Receiving document', async () => {
+    const user = userEvent.setup()
+    usePageHandlers([], () => 'EIAMS-RCV-2024-0013')
+    render(<ReceivingDocumentFormPage />, { wrapper: createWrapper() })
+
+    await user.click(screen.getByRole('button', { name: 'إضافة بند أصل' }))
+    const assetCombo = screen.getByRole('combobox', { name: 'المادة (أصل)' })
+    await user.click(assetCombo)
+    await user.type(assetCombo, 'طب')
+    await user.click(await screen.findByRole('option', { name: /^طابعة ليزر/ }))
+
+    // Ordinary Receiving: the institutional number is server-owned at posting,
+    // so the form must not offer a client input for it; the serial stays.
+    expect(screen.queryByLabelText('رقم الأصل (اختياري)')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('الرقم التسلسلي (اختياري)')).toBeInTheDocument()
+  })
+
+  it('strips any captured asset number from ordinary Receiving wire lines but keeps serials', () => {
+    const lines = [
+      {
+        materialId: ASSET_MATERIAL_ID,
+        materialNameAr: assetMaterial.nameAr,
+        quantity: 1,
+        assetInputs: [{ assetNumber: 'A-1001', serialNumber: 'SN-77' }],
+      },
+    ]
+
+    // Belt and braces behind the hidden input: even a value that reached the
+    // form some other way is not sent, while the serial identity survives.
+    expect(toOrdinaryReceivingAssetLines(lines)[0]?.assetInputs).toEqual([
+      { serialNumber: 'SN-77' },
+    ])
+  })
 
   it('saves an asset-only document when every quantity row is removed', async () => {
     const store: WarehouseDocument[] = []

@@ -103,6 +103,27 @@ function issueDocument(
   })
 }
 
+/** A submitted Transfer whose policy presents Post as Enabled. */
+function transferDocument() {
+  const documentStatus = 'Submitted' as const
+  return createWarehouseDocument({
+    documentId: DOCUMENT_ID,
+    documentType: 'Transfer',
+    documentStatus,
+    transferInfo: {
+      destinationWarehouseId: fixtureUuid(31),
+      destinationWarehouseName: 'مستودع الفرع الشمالي',
+      transferReason: 'تغطية احتياج',
+    },
+    warehouse: { id: WAREHOUSE_ID, displayName: 'مستودع الفرع — حلب' },
+    policy: createDocumentPolicy({
+      documentId: DOCUMENT_ID,
+      documentStatus,
+      signedOriginalSatisfied: true,
+    }),
+  })
+}
+
 afterEach(() => {
   activeScope.key = { kind: 'enterprise' }
 })
@@ -337,5 +358,78 @@ describe('useDocumentPolicyGate', () => {
     expect(result.current.decision('Post')).toEqual({ presentation: 'Hidden', reasonAr: null })
     expect(result.current.canPost).toBe(false)
     expect(result.current.canSubmit).toBe(false)
+  })
+
+  it('permits Post for a Transfer document under the opt-in document.transfer.post (FQ12)', async () => {
+    const document = transferDocument()
+    server.use(
+      ...createWarehouseDocumentDetailHandler(document),
+      ...createWarehouseDocumentPolicyHandler(document),
+    )
+
+    const { result } = renderHook(() => useDocumentPolicyGate(DOCUMENT_ID), {
+      wrapper: createWrapper(['document.view', 'document.transfer.post']),
+    })
+
+    await waitFor(() => expect(result.current.policy).not.toBeNull())
+
+    expect(result.current.document?.documentType).toBe('Transfer')
+    expect(result.current.decision('Post').presentation).toBe('Enabled')
+    expect(result.current.canPost).toBe(true)
+    // The opt-in is Post-only: the session holds no other document grant, so
+    // every other action stays Hidden.
+    expect(result.current.decision('Submit').presentation).toBe('Hidden')
+    expect(result.current.decision('Reject').presentation).toBe('Hidden')
+  })
+
+  it('hides Post for a Transfer document when neither post grant is held', async () => {
+    const document = transferDocument()
+    server.use(
+      ...createWarehouseDocumentDetailHandler(document),
+      ...createWarehouseDocumentPolicyHandler(document),
+    )
+
+    const { result } = renderHook(() => useDocumentPolicyGate(DOCUMENT_ID), {
+      wrapper: createWrapper(['document.view']),
+    })
+
+    await waitFor(() => expect(result.current.policy).not.toBeNull())
+
+    expect(result.current.decision('Post')).toEqual({ presentation: 'Hidden', reasonAr: null })
+    expect(result.current.canPost).toBe(false)
+  })
+
+  it('keeps the legacy document.post path for Transfer documents', async () => {
+    const document = transferDocument()
+    server.use(
+      ...createWarehouseDocumentDetailHandler(document),
+      ...createWarehouseDocumentPolicyHandler(document),
+    )
+
+    const { result } = renderHook(() => useDocumentPolicyGate(DOCUMENT_ID), {
+      wrapper: createWrapper(['document.view', 'document.post']),
+    })
+
+    await waitFor(() => expect(result.current.policy).not.toBeNull())
+
+    expect(result.current.decision('Post').presentation).toBe('Enabled')
+    expect(result.current.canPost).toBe(true)
+  })
+
+  it('does not widen non-transfer documents with document.transfer.post', async () => {
+    const document = issueDocument()
+    server.use(
+      ...createWarehouseDocumentDetailHandler(document),
+      ...createWarehouseDocumentPolicyHandler(document),
+    )
+
+    const { result } = renderHook(() => useDocumentPolicyGate(DOCUMENT_ID), {
+      wrapper: createWrapper(['document.view', 'document.transfer.post']),
+    })
+
+    await waitFor(() => expect(result.current.policy).not.toBeNull())
+
+    expect(result.current.decision('Post')).toEqual({ presentation: 'Hidden', reasonAr: null })
+    expect(result.current.canPost).toBe(false)
   })
 })

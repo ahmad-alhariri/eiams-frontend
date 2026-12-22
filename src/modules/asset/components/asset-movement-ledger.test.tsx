@@ -86,6 +86,34 @@ describe('AssetMovementLedger', () => {
     expect(screen.queryByText('بواسطة')).toBeNull()
   })
 
+  it('renders the fallback for a movement whose document is redacted to null', async () => {
+    // Server-valid null row: `Guid? DocumentId` + `string?` reference/type,
+    // nulled together when the document is outside the caller's scope. The
+    // movement type still renders; the document cells fall back to '—' and
+    // no identifier is exposed.
+    server.use(
+      http.get(`${API_BASE_URL}/assets/${ASSET_ID}/movements`, () =>
+        okPageJson(
+          [
+            movementRow({
+              documentId: null,
+              documentReferenceNumber: null,
+              documentType: null,
+              movementType: 'Issued',
+            }),
+          ],
+          { page: 1, pageSize: 20, totalCount: 1, totalPages: 1 },
+        ),
+      ),
+    )
+    renderLedger()
+
+    expect(await screen.findByText('صرف')).toBeInTheDocument()
+    expect(screen.getAllByText('—')).toHaveLength(2)
+    expect(document.body.textContent).not.toContain('cccccccc-cccc-4ccc-8ccc-cccccccccccc')
+    expect(document.body.textContent).not.toContain('null')
+  })
+
   it('shows the empty state when the asset has no movements', async () => {
     server.use(
       http.get(`${API_BASE_URL}/assets/${ASSET_ID}/movements`, () =>

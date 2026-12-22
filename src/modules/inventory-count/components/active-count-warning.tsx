@@ -53,7 +53,7 @@ export function ActiveCountWarning({ warehouseId }: { warehouseId: string }) {
     >
       {isBlocking
         ? 'حركة المخزون محجوبة في هذا المستودع بسبب جلسة جرد قائمة، ولا يمكن بدء جلسة أخرى قبل إتمامها أو إغلاقها:'
-        : 'تنبيه تجميد مرن (SoftFreeze): توجد جلسة جرد قائمة على هذا المستودع؛ قد تُرفض حركة المخزون الحساسة لهذا المستودع أثناء الجلسة:'}
+        : 'تنبيه تجميد مرن (SoftFreeze): توجد جلسة جرد قائمة على هذا المستودع. التجميد المرن تنبيهي فقط ولا يحجب حركة المخزون؛ يظهر التنبيه عند ترحيل مستند يمس مواد مشمولة بالجرد:'}
       <ul className="mt-1 list-inside list-disc">
         {status.activeCounts.map((count) => (
           <li key={count.countId}>

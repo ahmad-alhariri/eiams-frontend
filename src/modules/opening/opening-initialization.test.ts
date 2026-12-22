@@ -27,12 +27,8 @@ describe('blocksNewOpeningDocument', () => {
     expect(blocksNewOpeningDocument('NotInitialized')).toBe(false)
   })
 
-  it('does not block on Reversed, because the wire does not say re-initialization is refused', () => {
-    // `initialization-read-endpoint.md` reports Reversed with the source
-    // document preserved for audit and notes re-initialization is "not
-    // permitted by the default policy" — which is not the same as the wire
-    // refusing it. Blocking here would let the browser invent a rule.
-    expect(blocksNewOpeningDocument('Reversed')).toBe(false)
+  it('blocks on Reversed because submission rejects every non-NotInitialized state', () => {
+    expect(blocksNewOpeningDocument('Reversed')).toBe(true)
   })
 
   it('does not block while the state is still unknown', () => {
@@ -69,16 +65,21 @@ describe('openingInitializationBlockMessageAr', () => {
 
   it('returns null for every state that does not block', () => {
     expect(openingInitializationBlockMessageAr('NotInitialized')).toBeNull()
-    expect(openingInitializationBlockMessageAr('Reversed')).toBeNull()
     expect(openingInitializationBlockMessageAr(undefined)).toBeNull()
     expect(openingInitializationBlockMessageAr(null)).toBeNull()
+  })
+
+  it('explains Reversed accurately without implying re-initialization is allowed', () => {
+    const message = openingInitializationBlockMessageAr('Reversed')
+    expect(message).toContain('معكوس')
+    expect(message).toContain('لا يمكن إنشاء سند افتتاحي جديد')
   })
 
   it('never claims a write was rejected, because none has been attempted', () => {
     // The rule this repo already enforces for 409 copy: never assert whether a
     // write took effect. Here nothing was submitted, so the copy must only
     // describe the observed state.
-    for (const status of ['Initialized', 'ZeroStock'] as const) {
+    for (const status of ['Initialized', 'ZeroStock', 'Reversed'] as const) {
       expect(openingInitializationBlockMessageAr(status)).not.toMatch(
         /تم رفض|رُفض الطلب|فشل الحفظ/u,
       )
@@ -86,7 +87,7 @@ describe('openingInitializationBlockMessageAr', () => {
   })
 
   it('speaks no Latin characters', () => {
-    for (const status of ['Initialized', 'ZeroStock'] as const) {
+    for (const status of ['Initialized', 'ZeroStock', 'Reversed'] as const) {
       expect(openingInitializationBlockMessageAr(status)).not.toMatch(/[A-Za-z]/u)
     }
   })
@@ -97,5 +98,6 @@ describe('openingInitializationBlockMessageAr', () => {
     expect(openingInitializationBlockMessageAr('Initialized')).not.toBe(
       openingInitializationBlockMessageAr('ZeroStock'),
     )
+    expect(openingInitializationBlockMessageAr('Reversed')).not.toBeNull()
   })
 })

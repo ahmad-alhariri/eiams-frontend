@@ -8,6 +8,7 @@ import type {
   CreateWarehouseMaterialSettingRequest,
   GrantWarehouseCapabilityRequest,
   InitializeWarehouseZeroStockRequest,
+  RecordStatus,
   SetWarehouseMaterialSettingStatusRequest,
   UpdateWarehouseMaterialSettingRequest,
   WarehouseCreateRequest,
@@ -17,9 +18,12 @@ import type {
 // `warehouse.api-types`, and is consumed here via `operationOrdinal`. The
 // add/remove wire asymmetry (POST binds the int ordinal, DELETE binds the enum
 // NAME) is therefore encoded exactly once and pinned by a test there rather
-// than duplicated into a second map that could drift.
-import { operationOrdinal } from '@/modules/warehouse/types/warehouse.types'
+// than duplicated into a second map that could drift. `statusOrdinal` is the
+// same encoding for the shared `Status` enum (Active = 0, Inactive = 1).
+import { operationOrdinal, statusOrdinal } from '@/modules/warehouse/types/warehouse.types'
 import { toast } from '@/shared/ui/toast-manager'
+import { reportApiError } from '@/shared/services/api-error'
+import { isConflictError } from '@/shared/services/mutation-safety'
 import { queryKeys, type ScopeCacheKey } from '@/shared/services/query-keys'
 
 const WAREHOUSE_PUBLIC_KEY = 'warehouse' as const
@@ -305,6 +309,76 @@ export function useSetWarehouseMaterialSettingStatusMutation() {
     }) => warehouseService.setWarehouseMaterialSettingStatus(settingId, request),
     onSuccess: (_, { warehouseId }) => {
       invalidateWarehouseMaterialSettings(queryClient, resolveScope(scope), warehouseId)
+    },
+  })
+}
+
+/**
+ * Direction-specific Arabic guidance for a warehouse-status 409 whose wire code
+ * has no entry in the governed `error-copy-ar.ts` table. Both real 409 codes on
+ * this route normalize to unmapped codes:
+ * `Warehouses.RowVersionMismatch` (someone else wrote the row) and
+ * `Warehouses.CapabilityReviewRequired` (activation with granted operations but
+ * no stock capability). `reportApiError` uses this text ONLY when the code
+ * lookup produced no detail of its own, so a future mapped code keeps its own
+ * approved copy.
+ */
+export const DEACTIVATE_WAREHOUSE_CONFLICT_GUIDANCE_AR =
+  'تغيّرت بيانات المستودع أو تعذّر تعطيله. أُعيد تحميل الحالة الحالية؛ راجعها ثم حاول مجدداً.'
+export const ACTIVATE_WAREHOUSE_CONFLICT_GUIDANCE_AR =
+  'تغيّرت بيانات المستودع أو يلزم مراجعة قدرات المخزون قبل تفعيله. أُعيد تحميل الحالة الحالية؛ راجعها ثم حاول مجدداً.'
+
+export interface SetWarehouseStatusVariables {
+  readonly warehouseId: string
+  /**
+   * The status the caller read off the row, in the record's own vocabulary.
+   * The hook performs the only conversion the wire allows (`statusOrdinal`),
+   * so no page writes a bare `0`/`1` that reads as a falsy guard.
+   */
+  readonly status: RecordStatus
+  /** The `rowVersion` the read served, verbatim. */
+  readonly expectedRowVersion: number
+}
+
+/**
+ * `PUT /warehouses/{warehouseId}/status` (`warehouse.manage`, Warehouse scope).
+ *
+ * Invalidation: the `warehouses` resource key is a PREFIX of both the list key
+ * and the per-warehouse detail key, so one invalidation refreshes the detail
+ * page and every list projection of the row.
+ *
+ * Conflict recovery: a 409 means the server rejected the write against its own
+ * current state (stale row version or a capability review), so the cached read
+ * is stale by definition. The same invalidation runs BEFORE the Arabic error
+ * toast, which is what keeps the page consistent: it refetches the authoritative
+ * status/rowVersion and never leaves the rejected version on screen. No
+ * optimistic state is written and no automatic retry is issued.
+ */
+export function useSetWarehouseStatusMutation() {
+  const queryClient = useQueryClient()
+  const scope = useActiveScopeCacheKey()
+  return useMutation({
+    mutationFn: ({ warehouseId, status, expectedRowVersion }: SetWarehouseStatusVariables) =>
+      warehouseService.setWarehouseStatus(warehouseId, {
+        status: statusOrdinal(status),
+        expectedRowVersion,
+      }),
+    onSuccess: (_, { status }) => {
+      invalidateWarehouses(queryClient, resolveScope(scope))
+      toast.success({
+        title: status === 'Active' ? 'تم تفعيل المستودع.' : 'تم تعطيل المستودع.',
+      })
+    },
+    onError: (error: unknown, { status }) => {
+      if (isConflictError(error)) {
+        invalidateWarehouses(queryClient, resolveScope(scope))
+      }
+      reportApiError(error, {
+        conflictGuidanceAr:
+          status === 'Active'
+            ? ACTIVATE_WAREHOUSE_CONFLICT_GUIDANCE_AR
+            : DEACTIVATE_WAREHOUSE_CONFLICT_GUIDANCE_AR,
+      })
     },
   })
 }

@@ -1,5 +1,7 @@
 import type { AuditLogEntry, AuditLogHeader } from '@/modules/audit/types/audit.api-types'
 import type { AuditEntityFilter } from '@/modules/audit/types/audit.types'
+import type { ApiError } from '@/shared/services/api-error'
+import { formatDateTime } from '@/shared/utils/format'
 
 export const REDACTED_AUDIT_VALUE_AR = 'قيمة محجوبة'
 
@@ -32,10 +34,11 @@ const AUDIT_REDACTION_REASONS_AR: Readonly<Record<string, string>> = {
  * backend action degrades honestly instead of rendering a blank cell.
  *
  * The keys are EXACTLY the backend's closed vocabulary of emitted actions —
- * `Domain/AuditLogs/AuditActions.cs` declares 24 constants and no others — and
+ * `Domain/AuditLogs/AuditActions.cs` declares 27 constants and no others — and
  * no name the server never sends. The Arabic follows the server's own label
  * table (`Infrastructure/AuditLogs/AuditRedactionService.cs`) wherever it has
- * one for the same action.
+ * one for the same action; the server sends the raw code for an action it has
+ * no label for, so those entries are the only Arabic source for them.
  *
  * The names this table used to carry and the server never emits (`Login`,
  * `Revise`, `Transfer`, `Return`, `Dispose`, `DeleteAttachment`, `Upload`)
@@ -43,6 +46,7 @@ const AUDIT_REDACTION_REASONS_AR: Readonly<Record<string, string>> = {
  * so they advertised a capability the audit trail does not have.
  */
 export const AUDIT_ACTION_LABELS_AR: Readonly<Record<string, string>> = {
+  AccessDenied: 'رفض وصول',
   Activate: 'تفعيل',
   Add: 'إضافة',
   Assign: 'تسليم عهدة',
@@ -57,6 +61,7 @@ export const AUDIT_ACTION_LABELS_AR: Readonly<Record<string, string>> = {
   Logout: 'تسجيل خروج',
   Move: 'نقل',
   Post: 'ترحيل',
+  Reactivate: 'إعادة تفعيل',
   RecordActual: 'تسجيل الكمية الفعلية',
   Reject: 'رفض',
   Remove: 'إزالة',
@@ -66,6 +71,7 @@ export const AUDIT_ACTION_LABELS_AR: Readonly<Record<string, string>> = {
   Start: 'بدء',
   Submit: 'إرسال للتدقيق',
   TokenRefresh: 'تجديد الجلسة',
+  Unlink: 'فصل ارتباط',
   Update: 'تعديل',
 }
 
@@ -143,7 +149,12 @@ function getRedactionReasonAr(reason: string | null): string {
   if (reason === null) {
     return DEFAULT_REDACTION_REASON_AR
   }
-  return AUDIT_REDACTION_REASONS_AR[reason] ?? DEFAULT_REDACTION_REASON_AR
+  // Indexing alone also reads inherited keys (`constructor`, `toString`, ...),
+  // which are not server reasons: only own keys of the table are translated.
+  const knownReason = Object.hasOwn(AUDIT_REDACTION_REASONS_AR, reason)
+    ? AUDIT_REDACTION_REASONS_AR[reason]
+    : undefined
+  return knownReason ?? DEFAULT_REDACTION_REASON_AR
 }
 
 /** Builds the only supported correlation filter for an entity's audit history. */
@@ -151,4 +162,38 @@ export function toAuditEntityFilter(
   auditLog: Pick<AuditLogHeader, 'entityId' | 'entityType'>,
 ): AuditEntityFilter {
   return { entityId: auditLog.entityId, entityType: auditLog.entityType }
+}
+
+/**
+ * One Arabic sentence for an audit read failure.
+ *
+ * `normalizeApiError` has already resolved the server's code to approved copy:
+ * the `AUDIT_LOGS_*` entries for this read path (403 unauthorized, 403
+ * no-scope, 404 not found, 400 filter invalid), and the generic per-status
+ * wording when the code is unmapped. This joins the two halves it returns so a
+ * surface renders the WHOLE copy: `AUDIT_LOGS_NO_SCOPE_ASSIGNED`, for one,
+ * states the cause in its title and the remedy in its detail, and showing only
+ * one of them leaves the operator with half an answer. No text is authored
+ * here.
+ */
+export function toAuditErrorSentence(error: Pick<ApiError, 'titleAr' | 'detailAr'>): string {
+  return error.detailAr === null ? error.titleAr : `${error.titleAr} ${error.detailAr}`
+}
+
+/**
+ * The accessible name that tells two audit rows apart.
+ *
+ * Shared by every audit row surface (the explorer and the reports panel), so
+ * the same row is announced the same way everywhere. The audit log id alone
+ * cannot do it: the dense tables show it truncated, so every row read out
+ * loud starts with the same prefix and a shortened identifier. The name is
+ * built from what the row actually shows - the translated action, the entity
+ * it touched and when it happened - and falls back to the audit log id for a
+ * row that shows no entity at all.
+ */
+export function toAuditRowAccessibleName(header: AuditLogHeader): string {
+  const action = getAuditActionDisplay(header.action, header.actionDisplayAr)
+  const entity = header.entityId === '' ? header.id : `${header.entityType} ${header.entityId}`
+
+  return `عرض تفاصيل سجل التدقيق: ${action.text} — ${entity} — ${formatDateTime(header.createdAtUtc)}`
 }

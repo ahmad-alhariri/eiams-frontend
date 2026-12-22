@@ -4,8 +4,6 @@ import { useCallback, useRef, useState, type FormEvent } from 'react'
 import type { DeepPartial, Resolver } from 'react-hook-form'
 import { FormProvider, useForm, useWatch } from 'react-hook-form'
 import { Link, useBlocker, useNavigate } from 'react-router'
-import { z } from 'zod'
-
 import { ROUTE_METADATA, ROUTE_PATHS } from '@/config/routes'
 import {
   blocksNewOpeningDocument,
@@ -25,15 +23,15 @@ import {
 import {
   buildCompleteDraftRequest,
   DocumentHeaderSection,
-  documentHeaderSchema,
 } from '@/shared/documents/document-header-form'
 import { useScopedWarehouseSelector } from '@/shared/scopes/use-scoped-warehouse-selector'
 import { useWarehouseCapabilityValidation } from '@/modules/warehouse/hooks/use-warehouse-capability-validation'
 import {
-  assetLineSchema,
+  openingDocumentFormSchema,
+  type OpeningDocumentFormValues,
+} from '@/modules/opening/opening-document-form.schema'
+import {
   createEmptyQuantityLine,
-  linesHaveUniqueMaterials,
-  quantityLineSchema,
   toCompleteDraftAssetLines,
   toCompleteDraftLines,
 } from '@/shared/documents/schemas/document-lines.schemas'
@@ -63,35 +61,6 @@ import { FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/shar
 // the live API refuses an Opening line without `openingType`. The local schema
 // tightens the shared `quantityLineSchema`; the shared schema stays as-is for
 // Receiving/Issue/Transfer.
-const openingQuantityLineSchema = quantityLineSchema.extend({
-  // D-OPEN-02: Correction is superseded and rejected by the domain at submit
-  // and post (`OpeningDocumentErrors.CorrectionRequiresAdjustment`), so a new
-  // line can only be Initial. Historical Correction lines on existing documents
-  // still render their Arabic label read-only elsewhere.
-  openingType: z.enum(['Initial'], 'يجب اختيار نوع الافتتاحية لكل بند.'),
-  baseQuantity: z
-    .number()
-    .refine((value) => Number.isFinite(value) && value > 0, {
-      message: 'يجب أن تكون الكمية أكبر من صفر.',
-    })
-    .optional(),
-})
-
-const openingDocumentFormSchema = z.object({
-  header: documentHeaderSchema.extend({
-    // PRD §6.4 / D-OPEN-02: the cut-off date the inventory represents.
-    openingAsOfDate: z.string().min(1, 'تاريخ الرصيد الافتتاحي مطلوب.'),
-  }),
-  lines: z.array(openingQuantityLineSchema).refine(linesHaveUniqueMaterials, {
-    message: 'لا يجوز تكرار المادة نفسها في أكثر من بند.',
-  }),
-  assetLines: z.array(assetLineSchema).refine(linesHaveUniqueMaterials, {
-    message: 'لا يجوز تكرار المادة نفسها في أكثر من بند.',
-  }),
-})
-
-export type OpeningDocumentFormValues = z.infer<typeof openingDocumentFormSchema>
-
 const DEFAULT_VALUES: DeepPartial<OpeningDocumentFormValues> = {
   header: {
     warehouseId: '',
@@ -293,7 +262,7 @@ export default function OpeningDocumentFormPage() {
         header: values.header,
         lines: [
           ...toCompleteDraftLines(values.lines),
-          ...toCompleteDraftAssetLines(values.assetLines),
+          ...toCompleteDraftAssetLines(values.assetLines, 'Initial'),
         ],
         // D-OPEN-02 (PRD §6.4): the cut-off date must ride the create itself —
         // the database CHECK rule rejects an Opening row without it at INSERT,

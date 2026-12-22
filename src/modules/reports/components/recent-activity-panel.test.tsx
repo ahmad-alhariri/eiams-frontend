@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import type { PropsWithChildren } from 'react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -54,7 +54,7 @@ describe('RecentActivityPanel', () => {
       http.get(`${API_BASE_URL}/audit-logs`, () =>
         HttpResponse.json({
           success: true,
-          data: [createAuditLog({ action: 'UpdateDocument' })],
+          data: [createAuditLog({ action: 'Update' })],
           pagination: {
             page: 1,
             page_size: 10,
@@ -128,8 +128,12 @@ describe('RecentActivityPanel', () => {
     render(<RecentActivityPanel />, { wrapper: createWrapper() })
 
     expect(await screen.findByText(formatDateTime('2026-09-01T08:30:00.000Z'))).toBeInTheDocument()
+    // The link is named exactly as the audit explorer names its rows: the
+    // action, the entity and the creation time, not the truncated id alone.
     expect(
-      screen.getByRole('link', { name: 'عرض تفاصيل سجل التدقيق 11111111…' }),
+      screen.getByRole('link', {
+        name: `عرض تفاصيل سجل التدقيق: تعديل — WarehouseDocument 22222222-2222-4222-8222-222222222222 — ${formatDateTime('2026-09-01T08:30:00.000Z')}`,
+      }),
     ).toBeInTheDocument()
     expect(screen.getByText('22222222…')).toBeInTheDocument()
     expect(screen.getByText('33333333…')).toBeInTheDocument()
@@ -138,6 +142,84 @@ describe('RecentActivityPanel', () => {
     // CREATION time — so the panel must not label it as an event time.
     expect(screen.getByRole('columnheader', { name: 'تاريخ الإنشاء' })).toBeInTheDocument()
     expect(screen.queryByText('وقت الحدث')).not.toBeInTheDocument()
+  })
+
+  it('uses the same action-label path as the audit explorer: server label first, table fallback', async () => {
+    session.codes = ['audit.view']
+    server.use(
+      http.get(`${API_BASE_URL}/audit-logs`, () =>
+        HttpResponse.json({
+          success: true,
+          data: [
+            createAuditLog({ action: 'Post', actionDisplayAr: 'ترحيل نهائي' }),
+            createAuditLog({ action: 'Submit', actionDisplayAr: null }),
+          ],
+          pagination: {
+            page: 1,
+            page_size: 10,
+            total_items: 2,
+            total_pages: 1,
+            has_previous_page: false,
+            has_next_page: false,
+            total_count: 2,
+          },
+          meta: { requestId: 'test', timestampUtc: '2026-09-01T00:00:00.000Z' },
+        }),
+      ),
+    )
+
+    render(<RecentActivityPanel />, { wrapper: createWrapper() })
+
+    // The server's own Arabic label wins over the local table ('ترحيل').
+    expect(await screen.findByText('ترحيل نهائي')).toBeInTheDocument()
+    expect(screen.queryByText('ترحيل')).not.toBeInTheDocument()
+    // With no server label the shared table is the fallback.
+    expect(screen.getByText('إرسال للتدقيق')).toBeInTheDocument()
+  })
+
+  // FQ18 M13. The panel and the audit explorer show the same audit list, so
+  // its error and empty states carry the explorer's wording — 'سجل التدقيق' /
+  // 'عمليات التدقيق' — not a second vocabulary ('نشاط التدقيق' / 'حديثة').
+  it('uses the audit explorer wording for its error and empty states', async () => {
+    session.codes = ['audit.view']
+    let attempts = 0
+    server.use(
+      http.get(`${API_BASE_URL}/audit-logs`, () => {
+        attempts += 1
+        return attempts === 1
+          ? new HttpResponse(null, { status: 500 })
+          : HttpResponse.json({
+              success: true,
+              data: [],
+              pagination: {
+                page: 1,
+                page_size: 10,
+                total_items: 0,
+                total_pages: 0,
+                has_previous_page: false,
+                has_next_page: false,
+                total_count: 0,
+              },
+              meta: { requestId: 'test', timestampUtc: '2026-09-01T00:00:00.000Z' },
+            })
+      }),
+    )
+
+    render(<RecentActivityPanel />, { wrapper: createWrapper() })
+
+    expect(
+      await screen.findByRole('heading', { name: 'تعذّر تحميل سجل التدقيق' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText('تعذّر جلب عمليات التدقيق من الخادم. تحقق من الاتصال ثم أعد المحاولة.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('تعذّر تحميل نشاط التدقيق')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'إعادة المحاولة' }))
+
+    expect(await screen.findByRole('heading', { name: 'لا توجد عمليات تدقيق' })).toBeInTheDocument()
+    expect(screen.queryByText('لا توجد عمليات تدقيق حديثة')).not.toBeInTheDocument()
+    expect(attempts).toBe(2)
   })
 
   it('hides the audit section when audit.view is missing, and the inventory section when inventory.view is missing', async () => {

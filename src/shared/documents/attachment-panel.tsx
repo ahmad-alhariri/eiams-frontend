@@ -65,6 +65,14 @@ export type PendingAttachmentUpload = {
   attachmentType: AttachmentType
   /** Parent-driven marker: set when the parent's upload mutation failed for this file. */
   failed?: boolean
+  /**
+   * Parent-driven marker: true while THIS file is the one on the wire. The
+   * parent serializes uploads, so the queued rows that follow stay false and
+   * render as waiting instead of pretending to upload.
+   */
+  uploading?: boolean
+  /** Arabic error of this file's failed upload (one message per failed file). */
+  error?: string
 }
 
 export type AttachmentPanelProps = {
@@ -306,7 +314,6 @@ function AttachmentRow({
 
 function PendingUploadRow({
   pending,
-  isUploading,
   uploadError,
   readOnly,
   disabled,
@@ -314,15 +321,14 @@ function PendingUploadRow({
   onCancel,
 }: {
   pending: PendingAttachmentUpload
-  isUploading: boolean
   uploadError: string | null | undefined
   readOnly: boolean
   disabled: boolean
   onRetry: (pending: PendingAttachmentUpload) => void
   onCancel: (file: File) => void
 }) {
-  const { file, attachmentType, failed = false } = pending
-  const uploading = !failed && isUploading
+  const { file, attachmentType, failed = false, uploading = false, error } = pending
+  const isActive = !failed && uploading
 
   return (
     <li
@@ -344,9 +350,9 @@ function PendingUploadRow({
 
       {failed ? (
         <p role="alert" data-testid="pending-upload-error" className="text-sm text-destructive">
-          {uploadError ?? DEFAULT_UPLOAD_ERROR}
+          {error ?? uploadError ?? DEFAULT_UPLOAD_ERROR}
         </p>
-      ) : uploading ? (
+      ) : isActive ? (
         <LoadingSpinner size="sm" label="جارٍ الرفع..." />
       ) : (
         <span className="text-xs text-muted-foreground">في الانتظار...</span>
@@ -464,7 +470,6 @@ function AttachmentSection({
           <PendingUploadRow
             key={`${pending.file.name}-${index}`}
             pending={pending}
-            isUploading={isUploading}
             uploadError={uploadError}
             readOnly={readOnly}
             disabled={disabled}

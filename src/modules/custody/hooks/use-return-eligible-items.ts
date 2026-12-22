@@ -13,6 +13,14 @@ export const RETURN_RESOURCE = RESOURCES.custodyReturn
 export interface UseReturnEligibleItemsResult {
   /** All returnable allocations of the selected original Issue. */
   items: readonly ReturnEligibleItem[]
+  /**
+   * The bounded page walk stopped before every eligible subject was read, so
+   * `items` is only the first slice of the Issue's returnable rows. The caller
+   * must say so in Arabic rather than present the slice as complete.
+   */
+  isTruncated: boolean
+  /** Server-reported eligible subjects, or null when the reply carried no paging. */
+  totalItems: number | null
   isLoading: boolean
   /**
    * The read FAILED and holds no cached rows, so `items` says NOTHING about
@@ -31,6 +39,11 @@ export interface UseReturnEligibleItemsResult {
  * selected original Issue, enabled only while an issue is actually selected —
  * the per-line asset selector filters clients by `materialId`, so the page
  * fetches once rather than per line.
+ *
+ * FQ13: the read walks EVERY eligible page (bounded), not just page 1 at the
+ * server's default: an Issue with more than one page of returnable subjects
+ * used to hide the rest silently, so materials looked non-returnable. When the
+ * bound is reached, `isTruncated` carries that fact to the Arabic notice.
  */
 export function useReturnEligibleItems(
   originalIssueDocumentId: string | undefined,
@@ -44,10 +57,10 @@ export function useReturnEligibleItems(
       scope === undefined || originalIssueDocumentId === undefined
         ? queryKeys.unscoped(RETURN_RESOURCE, 'eligible-items')
         : queryKeys.scoped(scope, RETURN_RESOURCE, 'eligible-items', originalIssueDocumentId),
+    // The service owns the bounded page walk; the query's signal reaches every
+    // page it requests, so a superseded read cancels instead of finishing.
     queryFn: ({ signal }) =>
-      returnService.listEligibleItems(originalIssueDocumentId ?? '', undefined, undefined, {
-        signal,
-      }),
+      returnService.listAllEligibleItems(originalIssueDocumentId ?? '', { signal }),
     enabled,
     staleTime: OPERATIONAL_STALE_TIME,
   })
@@ -60,6 +73,8 @@ export function useReturnEligibleItems(
   return useMemo(
     () => ({
       items: query.data?.items ?? [],
+      isTruncated: query.data?.isTruncated ?? false,
+      totalItems: query.data?.totalItems ?? null,
       isLoading: query.isLoading,
       // A background refetch that fails over cached rows keeps serving them
       // (the server's last answer is still the server's answer), so the

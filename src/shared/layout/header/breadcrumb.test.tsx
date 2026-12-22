@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { Breadcrumbs } from '@/shared/layout/header/breadcrumb'
 import { resolveRouteTrail } from '@/shared/layout/header/breadcrumb-utils'
@@ -48,9 +48,24 @@ describe('resolveRouteTrail', () => {
     expect(resolveRouteTrail('/not-found')).toEqual(['notFound'])
   })
 
+  it('does not resolve dev-only routes in production', () => {
+    vi.stubEnv('PROD', true)
+
+    expect(resolveRouteTrail('/dev/gallery')).toBeNull()
+    expect(resolveRouteTrail('/catalog/categories')).toEqual([
+      'dashboard',
+      'catalogDomains',
+      'catalogCategories',
+    ])
+  })
+
   it('returns null for unlisted paths (404 surfaces)', () => {
     expect(resolveRouteTrail('/totally/unknown/route')).toBeNull()
   })
+})
+
+afterEach(() => {
+  vi.unstubAllEnvs()
 })
 
 describe('Breadcrumbs', () => {

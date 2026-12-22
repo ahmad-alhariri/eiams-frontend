@@ -694,10 +694,11 @@ export function idempotencyMismatchProblem(): ProblemDetails {
  * dev mock's `DOCUMENT_ACTION_IDEMPOTENCY` does.
  *
  * This is contract-relevant rather than cosmetic: the backend reads
- * `Idempotency-Key` on exactly five actions (`PostDocumentController.cs:31`,
- * `PostInventoryAdjustmentController.cs:32`, `ReverseInventoryAdjustmentController.cs:29`,
- * `CreateReversalDocumentController.cs:26`, `CompleteWarehouseDocumentDraftController.cs:30`),
- * and `src/shared/services/mutation-safety.ts` mints a key per user intent, so
+ * `Idempotency-Key` on 8 warehouse-document write routes (create,
+ * complete-draft, submit, post, reject, cancel, return-to-draft, reversals) and
+ * on 3 inventory-adjustment routes (create-from-count, post, reverse) — 11
+ * operations in the OpenAPI contract — and
+ * `src/shared/services/mutation-safety.ts` mints a key per user intent, so
  * the replay semantics below are the ones the UI depends on.
  *
  * Suite-local isolation is still available: pass an explicit `idempotency`
@@ -718,10 +719,12 @@ export interface IdempotentDocumentActionInput {
   reason?: string | null
   occurredBy?: LifecycleActorSnapshot | undefined
   /**
-   * True when the ROUTE has no reason slot at all — `POST /{documentId}/reversals`
-   * takes no body — so the reason-required guard cannot apply to it. The UI still
-   * asks the keeper for a reversal reason; the live contract has nowhere to put
-   * it, which is recorded rather than faked here.
+   * True when the call carries no reason slot at all, so the reason-required
+   * guard cannot apply to it. `POST /{documentId}/reversals` now accepts an
+   * OPTIONAL versioned body (`expectedRowVersion` + `reason`, both required
+   * when the body is present) but still honours the legacy bodyless call,
+   * which is the shape this harness exercises; a versioned reversal passes
+   * false.
    */
   reasonNotApplicable?: boolean | undefined
   /** Raw `Idempotency-Key` header value; `null` leaves this attempt unmemoized. */
@@ -1295,7 +1298,8 @@ export function createWarehouseDocumentActionHandler(
       // The live body field is `expectedRowVersion` on every action, and the
       // reasoned three additionally carry `reason`. The snapshot's `VersionOnly…`
       // / `Reasoned…` pair is only the reason split; the version key differs.
-      // `reversals` reads no body at all.
+      // `reversals` accepts an OPTIONAL body (`expectedRowVersion` + `reason`);
+      // this harness models the legacy bodyless call, so it reads none.
       const body =
         action === 'Reverse'
           ? ({} as { expectedRowVersion?: number; reason?: string | null })
@@ -1308,17 +1312,21 @@ export function createWarehouseDocumentActionHandler(
         action,
         document,
         rowVersion:
-          // `reversals` carries no version in a body, so the route evaluates the
-          // record it just read; every other action guards on the version the
-          // client was shown and a missing field is a client bug, not a fallback.
+          // A legacy bodyless `reversals` carries no version, so the route
+          // evaluates the record it just read; every other action guards on the
+          // version the client was shown and a missing field is a client bug,
+          // not a fallback.
           action === 'Reverse' ? document.rowVersion : (body.expectedRowVersion ?? 0),
         reason: body.reason ?? null,
-        // `reversals` has no body slot at all, so the reversal reason the UI
-        // collects has nowhere to travel and the route cannot enforce one it
-        // never receives. Every other action carries its reason in the body and
-        // is guarded on it (422 when absent).
+        // A legacy bodyless `reversals` call has no reason slot, so the reason
+        // the UI collects has nowhere to travel and the route cannot enforce one
+        // it never receives (the backend keeps that legacy call). Every other
+        // action carries its reason in the body and is guarded on it (422 when
+        // absent), as a versioned reversal body now also is.
         reasonNotApplicable: action === 'Reverse',
-        // A bodyless route identifies its intent by document + action + key only.
+        // A legacy bodyless `reversals` call identifies its intent by
+        // document + action + key only (a versioned body identifies by the
+        // version and reason it carries).
         ...(action === 'Reverse' ? { idempotencyRowVersion: 0 } : {}),
         occurredBy: options.occurredBy,
         idempotencyKey: readIdempotencyKey(request),
@@ -1570,6 +1578,8 @@ export interface DraftPersistenceHandlerOptions {
   documentStore?: () => WarehouseDocument[]
   /** Called after a successful create, before the 201 response. */
   onDocumentCreated?: (document: WarehouseDocument) => void
+  /** Captures the exact complete-draft request body for contract assertions. */
+  onRequest?: (request: CompleteDraftRequest) => void
   /** Actor stamped on created documents (`createdBy`). */
   occurredBy?: LifecycleActorSnapshot
   lookups?: Partial<DraftLookups>
@@ -1591,6 +1601,7 @@ export function createCompleteDraftHandler(
     http.post(`${DOCUMENT_PREFIX}/complete-draft`, async ({ request }) => {
       await delay(options.delayMs ?? 0)
       const body = (await request.json()) as CompleteDraftRequest
+      options.onRequest?.(body)
       const reference =
         options.nextSystemReference?.(body) ??
         `EIAMS-${SYSTEM_REFERENCE_PREFIX[body.documentType]}-2024-${DEFAULT_REFERENCE_SEQUENCE}`

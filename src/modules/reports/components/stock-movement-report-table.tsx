@@ -21,7 +21,6 @@ import { DatePicker } from '@/shared/ui/date-picker'
 import { AsyncSelect } from '@/shared/ui/async-select'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { ExportButton } from '@/modules/reports/components/export-button'
-import { PrintButton } from '@/shared/ui/print-button'
 import { pageRows } from '@/shared/utils/table-data'
 import { formatDateTime, formatNumber, formatUuid } from '@/shared/utils/format'
 
@@ -254,13 +253,13 @@ function StockMovementReportTableImpl() {
               />
             </div>
 
-            {/* Report actions — D-RPT-03 §6 informal print + §3 export */}
+            {/* Report actions — D-RPT-03 §3 formal CSV export; the §6 interim
+                print bridge is retired now that the formal export is live. */}
             <div
               className="col-span-full flex items-center justify-end gap-1"
               role="toolbar"
               aria-label="إجراءات التقرير"
             >
-              <PrintButton aria-label="طباعة تقرير حركات المخزون" />
               <ExportButton
                 reportType="movements"
                 requiredPermission="inventory.view"

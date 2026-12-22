@@ -69,10 +69,10 @@ export function governorateLabelAr(code: string | null | undefined): string | nu
  * UI called it `address`), and `governorateCode` (the old UI called it
  * `governorate` and typed it as free text; the backend types it as a code).
  *
- * There is no `status` here because neither body binds it and Site has no
- * activation route in this contract — the record's status is server-owned and
- * read-only here. There is no `rowVersion` because Site is NOT a versioned
- * aggregate, so there is no ExpectedRowVersion to send.
+ * There is no `status` here because neither body binds it; status changes go
+ * through the separate `PUT /sites/{id}/status` route, and the record's status
+ * is server-owned and read-only here. There is no `rowVersion` because Site is
+ * NOT a versioned aggregate, so there is no ExpectedRowVersion to send.
  */
 export function siteFormSchema(isCreate: boolean) {
   return z.object({
@@ -156,8 +156,9 @@ export function toCreateSiteRequest(values: SiteFormValues): SiteCreateRequest {
 /**
  * Maps edit values to `PUT /sites/{id}`: the create-only `organizationId` and
  * `code` are dropped because the body binds neither, and `status` is dropped
- * because Site has no status command. The identifier and the route come from
- * the caller, never from the form.
+ * because status changes go through the separate `PUT /sites/{id}/status`
+ * route. The identifier and the route come from the caller, never from the
+ * form.
  */
 export function toUpdateSiteRequest(values: SiteFormValues): SiteUpdateRequest {
   return {

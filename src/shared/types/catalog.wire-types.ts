@@ -44,25 +44,27 @@ export type MaterialKind = 'Consumable' | 'Durable' | 'Asset'
 export type TrackingType = 'Quantity' | 'Serial'
 
 /**
- * THE ONE VERSIONED AGGREGATE IN THIS MODULE — and the field is
- * `catalogVersion`, NOT `rowVersion`.
+ * Material's version field is `catalogVersion`, NOT `rowVersion`. The only
+ * other versioned record in this module is {@link MaterialUnitConversion},
+ * whose token is `rowVersion` on a different route; the two are independent
+ * and neither is interchangeable with the other.
  *
- * Materials bind `expectedCatalogVersion` (required, `> 0`) on UPDATE. The
- * frontend used to send `rowVersion`, which no material record carries, and
- * every material update failed with 400 `REQUEST_VALIDATION_FAILED` — a live
- * production bug this contract retires. `catalogVersion` starts at 1 and
- * increments ONLY when `materialKind` or `trackingType` change; descriptive
- * edits leave it alone. A stale echo is refused with 409
- * `MATERIALS_CATALOG_VERSION_MISMATCH`
+ * Materials bind `expectedCatalogVersion` (required, `> 0`) on UPDATE and on
+ * the status command. The frontend used to send `rowVersion`, which no
+ * material record carries, and every material update failed with 400
+ * `REQUEST_VALIDATION_FAILED` — a live production bug this contract retires.
+ * `catalogVersion` starts at 1 and increments ONLY when `materialKind` or
+ * `trackingType` change; descriptive edits leave it alone. A stale echo is
+ * refused with 409 `MATERIALS_CATALOG_VERSION_MISMATCH`
  * (`details = { material_id, expected_catalog_version,
  * current_catalog_version }`). Related 409s the UI must expect:
  * `MATERIALS_CLASSIFICATION_LOCKED` (kind/tracking changed after operational
  * use) and `MATERIALS_ARCHIVED_IS_TERMINAL` (Archived is terminal).
  *
- * NO other catalog entity has any version. Do NOT add `expectedRowVersion` /
- * `rowVersion` to domain / category / family / unit / conversion — the columns
- * do not exist, the records do not bind them, and a single "upsert" shape
- * carrying `rowVersion` everywhere is what broke every material save.
+ * Do NOT add `expectedRowVersion` / `rowVersion` to domain / category /
+ * family / unit: the columns do not exist and the records do not bind them. A
+ * single "upsert" shape carrying `rowVersion` everywhere is what broke every
+ * material save.
  *
  * `requiresAssetNumber` is SERVER-DERIVED (`MaterialResponse` comment +
  * create record omits it): readable, never sendable.
@@ -97,12 +99,12 @@ export interface Material {
 }
 
 /**
- * `{ id, materialId, fromUnitId, toBaseUnitId, factor }`.
+ * `{ id, materialId, fromUnitId, toBaseUnitId, factor, rowVersion }`.
  *
- * NO `status` field — a conversion is not a suspendable master record; its
- * lifecycle is DELETE, not status change. That is also why
- * {@link MaterialUnitConversionPage} has no status filter and why the service
- * exposes `removeMaterialUnitConversion` and NO
+ * The projection here deliberately omits `status`: no screen in this app
+ * consumes it, and a conversion's lifecycle in the UI is DELETE, not a status
+ * change. That is also why {@link MaterialUnitConversionPage} has no status
+ * filter and why the service exposes `removeMaterialUnitConversion` and NO
  * `setMaterialUnitConversionStatus`.
  *
  * `factor` is a JSON **NUMBER** on the wire (`"factor":12.000000`), even
@@ -112,6 +114,12 @@ export interface Material {
  * generated snapshot's `factor: string` is the fiction. Keep `number` — a
  * string here would fail JSON binding against the `decimal Factor` the
  * controllers declare.
+ *
+ * `rowVersion` is the conversion's concurrency token, served by this read and
+ * required back as `expectedRowVersion` on UPDATE (body) and DELETE (query).
+ * It is NOT Material's `catalogVersion`: the two aggregates version
+ * independently, and a conversion's token must never be taken from the
+ * material.
  */
 export interface MaterialUnitConversion {
   readonly id: Uuid
@@ -119,6 +127,7 @@ export interface MaterialUnitConversion {
   readonly fromUnitId: Uuid
   readonly toBaseUnitId: Uuid
   readonly factor: number
+  readonly rowVersion: number
 }
 
 /**

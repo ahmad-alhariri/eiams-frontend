@@ -1,4 +1,6 @@
-import { QueryClient } from '@tanstack/react-query'
+import { MutationCache, QueryClient } from '@tanstack/react-query'
+
+import { RESOURCES, SCOPED_PREFIX, UNSCOPED_PREFIX } from '@/shared/services/query-keys'
 
 /** Short-lived operational data such as balances and document lists. */
 export const OPERATIONAL_STALE_TIME = 30_000
@@ -34,11 +36,45 @@ function shouldRetryQuery(failureCount: number, error: unknown): boolean {
 }
 
 /**
+ * True for every cached audit query, whatever its scope: scoped keys are
+ * `['scoped', kind, id, resource, ...]`, unscoped ones `['unscoped', resource,
+ * ...]` and public ones `['public', resource, ...]`. The resource string comes
+ * from the shared `RESOURCES` vocabulary, so this stays in the shared layer
+ * without importing the audit module. The `public` prefix is matched even
+ * though no public audit key exists today: a future one must not silently
+ * escape invalidation, and matching the resource (not the prefix) is what keeps
+ * over-invalidation guarded.
+ */
+function isAuditQueryKey(queryKey: readonly unknown[]): boolean {
+  if (queryKey[0] === SCOPED_PREFIX) {
+    return queryKey[3] === RESOURCES.audit
+  }
+  return (
+    (queryKey[0] === UNSCOPED_PREFIX || queryKey[0] === 'public') && queryKey[1] === RESOURCES.audit
+  )
+}
+
+/**
  * Creates the sole application QueryClient. Feature hooks may override
  * staleTime with the named policy constants, but must not create a client.
  */
 export function createQueryClient() {
   return new QueryClient({
+    /**
+     * Audit entries are append-only records written by every successful
+     * mutation, so a cached audit list/detail is stale as soon as any mutation
+     * succeeds. One central callback keeps each domain from having to remember
+     * the audit invalidation. `invalidateQueries` refetches only ACTIVE audit
+     * queries; inactive ones are merely marked stale, and no loop is possible
+     * because audit entries are queries, never mutations.
+     */
+    mutationCache: new MutationCache({
+      onSuccess: (_data, _variables, _onMutateResult, _mutation, context) => {
+        void context.client.invalidateQueries({
+          predicate: (query) => isAuditQueryKey(query.queryKey),
+        })
+      },
+    }),
     defaultOptions: {
       queries: {
         staleTime: OPERATIONAL_STALE_TIME,

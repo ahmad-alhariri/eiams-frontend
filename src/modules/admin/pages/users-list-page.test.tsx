@@ -3,13 +3,12 @@ import { okJson, okPageJson } from '@/test/msw/envelope'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { HttpResponse, http } from 'msw'
-import type { ComponentProps, PropsWithChildren } from 'react'
+import type { PropsWithChildren } from 'react'
 import { MemoryRouter, Route, Routes, useParams } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ROUTE_PATHS } from '@/config/routes'
 import { authSessionQueryKey } from '@/modules/auth/services/session-lifecycle'
-import type { UserFormValues } from '@/modules/admin/schemas/user.schemas'
 import {
   createRoleProjection,
   createSession,
@@ -25,39 +24,6 @@ const activeScope = vi.hoisted(() => ({
 vi.mock('@/modules/auth/hooks/use-active-scope-context', () => ({
   useActiveScopeContext: () => ({ activeScopeCacheKey: activeScope.key }),
 }))
-
-/**
- * Test seam for the edit branch of `submitForm`: the real dialog's edit mode
- * fails its OWN validation (its reset omits the create-only schema fields), a
- * pre-existing defect outside this slice. Wrapping the real dialog with a button
- * that calls its `onSubmit` directly lets this page's edit-success path be
- * exercised without changing that dialog.
- */
-const editSubmit = vi.hoisted(() => ({ values: null as UserFormValues | null }))
-
-vi.mock('@/modules/admin/components/user-form-dialog', async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import('@/modules/admin/components/user-form-dialog')>()
-  type DialogProps = ComponentProps<typeof actual.UserFormDialog>
-  return {
-    ...actual,
-    UserFormDialog: (props: DialogProps) => (
-      <>
-        <actual.UserFormDialog {...props} />
-        {props.open && props.user !== null ? (
-          <button
-            type="button"
-            onClick={() => {
-              if (editSubmit.values !== null) void props.onSubmit(editSubmit.values)
-            }}
-          >
-            TEST SUBMIT EDIT
-          </button>
-        ) : null}
-      </>
-    ),
-  }
-})
 
 import UsersListPage from './users-list-page'
 
@@ -103,7 +69,6 @@ function createWrapper(
 
 afterEach(() => {
   activeScope.key = { kind: 'enterprise' }
-  editSubmit.values = null
 })
 
 describe('UsersListPage', () => {
@@ -545,23 +510,13 @@ describe('UsersListPage', () => {
 
   it('stays on the list after a successful edit instead of navigating to the detail route', async () => {
     const user = userEvent.setup()
-    let putCalled = false
-    const row = createUserDirectoryRow({ id: USER_ID })
-    editSubmit.values = {
-      email: row.email,
-      username: row.username,
-      firstName: row.firstName,
-      lastName: row.lastName,
-      password: '',
-      roleId: '',
-      scopeType: 'Enterprise',
-      scopeId: '',
-    }
+    const receivedBodies: unknown[] = []
+    const row = createUserDirectoryRow({ id: USER_ID, rowVersion: 9 })
 
     server.use(
       http.get(`${API_BASE_URL}/admin/users`, () => okPageJson([row])),
-      http.put(`${API_BASE_URL}/admin/users/${USER_ID}`, () => {
-        putCalled = true
+      http.put(`${API_BASE_URL}/admin/users/${USER_ID}`, async ({ request }) => {
+        receivedBodies.push(await request.json())
         return okJson(null)
       }),
     )
@@ -571,11 +526,24 @@ describe('UsersListPage', () => {
     })
 
     await user.click(await screen.findByRole('button', { name: `تعديل ${USER_NAME}` }))
-    // The seam button lives in the page content, which the modal marks inert;
-    // fireEvent dispatches straight to it, unlike userEvent's pointer checks.
-    fireEvent.click(screen.getByText('TEST SUBMIT EDIT'))
+    const dialog = await screen.findByRole('dialog')
+    const firstName = within(dialog).getByLabelText('الاسم الأول')
+    await user.clear(firstName)
+    await user.type(firstName, 'معدّل')
+    await user.click(within(dialog).getByRole('button', { name: 'حفظ التعديلات' }))
 
-    await waitFor(() => expect(putCalled).toBe(true))
+    // The real dialog path must send exactly one metadata body carrying the
+    // row's loaded version - not zero requests, and not create-only fields.
+    await waitFor(() =>
+      expect(receivedBodies).toEqual([
+        {
+          email: row.email,
+          firstName: 'معدّل',
+          lastName: row.lastName,
+          expectedRowVersion: 9,
+        },
+      ]),
+    )
     expect(screen.queryByTestId('user-detail-route')).not.toBeInTheDocument()
     expect(screen.getByRole('heading', { level: 1, name: 'المستخدمون' })).toBeInTheDocument()
   })

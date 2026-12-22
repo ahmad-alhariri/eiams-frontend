@@ -56,12 +56,13 @@ describe('material unit-conversion schema', () => {
     })
   })
 
-  it('maps an update request to the factor alone', () => {
+  it('maps an update request to the factor plus the selected row version', () => {
     // Correcting a factor does not re-point the units: `fromUnitId` and
-    // `toBaseUnitId` mean remove-and-add, not update.
-    const request = toUpdateMaterialUnitConversionRequest({ ...validValues, factor: 10 })
+    // `toBaseUnitId` mean remove-and-add, not update. The version is the
+    // SELECTED conversion's token, echoed under the name the route binds.
+    const request = toUpdateMaterialUnitConversionRequest({ ...validValues, factor: 10 }, 7)
 
-    expect(request).toEqual({ factor: 10 })
+    expect(request).toEqual({ factor: 10, expectedRowVersion: 7 })
     expect(request).not.toHaveProperty('fromUnitId')
     expect(request).not.toHaveProperty('toBaseUnitId')
     expect(request).not.toHaveProperty('materialId')

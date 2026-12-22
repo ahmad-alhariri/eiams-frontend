@@ -33,6 +33,7 @@ import { LoadingSpinner } from '@/shared/feedback/loading-spinner'
 import { ContentCard } from '@/shared/layout/content-card'
 import { DetailField } from '@/shared/layout/detail-field'
 import { PageHeader } from '@/shared/layout/page-header'
+import { reportApiError } from '@/shared/services/api-error'
 import { Button } from '@/shared/ui/button'
 import { ConfirmDialog } from '@/shared/ui/confirm-dialog'
 import { toast } from '@/shared/ui/toast-manager'
@@ -136,10 +137,24 @@ function MaterialDetailPage() {
     )
   }
 
-  return <MaterialDetail material={materialQuery.data} onReturn={returnToMaterials} />
+  return (
+    <MaterialDetail
+      material={materialQuery.data}
+      onReturn={returnToMaterials}
+      onReload={materialQuery.refetch}
+    />
+  )
 }
 
-function MaterialDetail({ material, onReturn }: { material: Material; onReturn: () => void }) {
+function MaterialDetail({
+  material,
+  onReturn,
+  onReload,
+}: {
+  material: Material
+  onReturn: () => void
+  onReload: () => Promise<unknown>
+}) {
   const { has } = usePermission()
   const canManage = has('catalog.manage')
   const familyQuery = useMaterialFamilyQuery(material.familyId)
@@ -163,8 +178,18 @@ function MaterialDetail({ material, onReturn }: { material: Material; onReturn: 
     if (nextStatus === null) return
 
     try {
-      await statusMutation.mutateAsync({ materialId: material.id, status: nextStatus })
-    } catch {
+      await statusMutation.mutateAsync({
+        materialId: material.id,
+        status: nextStatus,
+        expectedCatalogVersion: material.catalogVersion,
+      })
+    } catch (error: unknown) {
+      // Report the refusal, then drop this dialog: its captured version is
+      // the one the server may have just refused and must not be sent again.
+      // The reload gives the next attempt the server's current row.
+      reportApiError(error)
+      setIsStatusDialogOpen(false)
+      void onReload()
       return
     }
 
@@ -175,18 +200,27 @@ function MaterialDetail({ material, onReturn }: { material: Material; onReturn: 
           : 'تم تنشيط المادة من جديد.',
     })
     setIsStatusDialogOpen(false)
-  }, [material.id, nextStatus, statusMutation])
+  }, [material.catalogVersion, material.id, nextStatus, onReload, statusMutation])
 
   const confirmArchive = useCallback(async () => {
     try {
-      await statusMutation.mutateAsync({ materialId: material.id, status: 'Archived' })
-    } catch {
+      await statusMutation.mutateAsync({
+        materialId: material.id,
+        status: 'Archived',
+        expectedCatalogVersion: material.catalogVersion,
+      })
+    } catch (error: unknown) {
+      // Same rule as the status toggle: never retry a token the server may
+      // have refused; close and re-read before a new attempt.
+      reportApiError(error)
+      setIsArchiveDialogOpen(false)
+      void onReload()
       return
     }
 
     toast.success({ title: 'تمت أرشفة المادة نهائياً.' })
     setIsArchiveDialogOpen(false)
-  }, [material.id, statusMutation])
+  }, [material.catalogVersion, material.id, onReload, statusMutation])
 
   return (
     <div dir="rtl" className="min-w-0">

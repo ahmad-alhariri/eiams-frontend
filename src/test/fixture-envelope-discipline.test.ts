@@ -144,7 +144,15 @@ describe('fixture envelope discipline (MSW speaks the real wire)', () => {
     // Pinned rather than `> 0`: a narrowed glob leaves a few files rather than
     // none, and every "no offenders" assertion below would then pass silently
     // while testing nothing.
-    expect(ALL_SOURCE_FILES.length).toBe(812)
+    // 2026-12-16: 823 -> 824 for src/modules/asset/components/asset-status-badge.test.tsx,
+    // a legitimate .tsx test fixture under src/ that the walk must scan.
+    // 2026-12-20: 824 -> 825 for src/modules/warehouse/components/warehouse-material-settings-overview.test.tsx,
+    // a legitimate .tsx test fixture under src/ that the walk must scan.
+    // 2026-12-21: 825 -> 834 for nine legitimate .ts/.tsx files under src/ the walk must scan:
+    // custody-warehouse-display.ts(+test), warehouse-form-dialog.test.tsx,
+    // use-document-transfer-info.ts(+test), transfer-destination-label.ts(+test),
+    // transfer-destination-editor.tsx(+test).
+    expect(ALL_SOURCE_FILES.length).toBe(834)
     expect(OFFENDERS).toEqual([])
   })
 

@@ -207,11 +207,13 @@ export function useWarehouseFreezeStatusQuery(
  * Plans a new count session (`count.plan`). Returns the 201 `{ id }`; the page
  * navigates to the detail where the session is refetched.
  *
- * The idempotency key is minted once per user-approved execution and held in a
- * ref, so an explicit retry after an uncertain outcome reuses the SAME key. A
- * key minted as a call argument is fresh on every invocation, so a retry the
- * operator makes after a lost response is indistinguishable to the server from
- * a second plan (eiams-frontend-xlfs).
+ * The key is minted once per user-approved execution and held in a ref so an
+ * explicit retry of the SAME action reuses it. It is NOT a replay guarantee
+ * today: the backend's `POST /inventory-counts` does not bind
+ * `Idempotency-Key` (only `POST /{countId}/adjustment` replays it), so a retry
+ * after a lost response can still plan a second count. The header is kept so
+ * the retry becomes deduplicated the day the backend honors it; nothing
+ * retries automatically (eiams-frontend-xlfs).
  */
 export function usePlanCountMutation() {
   const invalidate = useCountInvalidation()
@@ -262,10 +264,12 @@ export function useStartCountMutation(countId: string) {
 export function useUpdateCountLinesMutation(countId: string) {
   const invalidate = useCountInvalidation()
   // One idempotency key per BATCH (RESOLUTION-025). The same batch sent again
-  // after an uncertain outcome is an EQUIVALENT retry and reuses the key, so
-  // the server can answer with the original result instead of applying the
-  // batch twice; a DIFFERENT batch gets a new key, because the server pairs
-  // the key with the request it was issued for.
+  // after an uncertain outcome is an EQUIVALENT retry and reuses the key. The
+  // backend's `PUT /actuals` does not replay `Idempotency-Key` today (only the
+  // adjustment-from-count route does), so this is forward compatibility, not a
+  // guarantee: an equivalent retry may still be applied again. A DIFFERENT
+  // batch gets a new key, because a replaying server pairs the key with the
+  // request it was issued for.
   const batchKeyRef = useRef<{ readonly signature: string; readonly key: IdempotencyKey } | null>(
     null,
   )
@@ -323,7 +327,15 @@ export function useSetFreezePolicyMutation(countId: string) {
   })
 }
 
-/** Marks the count Completed (`count.complete`, idempotent). Retry-safe key, as in plan. */
+/**
+ * Marks the count Completed (`count.complete`).
+ *
+ * The key held in the ref is reused across an explicit retry of the same
+ * action, but `POST /{countId}/complete` does not bind `Idempotency-Key` today,
+ * so the server does NOT replay it: a retry after an uncertain outcome is
+ * protected only by the row-version check, not by the key. The header is kept
+ * for forward compatibility; the save is never retried automatically.
+ */
 export function useCompleteCountMutation(countId: string) {
   const invalidate = useCountInvalidation()
   const idempotencyKeyRef = useRef<IdempotencyKey | null>(null)
@@ -351,7 +363,11 @@ export function useCloseCountMutation(countId: string) {
 
 /**
  * Opens the adjustment draft for this count (F8): `POST
- * /{countId}/adjustment` (no body) → 201 `{ id }`. Retry-safe key, as in plan.
+ * /{countId}/adjustment` (no body) → 201 `{ id }`.
+ *
+ * This is the one count route whose `Idempotency-Key` the backend consumes and
+ * replays (`CreateAdjustmentFromCountCommandHandler`), so reusing the key
+ * across a retry of the same action is genuine duplicate protection here.
  */
 export function useCreateAdjustmentMutation(countId: string) {
   const invalidate = useCountInvalidation()

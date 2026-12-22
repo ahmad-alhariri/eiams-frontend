@@ -6,12 +6,18 @@ import {
   DOCUMENT_ACTION_TYPES,
   type DocumentActionType,
 } from '@/shared/documents/types/document-action.types'
+import type { DocumentType } from '@/shared/documents/types/document-wire.types'
 
 /**
  * Canonical action → permission enforcement mapping (D-RBAC-01). Mirrors the
  * .NET backend vocabulary: each lifecycle action the server can authorize is
  * additionally gated by exactly one effective session permission code.
  * Attachment mutations share the update capability with document editing.
+ *
+ * The single opt-in exception is FQ12's Transfer Post: a Transfer document is
+ * also postable under `document.transfer.post` (see
+ * {@link TRANSFER_POST_PERMISSION_CODE}); every other action/type pair keeps
+ * exactly this mapping.
  */
 export const ACTION_PERMISSION_CODES: Readonly<Record<DocumentActionType, PermissionCode>> = {
   Edit: 'document.update',
@@ -30,6 +36,13 @@ export function getActionPermissionCode(action: DocumentActionType): PermissionC
   return ACTION_PERMISSION_CODES[action]
 }
 
+/**
+ * FQ12 opt-in Site approval code for transfers. It is checked IN ADDITION to
+ * the generic mapping above, only for `Post` on a Transfer document; it never
+ * replaces `document.post` and never applies to reversals.
+ */
+export const TRANSFER_POST_PERMISSION_CODE: PermissionCode = 'document.transfer.post'
+
 export interface DocumentLifecyclePermissions {
   /** Coarse gate for the whole lifecycle bar / detail page. */
   canView: boolean
@@ -45,15 +58,32 @@ export interface DocumentLifecyclePermissions {
  * confirmation) remains the primary decision source; this layer only mirrors
  * the session scope's effective permissions so unauthorized actions are never
  * rendered — the same visibility contract the server enforces with `Hidden`.
+ *
+ * `documentType` is the loaded document's server type (omit it while the
+ * detail read is pending, or when no document is involved). It exists for the
+ * FQ12 Transfer opt-in: a normal Transfer may be posted with
+ * `document.transfer.post` as well as `document.post`, mirroring the backend
+ * policy. Every other type keeps the exact `document.post` gate.
  */
-export function useDocumentLifecyclePermissions(): DocumentLifecyclePermissions {
+export function useDocumentLifecyclePermissions(
+  documentType?: DocumentType | null,
+): DocumentLifecyclePermissions {
   const { has } = usePermission()
 
   const canView = has('document.view')
+  const isTransfer = documentType === 'Transfer'
 
   const isActionPermitted = useCallback(
-    (action: DocumentActionType): boolean => canView && has(ACTION_PERMISSION_CODES[action]),
-    [canView, has],
+    (action: DocumentActionType): boolean => {
+      if (!canView) {
+        return false
+      }
+      if (action === 'Post' && isTransfer && has(TRANSFER_POST_PERMISSION_CODE)) {
+        return true
+      }
+      return has(ACTION_PERMISSION_CODES[action])
+    },
+    [canView, has, isTransfer],
   )
 
   const permittedActions = useMemo<ReadonlySet<DocumentActionType>>(() => {

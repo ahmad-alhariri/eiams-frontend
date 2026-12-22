@@ -276,7 +276,9 @@ describe('Session user menu wiring (e24-t10)', () => {
       await appRouter.navigate(ROUTE_PATHS.settings)
     })
     expect(appRouter.state.location.pathname).toBe(ROUTE_PATHS.settings)
-    expect(await screen.findByRole('heading', { name: 'الإعدادات' })).toBeInTheDocument()
+    expect(
+      await screen.findByRole('heading', { name: 'لا توجد تفضيلات شخصية قابلة للتعديل' }),
+    ).toBeInTheDocument()
   })
 })
 

@@ -15,6 +15,9 @@ export function resolveRouteTrail(pathname: string): RouteKey[] | null {
   if (!entry) {
     return null
   }
+  if (ROUTE_METADATA[entry].devOnly && import.meta.env.PROD) {
+    return null
+  }
   const trail: RouteKey[] = []
   let current: RouteKey | undefined = entry
   while (current) {

@@ -14,18 +14,15 @@ import type { WarehouseInitializationStatus } from '@/modules/warehouse/types/wa
  * honest thing to do here is refuse early and say why, not to infer eligibility
  * the browser cannot know.
  *
- * `Reversed` deliberately does NOT block. The read endpoint reports it with the
- * source document and as-of date preserved for audit, and its own contract note
- * says re-initialization is "not permitted by the default policy" without the
- * wire saying so. Blocking on it would be the browser inventing a rule; letting
- * the server answer is the honest path.
+ * `Reversed` also blocks: the backend submission validator rejects an Opening
+ * draft for every state other than NotInitialized, including Reversed.
  */
 
 /** True when the warehouse's reported state refuses a new Initial Opening document. */
 export function blocksNewOpeningDocument(
   status: WarehouseInitializationStatus | undefined | null,
 ): boolean {
-  return status === 'Initialized' || status === 'ZeroStock'
+  return status === 'Initialized' || status === 'ZeroStock' || status === 'Reversed'
 }
 
 /**
@@ -41,6 +38,8 @@ export function openingInitializationBlockMessageAr(
       return 'سبق تهيئة هذا المستودع برصيد افتتاحي، لذلك لا يمكن إنشاء سند افتتاحي جديد. تُسجَّل تصحيحات الرصيد عبر مستند تسوية.'
     case 'ZeroStock':
       return 'سبق تهيئة هذا المستودع على أنه فارغ، لذلك لا يمكن إنشاء سند افتتاحي جديد.'
+    case 'Reversed':
+      return 'يوجد سند افتتاحي معكوس لهذا المستودع، ولا يمكن إنشاء سند افتتاحي جديد.'
     default:
       return null
   }

@@ -1,12 +1,15 @@
 import { QueryClientProvider } from '@tanstack/react-query'
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { HttpResponse, http } from 'msw'
+import { HttpResponse, delay, http } from 'msw'
 import { type PropsWithChildren } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { createQueryClient } from '@/shared/services/query.client'
 import { apiClient } from '@/shared/services/api.client'
-import type { DocumentAttachmentResponse } from '@/shared/documents/types/document-wire.types'
+import type {
+  AttachmentMutationResponse,
+  DocumentAttachmentResponse,
+} from '@/shared/documents/types/document-wire.types'
 import {
   createDocumentAttachment,
   createWarehouseDocument,
@@ -88,6 +91,26 @@ function makeFile(name: string, type = 'application/pdf') {
   return new File([new Uint8Array(4)], name, { type })
 }
 
+/**
+ * The live upload answer (`AttachmentMutationResponse`): the attachment is
+ * NESTED under `attachment` and the document's NEW row version travels as
+ * `documentRowVersion` — the value a serialized queue must guard the next
+ * upload on.
+ */
+function uploadResponse(
+  documentRowVersion: number,
+  attachment: DocumentAttachmentResponse = signedAttachment(),
+): AttachmentMutationResponse {
+  return {
+    attachmentId: attachment.id,
+    attachment,
+    documentRowVersion,
+    malwareScanClean: true,
+    malwareScanPolicy: 'Clean',
+    removed: false,
+  }
+}
+
 function createWrapper() {
   const client = createQueryClient()
   return function QueryWrapper({ children }: PropsWithChildren) {
@@ -114,8 +137,8 @@ describe('useDocumentAttachmentManager', () => {
           const form = await readRequestForm(request)
           expect(form.get('attachmentType')).toBe('SignedOriginal')
           expect(form.get('expectedRowVersion')).toBe('1')
-          store.document = makeDraftDocument([signedAttachment()])
-          return apiJson(signedAttachment(), { status: 201 })
+          store.document = { ...makeDraftDocument([signedAttachment()]), rowVersion: 2 }
+          return apiJson(uploadResponse(2), { status: 201 })
         },
       ),
     )
@@ -134,6 +157,140 @@ describe('useDocumentAttachmentManager', () => {
     expect(result.current.attachments[0]?.id).toBe(SIGNED_ATTACHMENT_ID)
     expect(detailRequests).toBe(before + 1)
     expect(result.current.uploadError).toBeNull()
+  })
+
+  /**
+   * FQ09 F-03: one drop used to fire every file's mutation at once with the
+   * SAME captured rowVersion, so all but one raced into a 409. The queue must
+   * send one file at a time and guard each next file on the version the
+   * previous response returned.
+   */
+  it('serializes two dropped files and guards the second upload on the version the first returned', async () => {
+    const store = { document: makeDraftDocument() }
+    const first = makeFile('first.pdf')
+    const second = makeFile('second.pdf')
+    const receivedVersions: string[] = []
+    let inFlight = 0
+    let maxInFlight = 0
+    let releaseFirst: (() => void) | undefined
+    const firstHeld = new Promise<void>((resolve) => {
+      releaseFirst = resolve
+    })
+
+    server.use(
+      http.get(`${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}`, () =>
+        okJson(wireDocumentDetails(store.document)),
+      ),
+      http.post(
+        `${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}/attachments`,
+        async ({ request }) => {
+          const form = await readRequestForm(request)
+          const version = String(form.get('expectedRowVersion'))
+          receivedVersions.push(version)
+          inFlight += 1
+          maxInFlight = Math.max(maxInFlight, inFlight)
+          if (receivedVersions.length === 1) await firstHeld
+          await delay(5)
+          inFlight -= 1
+          if (Number(version) !== store.document.rowVersion) {
+            return errJson(409, {
+              code: 'WAREHOUSE_DOCUMENTS_ROW_VERSION_MISMATCH',
+              message: 'The document row version did not match.',
+            })
+          }
+          const nextVersion = store.document.rowVersion + 1
+          store.document = { ...store.document, rowVersion: nextVersion }
+          return apiJson(uploadResponse(nextVersion), { status: 201 })
+        },
+      ),
+    )
+
+    const { result } = renderHook(() => useDocumentAttachmentManager(DOCUMENT_ID), {
+      wrapper: createWrapper(),
+    })
+    await waitFor(() => expect(result.current.readOnly).toBe(false))
+
+    act(() => result.current.onUpload([first, second], 'Supporting'))
+    try {
+      // Progress: only the file on the wire is marked uploading; the queued one
+      // waits its turn.
+      await waitFor(
+        () =>
+          expect(
+            result.current.pendingUploads.find((pending) => pending.file === first)?.uploading,
+          ).toBe(true),
+        { timeout: 1000 },
+      )
+      expect(
+        result.current.pendingUploads.find((pending) => pending.file === second)?.uploading,
+      ).toBeFalsy()
+      expect(result.current.isUploading).toBe(true)
+    } finally {
+      releaseFirst?.()
+    }
+
+    await waitFor(() => expect(result.current.pendingUploads).toHaveLength(0))
+    expect(receivedVersions).toEqual(['1', '2'])
+    expect(maxInFlight).toBe(1)
+    expect(result.current.uploadError).toBeNull()
+  })
+
+  /**
+   * FQ09 F-03: a 409 on one file must not drop the rest of the queue. The
+   * conflict refetches the authoritative version, and the next file is guarded
+   * on that version instead of the stale one that just conflicted. The failed
+   * file keeps its own Arabic error.
+   */
+  it('continues the queue after a 409 and guards the next upload on the refetched version', async () => {
+    const store = { document: makeDraftDocument() }
+    const first = makeFile('first.pdf')
+    const conflicted = makeFile('conflicted.pdf')
+    const last = makeFile('last.pdf')
+    const receivedVersions: string[] = []
+    const CONFLICT_AR = 'تغيرت البيانات من قبل مستخدم آخر. حدّث الصفحة ثم أعد المحاولة.'
+
+    server.use(
+      http.get(`${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}`, () =>
+        okJson(wireDocumentDetails(store.document)),
+      ),
+      http.post(
+        `${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}/attachments`,
+        async ({ request }) => {
+          const form = await readRequestForm(request)
+          const version = String(form.get('expectedRowVersion'))
+          receivedVersions.push(version)
+          // The second queued file is the one the server refuses: another user
+          // moved the document on while it was waiting behind the first.
+          if (receivedVersions.length === 2) {
+            store.document = { ...store.document, rowVersion: 7 }
+            return errJson(409, {
+              code: 'WAREHOUSE_DOCUMENTS_ROW_VERSION_MISMATCH',
+              message: 'The document row version did not match.',
+            })
+          }
+          const nextVersion = store.document.rowVersion + 1
+          store.document = { ...store.document, rowVersion: nextVersion }
+          return apiJson(uploadResponse(nextVersion), { status: 201 })
+        },
+      ),
+    )
+
+    const { result } = renderHook(() => useDocumentAttachmentManager(DOCUMENT_ID), {
+      wrapper: createWrapper(),
+    })
+    await waitFor(() => expect(result.current.readOnly).toBe(false))
+
+    act(() => result.current.onUpload([first, conflicted, last], 'Supporting'))
+
+    await waitFor(() => expect(receivedVersions).toHaveLength(3))
+    expect(receivedVersions).toEqual(['1', '2', '7'])
+    await waitFor(() => expect(result.current.pendingUploads).toHaveLength(1))
+    expect(result.current.pendingUploads[0]).toMatchObject({
+      file: conflicted,
+      failed: true,
+      error: CONFLICT_AR,
+    })
+    expect(result.current.uploadError).toBe(CONFLICT_AR)
   })
 
   it('keeps the pending entry failed and surfaces the Arabic upload error', async () => {
@@ -179,8 +336,8 @@ describe('useDocumentAttachmentManager', () => {
             message: 'The file could not be stored.',
           })
         }
-        store.document = makeDraftDocument([signedAttachment()])
-        return apiJson(signedAttachment(), { status: 201 })
+        store.document = { ...makeDraftDocument([signedAttachment()]), rowVersion: 2 }
+        return apiJson(uploadResponse(2), { status: 201 })
       }),
     )
 
@@ -245,7 +402,7 @@ describe('useDocumentAttachmentManager', () => {
       ),
       http.post(`${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}/attachments`, () => {
         posts += 1
-        return apiJson(signedAttachment(), { status: 201 })
+        return apiJson(uploadResponse(2), { status: 201 })
       }),
       http.delete(
         `${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}/attachments/:attachmentId`,
@@ -390,7 +547,7 @@ describe('useDocumentAttachmentManager', () => {
       }),
       http.post(`${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}/attachments`, () => {
         posts += 1
-        return apiJson(signedAttachment(), { status: 201 })
+        return apiJson(uploadResponse(2), { status: 201 })
       }),
       http.delete(
         `${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}/attachments/:attachmentId`,

@@ -17,7 +17,9 @@ import type {
   PostDocumentResponse,
   ReasonedDocumentActionRequest,
   ResourceIdResponse,
+  TransferDestinationResponse,
   UpdatePaperReferenceRequest,
+  UpsertTransferInfoRequest,
   Uuid,
   VersionedDocumentActionRequest,
   WarehouseDocumentDetails,
@@ -34,7 +36,10 @@ const DOCUMENT_RETURN_TO_DRAFT_PATH = '/warehouse-documents/{documentId}/return-
 const DOCUMENT_REVERSALS_PATH = '/warehouse-documents/{documentId}/reversals'
 const DOCUMENT_HISTORY_PATH = '/warehouse-documents/{documentId}/history'
 const DOCUMENT_POLICY_PATH = '/warehouse-documents/{documentId}/policy'
+const DOCUMENT_TRANSFER_DESTINATIONS_PATH =
+  '/warehouse-documents/{documentId}/transfer-destinations'
 const DOCUMENT_PAPER_REFERENCE_PATH = '/warehouse-documents/{documentId}/paper-reference'
+const DOCUMENT_TRANSFER_INFO_PATH = '/warehouse-documents/{documentId}/transfer-info'
 const DOCUMENTS_COMPLETE_DRAFT_PATH = '/warehouse-documents/complete-draft'
 
 function pathWithDocumentId(path: string, documentId: Uuid): string {
@@ -95,8 +100,24 @@ export interface DocumentService {
     documentId: Uuid,
     request: Readonly<UpdatePaperReferenceRequest>,
   ) => Promise<void>
+  /**
+   * Creates or updates the TransferInfo petal of a Draft through
+   * `PUT /warehouse-documents/{documentId}/transfer-info`. The body is exactly
+   * `{ destinationWarehouseId, transferReason, expectedRowVersion }`; the
+   * route answers `EmptyResponse`, so callers re-read the detail.
+   */
+  upsertTransferInfo: (
+    documentId: Uuid,
+    request: Readonly<UpsertTransferInfoRequest>,
+  ) => Promise<void>
   getDocumentHistory: (documentId: Uuid) => Promise<DocumentLifecycleHistory>
   getDocumentPolicy: (documentId: Uuid) => Promise<DocumentPolicy>
+  /**
+   * Active same-site sibling destinations of a Transfer document's source
+   * warehouse (the source itself is excluded by the server). Authorization is
+   * source-scoped, so this is the only list the destination picker may offer.
+   */
+  getTransferDestinations: (documentId: Uuid) => Promise<readonly TransferDestinationResponse[]>
   submitDocument: (
     documentId: Uuid,
     rowVersion: number,
@@ -126,11 +147,17 @@ export interface DocumentService {
     idempotentRequest: IdempotentRequest,
   ) => Promise<void>
   /**
-   * Creates the compensating document. The route takes no body and answers
-   * `201 { id }` for the NEW document; the caller must re-read the original to
-   * observe it becoming Reversed.
+   * Creates the compensating document. The request carries the version the
+   * user was shown and the confirmed reason, and the route answers `201 { id }`
+   * for the NEW document; the caller must re-read the original to observe it
+   * becoming Reversed.
    */
-  reverseDocument: (documentId: Uuid, idempotentRequest: IdempotentRequest) => Promise<Uuid>
+  reverseDocument: (
+    documentId: Uuid,
+    rowVersion: number,
+    reason: string,
+    idempotentRequest: IdempotentRequest,
+  ) => Promise<Uuid>
 }
 
 /**
@@ -196,6 +223,13 @@ export function createDocumentService(transport: ApiTransport): DocumentService 
         body: request,
       })
     },
+    async upsertTransferInfo(documentId, request) {
+      await transport.requestEmpty({
+        path: pathWithDocumentId(DOCUMENT_TRANSFER_INFO_PATH, documentId),
+        method: 'PUT',
+        body: request,
+      })
+    },
     async getDocumentHistory(documentId) {
       return transport.request<DocumentLifecycleHistory>({
         path: pathWithDocumentId(DOCUMENT_HISTORY_PATH, documentId),
@@ -205,6 +239,12 @@ export function createDocumentService(transport: ApiTransport): DocumentService 
     async getDocumentPolicy(documentId) {
       return transport.request<DocumentPolicy>({
         path: pathWithDocumentId(DOCUMENT_POLICY_PATH, documentId),
+        method: 'GET',
+      })
+    },
+    async getTransferDestinations(documentId) {
+      return transport.request<TransferDestinationResponse[]>({
+        path: pathWithDocumentId(DOCUMENT_TRANSFER_DESTINATIONS_PATH, documentId),
         method: 'GET',
       })
     },
@@ -244,10 +284,11 @@ export function createDocumentService(transport: ApiTransport): DocumentService 
         idempotentRequest,
       )
     },
-    async reverseDocument(documentId, idempotentRequest) {
-      const reversal = await transport.request<ResourceIdResponse>({
+    async reverseDocument(documentId, rowVersion, reason, idempotentRequest) {
+      const reversal = await transport.request<ResourceIdResponse, ReasonedDocumentActionRequest>({
         path: pathWithDocumentId(DOCUMENT_REVERSALS_PATH, documentId),
         method: 'POST',
+        body: reasoned(rowVersion, reason),
         headers: { [IDEMPOTENCY_KEY_HEADER]: idempotentRequest.idempotencyKey },
       })
       return reversal.id

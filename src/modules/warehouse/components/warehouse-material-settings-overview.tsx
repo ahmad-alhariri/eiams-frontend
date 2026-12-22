@@ -62,6 +62,11 @@ export function WarehouseMaterialSettingsOverview({
     setIsEditorOpen(true)
   }, [])
   const closeEditor = useCallback((open: boolean) => {
+    // The editor owns the save flow and reports the outcome here: `false` is
+    // sent only after a successful save (or an explicit cancel/dismiss), so the
+    // dialog's open state must follow it. Clearing only the edited setting left
+    // `isEditorOpen` true and the dialog visible after every successful save.
+    setIsEditorOpen(open)
     if (!open) setEditorSetting(null)
   }, [])
 
@@ -125,7 +130,7 @@ export function WarehouseMaterialSettingsOverview({
     <div className="min-w-0">
       <ContentCard
         title="إعدادات المواد"
-        description="حدود الحد الأدنى والأعلى لكل مادة في هذا المستودع. تُدار الإضافتات والتعديلات في نافذة منفصلة."
+        description="الحد الأدنى والحد الأعلى لمخزون كل مادة في هذا المستودع. تُدار الإضافات والتعديلات في نافذة منفصلة."
       >
         <DataTableServer
           columns={columns}

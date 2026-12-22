@@ -6,6 +6,7 @@ import {
   attachmentService,
   type AttachmentType,
 } from '@/shared/documents/document-attachment-service'
+import { documentService } from '@/shared/documents/document-transport'
 import type {
   DocumentAttachmentResponse,
   WarehouseDocumentDetails,
@@ -31,6 +32,12 @@ const EMPTY_ATTACHMENTS: readonly DocumentAttachmentResponse[] = []
 function attachmentErrorMessageAr(error: unknown): string {
   const apiError = normalizeApiError(error)
   return apiError.detailAr ?? apiError.titleAr
+}
+
+/** One file waiting for (or holding) the single upload slot. */
+interface QueuedUpload {
+  file: File
+  attachmentType: AttachmentType
 }
 
 /**
@@ -79,6 +86,15 @@ function isUploadable(document: WarehouseDocumentDetails | undefined): boolean {
  * entry is reused instead of duplicated. Mutations are gated on a loaded
  * Draft document; a `null` documentId renders a zero-network manager.
  *
+ * Uploads are SERIALIZED through one queue (FQ09 F-03). A drop used to fire
+ * one mutation per file with the SAME captured `rowVersion`, so concurrent
+ * uploads raced and all but one answered 409. Now one file is on the wire at a
+ * time, and the next file is guarded on the `documentRowVersion` the previous
+ * upload response returned. A failed file is marked failed (with its own
+ * Arabic error) and the rest of the queue still runs; on a 409 the
+ * authoritative detail is re-read before the next file so the queue recovers
+ * from the stale version instead of 409-ing every remaining file.
+ *
  * Failure feedback (e24-t10 / B2): both mutations report the server's
  * `detailAr` when the problem carries one, falling back to its `titleAr`. On a
  * 409 — and only a 409, per
@@ -94,13 +110,48 @@ export function useDocumentAttachmentManager(documentId: string | null): Documen
   const document = detailQuery.data
 
   const [pendingUploads, setPendingUploads] = useState<PendingAttachmentUpload[]>([])
-  const [uploadError, setUploadError] = useState<string | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
 
-  const pendingRef = useRef(pendingUploads)
+  /**
+   * The most recent failed upload's Arabic message. Derived from the pending
+   * rows rather than kept as separate state, so it cannot go stale: it clears
+   * exactly when the failed row is retried successfully or cancelled, and a
+   * later successful file never erases an earlier file's failure.
+   */
+  let uploadError: string | null = null
+  for (let index = pendingUploads.length - 1; index >= 0; index -= 1) {
+    const entry = pendingUploads[index]!
+    if (entry.failed === true) {
+      uploadError = entry.error ?? null
+      break
+    }
+  }
+
+  /** Files not yet on the wire, in drop order. */
+  const queueRef = useRef<QueuedUpload[]>([])
+  /** The file currently on the wire, if any. */
+  const activeFileRef = useRef<File | null>(null)
+  /** Synchronous re-entrancy guard: a second drop joins the running drain. */
+  const drainingRef = useRef(false)
+  /**
+   * The authoritative version the next upload is guarded on. Seeded from the
+   * detail read, advanced by every upload response, and re-read after a 409.
+   * Monotonic within one document: a detail refetch that resolves late with an
+   * older body must never move the guard backwards.
+   */
+  const rowVersionRef = useRef(0)
+  const rowVersionDocumentIdRef = useRef<string | null>(null)
+
   useEffect(() => {
-    pendingRef.current = pendingUploads
-  }, [pendingUploads])
+    if (rowVersionDocumentIdRef.current !== documentId) {
+      rowVersionDocumentIdRef.current = documentId
+      rowVersionRef.current = document?.rowVersion ?? 0
+      return
+    }
+    if (document !== undefined) {
+      rowVersionRef.current = Math.max(rowVersionRef.current, document.rowVersion)
+    }
+  }, [documentId, document])
 
   /**
    * D-LIFE-01 rule 6: a 409 means the cached document is stale, so the
@@ -121,26 +172,67 @@ export function useDocumentAttachmentManager(documentId: string | null): Documen
     [documentId, invalidateDetail],
   )
 
-  const uploadMutation = useMutation({
-    mutationFn: ({ file, attachmentType }: { file: File; attachmentType: AttachmentType }) =>
-      attachmentService.uploadAttachment(documentId ?? '', {
-        file,
-        attachmentType,
-        expectedRowVersion: document?.rowVersion ?? 0,
-      }),
-    onSuccess: (_attachment, { file }) => {
-      setUploadError(null)
-      setPendingUploads((previous) => previous.filter((pending) => pending.file !== file))
-      if (documentId !== null) {
-        void invalidateDetail(documentId)
+  /**
+   * The queue drain. One mutation owns the whole drain, so `isUploading`
+   * stays true from the first file to the last while the files themselves go
+   * out strictly one at a time.
+   */
+  const uploadQueueMutation = useMutation({
+    mutationFn: async () => {
+      try {
+        while (queueRef.current.length > 0) {
+          const next = queueRef.current[0]!
+          queueRef.current = queueRef.current.slice(1)
+          activeFileRef.current = next.file
+          setPendingUploads((previous) =>
+            previous.map((pending) =>
+              pending.file === next.file ? { ...pending, uploading: true } : pending,
+            ),
+          )
+          try {
+            const response = await attachmentService.uploadAttachment(documentId ?? '', {
+              attachmentType: next.attachmentType,
+              file: next.file,
+              expectedRowVersion: rowVersionRef.current,
+            })
+            rowVersionRef.current = response.documentRowVersion
+            setPendingUploads((previous) =>
+              previous.filter((pending) => pending.file !== next.file),
+            )
+            if (documentId !== null) {
+              void invalidateDetail(documentId)
+            }
+          } catch (error) {
+            const message = attachmentErrorMessageAr(error)
+            setPendingUploads((previous) =>
+              previous.map((pending) =>
+                pending.file === next.file
+                  ? { ...pending, failed: true, uploading: false, error: message }
+                  : pending,
+              ),
+            )
+            recoverFromConflict(error)
+            if (isConflictError(error) && documentId !== null) {
+              // The queue must not keep replaying the version that just
+              // conflicted. Re-read the document the way
+              // `useRetryPaperReferenceMutation` does: the NEXT file is guarded
+              // on the version the server holds now, not on the stale one.
+              try {
+                const latest = await documentService.getDocument(documentId)
+                rowVersionRef.current = Math.max(rowVersionRef.current, latest.rowVersion)
+              } catch {
+                // Recovery read failed: leave the known version in place. The
+                // next file reports its own conflict rather than reusing a
+                // version this client silently invented.
+              }
+            }
+          } finally {
+            activeFileRef.current = null
+          }
+        }
+      } finally {
+        drainingRef.current = false
       }
-    },
-    onError: (error, { file }) => {
-      setUploadError(attachmentErrorMessageAr(error))
-      setPendingUploads((previous) =>
-        previous.map((pending) => (pending.file === file ? { ...pending, failed: true } : pending)),
-      )
-      recoverFromConflict(error)
     },
   })
 
@@ -167,18 +259,37 @@ export function useDocumentAttachmentManager(documentId: string | null): Documen
     (files: File[], attachmentType: AttachmentType) => {
       if (documentId === null || !isUploadable(document)) return
 
-      setPendingUploads((previous) => {
-        const alreadyPending = new Set(previous.map((pending) => pending.file))
-        const fresh = files.filter((file) => !alreadyPending.has(file))
-        return fresh.length === 0
-          ? previous
-          : [...previous, ...fresh.map((file) => ({ file, attachmentType }))]
-      })
+      // One pending row per file identity. A retry of a failed row re-queues it
+      // and clears its failed/error markers; a file already queued or on the
+      // wire is never enqueued twice.
+      const enqueued: File[] = []
       for (const file of files) {
-        uploadMutation.mutate({ file, attachmentType })
+        if (activeFileRef.current === file) continue
+        if (queueRef.current.some((item) => item.file === file)) continue
+        queueRef.current.push({ file, attachmentType })
+        enqueued.push(file)
+      }
+      if (enqueued.length === 0) return
+
+      setPendingUploads((previous) => {
+        const next = [...previous]
+        for (const file of enqueued) {
+          const index = next.findIndex((pending) => pending.file === file)
+          if (index === -1) {
+            next.push({ file, attachmentType })
+          } else {
+            next[index] = { file, attachmentType }
+          }
+        }
+        return next
+      })
+
+      if (!drainingRef.current) {
+        drainingRef.current = true
+        uploadQueueMutation.mutate()
       }
     },
-    [documentId, document, uploadMutation],
+    [documentId, document, uploadQueueMutation],
   )
 
   const onRemove = useCallback(
@@ -191,10 +302,10 @@ export function useDocumentAttachmentManager(documentId: string | null): Documen
   )
 
   const onCancelPending = useCallback((file: File) => {
-    const entry = pendingRef.current.find((pending) => pending.file === file)
-    if (entry?.failed === true) {
-      setUploadError(null)
-    }
+    // A queued file is cancelled for real: it is dropped before it reaches the
+    // wire. A file already on the wire cannot be aborted here; its row is
+    // removed and the response is discarded when it lands.
+    queueRef.current = queueRef.current.filter((item) => item.file !== file)
     setPendingUploads((previous) => previous.filter((pending) => pending.file !== file))
   }, [])
 
@@ -204,7 +315,7 @@ export function useDocumentAttachmentManager(documentId: string | null): Documen
     onUpload,
     onRemove,
     onCancelPending,
-    isUploading: uploadMutation.isPending,
+    isUploading: uploadQueueMutation.isPending,
     uploadError,
     readOnly: document?.documentStatus !== 'Draft',
     disabled: document === undefined || detailQuery.isFetching,

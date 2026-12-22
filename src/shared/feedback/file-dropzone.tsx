@@ -20,6 +20,27 @@ export const DROPZONE_ACCEPT: Record<string, string[]> = {
 export const DROPZONE_MAX_SIZE_BYTES = 5 * 1024 * 1024
 
 /**
+ * Short labels for known MIME types, mirroring `attachmentContentTypesLabelAr`
+ * in `document-policy-gates.ts` (TIFF included; unknown types fall back to the
+ * raw MIME). Mirrored rather than imported so this generic feedback component
+ * does not depend on the documents layer above it, and so the list joins with
+ * the Arabic `و` this copy uses instead of that helper's ` / ` separator.
+ * Display only — derived from the accept keys (a TIFF entry arrives with an
+ * empty extension list), never changes which uploads are accepted.
+ */
+const ACCEPT_LABELS_AR: Readonly<Record<string, string>> = {
+  'image/jpeg': 'JPG',
+  'image/png': 'PNG',
+  'image/tiff': 'TIFF',
+  'application/pdf': 'PDF',
+}
+
+function acceptLabelsAr(accept: Record<string, string[]>): string {
+  const labels = Object.keys(accept).map((mime) => ACCEPT_LABELS_AR[mime] ?? mime)
+  return [...new Set(labels)].join(' و ')
+}
+
+/**
  * Preview object URLs keyed by File identity. Kept outside component state so
  * the renderer can resolve thumbnails without effects or refs; entries are
  * revoked when a file leaves a dropzone or the dropzone unmounts.
@@ -53,10 +74,12 @@ export type FileDropzoneProps = {
   className?: string
 }
 
-function rejectionMessage(code: string, maxSizeBytes: number) {
+function rejectionMessage(code: string, maxSizeBytes: number, supportedTypesLabel: string) {
   switch (code) {
     case 'file-invalid-type':
-      return 'نوع الملف غير مدعوم — يُقبل JPG و PNG و PDF فقط'
+      return supportedTypesLabel === ''
+        ? 'نوع الملف غير مدعوم'
+        : `نوع الملف غير مدعوم — يُقبل ${supportedTypesLabel} فقط`
     case 'file-too-large':
       return `حجم الملف يتجاوز الحد المسموح (${formatFileSize(maxSizeBytes)})`
     case 'too-many-files':
@@ -78,6 +101,8 @@ function FileDropzone({
 }: FileDropzoneProps) {
   const [error, setError] = useState<string | null>(null)
 
+  const supportedTypesLabel = acceptLabelsAr(accept)
+
   const { getInputProps, getRootProps, isDragActive } = useDropzone({
     accept,
     disabled,
@@ -89,7 +114,11 @@ function FileDropzone({
       onFilesChange?.(next)
       setError(
         fileRejections.length > 0
-          ? rejectionMessage(fileRejections[0]?.errors[0]?.code ?? '', maxSizeBytes)
+          ? rejectionMessage(
+              fileRejections[0]?.errors[0]?.code ?? '',
+              maxSizeBytes,
+              supportedTypesLabel,
+            )
           : null,
       )
     },
@@ -135,7 +164,9 @@ function FileDropzone({
         <IconUpload className="size-12 text-golden-wheat" aria-hidden />
         <p className="mt-2 text-base text-foreground">اسحب وأفلت الملف هنا أو انقر للاختيار</p>
         <p className="mt-1 text-xs text-muted-foreground">
-          يدعم JPG و PNG و PDF — حتى {formatFileSize(maxSizeBytes)}
+          {supportedTypesLabel === ''
+            ? `حتى ${formatFileSize(maxSizeBytes)}`
+            : `يدعم ${supportedTypesLabel} — حتى ${formatFileSize(maxSizeBytes)}`}
         </p>
       </div>
 

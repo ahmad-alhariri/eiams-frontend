@@ -154,8 +154,9 @@ describe('cross-module scenario data', () => {
     // The live movement row names the document it moved, but carries no line
     // id — so the linkage that can still be checked is the document itself.
     expect(
-      scenario.ledgers.assetMovements.every((movement) =>
-        documentsById(scenario).has(movement.documentId),
+      scenario.ledgers.assetMovements.every(
+        (movement) =>
+          movement.documentId !== null && documentsById(scenario).has(movement.documentId),
       ),
     ).toBe(true)
   })

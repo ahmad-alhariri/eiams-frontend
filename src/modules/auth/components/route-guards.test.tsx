@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { MemoryRouter, Route, Routes } from 'react-router'
 
@@ -9,6 +9,7 @@ import {
   RouteAccessGuard,
 } from '@/modules/auth/components/route-guards'
 import { authSessionQueryKey } from '@/modules/auth/services/session-lifecycle'
+import { getSafeReturnPath } from '@/modules/auth/components/return-path'
 import { useAuthSessionStore } from '@/modules/auth/store/auth-session.store'
 import type { AuthSessionStatus } from '@/modules/auth/store/auth-session.store'
 import type { SessionResponse } from '@/modules/auth/types/session.types'
@@ -40,10 +41,12 @@ function sessionWithoutScope(): SessionResponse {
 
 function renderRoutes({
   initialPath = '/protected',
+  initialState,
   session,
   status,
 }: {
   initialPath?: string
+  initialState?: unknown
   session?: SessionResponse
   status: AuthSessionStatus
 }) {
@@ -57,7 +60,7 @@ function renderRoutes({
 
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={[initialPath]}>
+      <MemoryRouter initialEntries={[{ pathname: initialPath, state: initialState }]}>
         <Routes>
           <Route
             path="/login"
@@ -72,6 +75,14 @@ function renderRoutes({
             element={
               <RequireActiveScope>
                 <p>محتوى محمي</p>
+              </RequireActiveScope>
+            }
+          />
+          <Route
+            path="/inventory/balances"
+            element={
+              <RequireActiveScope>
+                <p>صفحة الأرصدة</p>
               </RequireActiveScope>
             }
           />
@@ -111,6 +122,66 @@ describe('authentication route guards', () => {
     expect(screen.queryByText('محتوى محمي')).not.toBeInTheDocument()
   })
 
+  it('returns an unauthenticated deep link to its protected route after login', async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    useAuthSessionStore.setState({ status: 'unauthenticated' })
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/inventory/balances?warehouse=central#latest']}>
+          <Routes>
+            <Route
+              path="/login"
+              element={
+                <AnonymousRoute>
+                  <p>صفحة الدخول</p>
+                </AnonymousRoute>
+              }
+            />
+            <Route
+              path="/inventory/balances"
+              element={
+                <RequireActiveScope>
+                  <p>صفحة الأرصدة</p>
+                </RequireActiveScope>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(screen.getByText('صفحة الدخول')).toBeInTheDocument()
+    expect(getSafeReturnPath('/inventory/balances?warehouse=central#latest')).toBe(
+      '/inventory/balances?warehouse=central#latest',
+    )
+
+    act(() => {
+      queryClient.setQueryData(authSessionQueryKey, activeScopeSession)
+      useAuthSessionStore.setState({ status: 'authenticated' })
+    })
+
+    await waitFor(() => expect(screen.getByText('صفحة الأرصدة')).toBeInTheDocument())
+    view.unmount()
+  })
+
+  it.each([
+    'https://evil.example/path',
+    '//evil.example/path',
+    '/login',
+    '/not-a-registered-route',
+    '/\\evil.example/path',
+  ])('rejects unsafe or unregistered return path %s', (path) => {
+    expect(getSafeReturnPath(path)).toBe('/')
+  })
+
+  it('sends a direct authenticated login to the dashboard', () => {
+    renderRoutes({ initialPath: '/login', status: 'authenticated', session: activeScopeSession })
+
+    expect(screen.getByText('لوحة المعلومات')).toBeInTheDocument()
+  })
+
   it('denies an authenticated session that carries no active scope', () => {
     renderRoutes({ status: 'authenticated', session: sessionWithoutScope() })
 
@@ -144,5 +215,23 @@ describe('authentication route guards', () => {
 
     expect(screen.getByRole('main', { name: 'التحقق من الجلسة' })).toBeInTheDocument()
     expect(screen.queryByText('صفحة الدخول')).not.toBeInTheDocument()
+  })
+
+  it('shows no-access instead of login for a no-assignment refresh and lets the user retry login', () => {
+    renderRoutes({ initialPath: '/protected', status: 'unauthenticated' })
+    act(() => {
+      useAuthSessionStore.getState().markNoAssignment()
+    })
+
+    expect(screen.getByRole('heading', { name: 'لا يتوفر نطاق عمل' })).toBeInTheDocument()
+    expect(screen.queryByText('صفحة الدخول')).not.toBeInTheDocument()
+    expect(screen.queryByText('محتوى محمي')).not.toBeInTheDocument()
+
+    act(() => {
+      screen.getByRole('button', { name: 'العودة إلى تسجيل الدخول' }).click()
+    })
+
+    expect(screen.getByText('صفحة الدخول')).toBeInTheDocument()
+    expect(useAuthSessionStore.getState().noAssignment).toBe(false)
   })
 })

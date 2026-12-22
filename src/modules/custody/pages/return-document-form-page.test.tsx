@@ -556,6 +556,84 @@ describe('ReturnDocumentFormPage (FIX-R1..FIX-R5)', () => {
     expect(offered.some((name) => name.includes(CONSUMABLE_MATERIAL.nameAr))).toBe(true)
   })
 
+  it(
+    'returns all 250 eligible subjects across 3 pages (nothing past page 1 is hidden)',
+    { timeout: 20000 },
+    async () => {
+      useDocumentHandlers()
+      const allRows = Array.from({ length: 250 }, (_, index) =>
+        eligibleAsset(index + 1, fixtureUuid(1000 + index)),
+      )
+      const requestedPages: number[] = []
+      server.use(
+        http.get(`${API_BASE_URL}/returns/eligible-items`, ({ request }) => {
+          const url = new URL(request.url)
+          const page = Number(url.searchParams.get('page') ?? '1')
+          const pageSize = Number(url.searchParams.get('pageSize') ?? '100')
+          requestedPages.push(page)
+          const start = (page - 1) * pageSize
+          return okPageJson(allRows.slice(start, start + pageSize), {
+            page,
+            pageSize,
+            totalCount: allRows.length,
+            totalPages: Math.ceil(allRows.length / pageSize),
+          })
+        }),
+      )
+      const user = userEvent.setup()
+      renderPage()
+
+      await screen.findByText('سند إرجاع جديد')
+      await fillHeader(user)
+      await pickOriginalIssue(user, 1)
+      await selectMaterial(user, ASSET_MATERIAL.nameAr)
+
+      // Row 250 lives on page 3: it is only offered when every page was read.
+      expect(
+        await screen.findByRole('checkbox', {
+          name: `AST-2026-0250 — ${ASSET_MATERIAL.nameAr}`,
+        }),
+      ).toBeInTheDocument()
+      expect(requestedPages).toEqual([1, 2, 3])
+    },
+  )
+
+  it(
+    'shows the Arabic truncation notice and stops at the page cap',
+    { timeout: 20000 },
+    async () => {
+      useDocumentHandlers()
+      const requestedPages: number[] = []
+      server.use(
+        http.get(`${API_BASE_URL}/returns/eligible-items`, ({ request }) => {
+          const url = new URL(request.url)
+          const page = Number(url.searchParams.get('page') ?? '1')
+          const pageSize = Number(url.searchParams.get('pageSize') ?? '100')
+          requestedPages.push(page)
+          return okPageJson(
+            Array.from({ length: pageSize }, (_, index) =>
+              eligibleAsset(page * 1000 + index, fixtureUuid(page * 1000 + index)),
+            ),
+            { page, pageSize, totalCount: 1200, totalPages: 12 },
+          )
+        }),
+      )
+      const user = userEvent.setup()
+      renderPage()
+
+      await screen.findByText('سند إرجاع جديد')
+      await pickOriginalIssue(user, 1)
+
+      expect(
+        await screen.findByText(
+          `لم تُعرض جميع العناصر القابلة للإرجاع: عُرض أول ${formatNumber(1000)} من أصل ${formatNumber(1200)}، وقد لا تظهر بعض المواد في القوائم.`,
+        ),
+      ).toBeInTheDocument()
+      // Ten pages at the wire maximum: the walk stops instead of chasing 12.
+      expect(requestedPages).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+    },
+  )
+
   it('waits for the custody lookup before saving a Durable line', { timeout: 20000 }, async () => {
     const writes = useDocumentHandlers()
     let releaseEligibleItems: () => void = () => {}

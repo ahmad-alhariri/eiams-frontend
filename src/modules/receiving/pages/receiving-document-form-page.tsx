@@ -34,6 +34,7 @@ import {
   quantityLineSchema,
   toCompleteDraftAssetLines,
   toCompleteDraftLines,
+  type AssetLineValues,
 } from '@/shared/documents/schemas/document-lines.schemas'
 import {
   documentDraftMutationError,
@@ -95,6 +96,31 @@ const CONFIRM_DISCARD_LABEL_AR = 'تأكيد الإلغاء'
 const KEEP_EDITING_LABEL_AR = 'متابعة التحرير'
 
 type ReceivingCapabilityGate = QuantityLineCapabilityGate | AssetLineCapabilityGate
+
+/**
+ * Ordinary Receiving never carries a client asset number: the institutional
+ * number is server-owned and allocated at posting (target contract baseline,
+ * Receiving detail). Only `assetNumber` is dropped here — serial numbers and
+ * every other captured identity stay untouched, and Opening keeps its own
+ * mapping because it may carry an existing institutional number.
+ *
+ * This page is the create-only "new receiving" route, so there is no draft or
+ * historical identity that this could strip; an edit surface must not reuse it
+ * blindly for that reason.
+ */
+// eslint-disable-next-line react-refresh/only-export-components -- the pure mapper is exported for the focused wire-shape suite
+export function toOrdinaryReceivingAssetLines(
+  lines: readonly AssetLineValues[],
+): AssetLineValues[] {
+  return lines.map((line) => ({
+    ...line,
+    assetInputs: line.assetInputs.map((assetInput) => {
+      const withoutAssetNumber = { ...assetInput }
+      delete withoutAssetNumber.assetNumber
+      return withoutAssetNumber
+    }),
+  }))
+}
 
 function retainEquivalentCapabilityGate<T extends ReceivingCapabilityGate>(
   currentGate: T,
@@ -241,7 +267,7 @@ export default function ReceivingDocumentFormPage() {
         header: values.header,
         lines: [
           ...toCompleteDraftLines(values.lines),
-          ...toCompleteDraftAssetLines(values.assetLines),
+          ...toCompleteDraftAssetLines(toOrdinaryReceivingAssetLines(values.assetLines)),
         ],
         petals: { receivingInfo: toReceivingInfo(values.petal.receivingInfo) },
       })
@@ -316,6 +342,9 @@ export default function ReceivingDocumentFormPage() {
               warehouseId={headerWarehouseId || undefined}
               disabled={isSubmitting}
               namePrefix="assetLines"
+              // Ordinary Receiving: the institutional number is server-owned
+              // and allocated at posting, so the form never offers it.
+              allowAssetNumber={false}
               capabilityValidation={useWarehouseCapabilityValidation}
               onCapabilityGateChange={onAssetCapabilityGateChange}
             />

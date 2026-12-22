@@ -1,4 +1,4 @@
-import { IconArrowRight, IconEdit, IconPackage } from '@tabler/icons-react'
+import { IconArrowRight, IconEdit, IconPackage, IconPower } from '@tabler/icons-react'
 import { useCallback, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 
@@ -11,7 +11,10 @@ import { WarehouseMaterialSettingsOverview } from '@/modules/warehouse/component
 import { WarehouseFormDialog } from '@/modules/warehouse/components/warehouse-form-dialog'
 import { WarehouseInitializationBadge } from '@/modules/warehouse/components/warehouse-initialization-badge'
 import { InitializeWarehouseZeroStockDialog } from '@/modules/warehouse/components/initialize-warehouse-zero-stock-dialog'
-import { useUpdateWarehouseMutation } from '@/modules/warehouse/hooks/use-warehouse-mutations'
+import {
+  useUpdateWarehouseMutation,
+  useSetWarehouseStatusMutation,
+} from '@/modules/warehouse/hooks/use-warehouse-mutations'
 import {
   useWarehouseInitializationStateQuery,
   useWarehouseQuery,
@@ -24,6 +27,7 @@ import { ErrorState } from '@/shared/feedback/error-state'
 import { LoadingSpinner } from '@/shared/feedback/loading-spinner'
 import { ReferenceLimitNote } from '@/shared/feedback/reference-limit-note'
 import { StatusBadge } from '@/shared/feedback/status-badge'
+import { useConfirm } from '@/shared/hooks/use-confirm'
 import { useSubmitFeedback } from '@/shared/hooks/use-submit-feedback'
 import { ContentCard } from '@/shared/layout/content-card'
 import { DetailField } from '@/shared/layout/detail-field'
@@ -35,11 +39,23 @@ function WarehouseDetailPage() {
   const { warehouseId } = useParams<{ warehouseId: string }>()
   const navigate = useNavigate()
   const { has } = usePermission()
+  // `GET /sites` is guarded by `organization.view` on the server
+  // (GetSitesController.cs:19, PermissionCodes.Sites.View). The site label is
+  // OPTIONAL enrichment of a warehouse read, so a warehouse-only actor skips
+  // the request instead of receiving a 403 alongside their valid warehouse.
+  const canViewSites = has('organization.view')
   const warehouseQuery = useWarehouseQuery(warehouseId)
   // One-based: org.service clamps a page below 1, and 1 is the honest value.
-  const sitesQuery = useSitesQuery({ page: 1, pageSize: MAX_WIRE_PAGE_SIZE })
+  const sitesQuery = useSitesQuery(
+    { page: 1, pageSize: MAX_WIRE_PAGE_SIZE },
+    { enabled: canViewSites },
+  )
   const initializationQuery = useWarehouseInitializationStateQuery(warehouseId)
   const updateMutation = useUpdateWarehouseMutation()
+  // The status route is the only way to flip Active/Inactive on a warehouse;
+  // the update body deliberately carries no `status`.
+  const statusMutation = useSetWarehouseStatusMutation()
+  const { confirm, element: confirmElement } = useConfirm()
   const submitFeedback = useSubmitFeedback()
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false)
   const [isZeroStockDialogOpen, setIsZeroStockDialogOpen] = useState(false)
@@ -54,9 +70,15 @@ function WarehouseDetailPage() {
 
   // The wire carries a flat `siteId` and no site label, so the name comes from
   // the sites list rather than from the warehouse record.
+  // The permission guard also covers a disabled query's cached data: an
+  // earlier authorized read must not leak a stale site label to a user who can
+  // no longer view sites. Unresolved labels keep the existing dash fallback.
   const siteName = useMemo(
-    () => sitesQuery.data?.items.find((site) => site.id === warehouse?.siteId)?.name,
-    [sitesQuery.data, warehouse?.siteId],
+    () =>
+      canViewSites
+        ? sitesQuery.data?.items.find((site) => site.id === warehouse?.siteId)?.name
+        : undefined,
+    [canViewSites, sitesQuery.data, warehouse?.siteId],
   )
 
   const submitForm = useCallback(
@@ -72,6 +94,39 @@ function WarehouseDetailPage() {
     },
     [submitFeedback, updateMutation, warehouse],
   )
+
+  // Confirmation first, then the status command with the rowVersion the read
+  // served. The mutation owns the Arabic toasts and, on a 409, invalidates the
+  // warehouse resource so this page refetches the authoritative status and
+  // version instead of keeping the rejected one.
+  const toggleStatus = useCallback(async () => {
+    if (warehouse === undefined) return
+    const nextStatus = warehouse.status === 'Active' ? 'Inactive' : 'Active'
+    const result = await confirm(
+      nextStatus === 'Inactive'
+        ? {
+            title: 'تأكيد تعطيل المستودع',
+            message:
+              'سيصبح المستودع غير نشط، ولن تُقبل عليه عمليات مخزون جديدة. يمكن تفعيله مجدداً لاحقاً.',
+            variant: 'destructive',
+            confirmLabel: 'تعطيل المستودع',
+            cancelLabel: 'إلغاء',
+          }
+        : {
+            title: 'تأكيد تفعيل المستودع',
+            message:
+              'سيعود المستودع نشطاً وقابلاً لعمليات المخزون. إن كانت لديه عمليات مخزون ممنوحة دون قدرة على الاحتفاظ بالمخزون فقد يطلب الخادم مراجعة القدرات.',
+            confirmLabel: 'تفعيل المستودع',
+            cancelLabel: 'إلغاء',
+          },
+    )
+    if (!result.confirmed) return
+    statusMutation.mutate({
+      warehouseId: warehouse.id,
+      status: nextStatus,
+      expectedRowVersion: warehouse.rowVersion,
+    })
+  }, [confirm, statusMutation, warehouse])
 
   if (warehouseId === undefined || warehouseId === '')
     return (
@@ -124,6 +179,18 @@ function WarehouseDetailPage() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {canManage ? (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void toggleStatus()}
+                loading={statusMutation.isPending}
+                data-testid="warehouse-status-toggle"
+              >
+                <IconPower aria-hidden data-icon="inline-start" />
+                {warehouse.status === 'Active' ? 'تعطيل المستودع' : 'تفعيل المستودع'}
+              </Button>
+            ) : null}
+            {canManage ? (
               <Button type="button" onClick={() => setIsEditDialogOpen(true)}>
                 <IconEdit aria-hidden data-icon="inline-start" />
                 تعديل المستودع
@@ -152,11 +219,13 @@ function WarehouseDetailPage() {
             <StatusBadge entity="record" status={warehouse.status} />
           </DetailField>
         </dl>
-        <ReferenceLimitNote
-          loadedCount={sitesQuery.data?.items.length}
-          totalCount={sitesQuery.data?.totalItems}
-          hint="يُعرض اسم الموقع من أول مئة موقع فقط."
-        />
+        {canViewSites ? (
+          <ReferenceLimitNote
+            loadedCount={sitesQuery.data?.items.length}
+            totalCount={sitesQuery.data?.totalItems}
+            hint="يُعرض اسم الموقع من أول مئة موقع فقط."
+          />
+        ) : null}
       </ContentCard>
       <ContentCard
         title="حالة تهيئة الرصيد الافتتاحي"
@@ -207,6 +276,7 @@ function WarehouseDetailPage() {
         onOpenChange={setIsZeroStockDialogOpen}
         canInitialize={canCreateDocument}
       />
+      {confirmElement}
     </div>
   )
 }

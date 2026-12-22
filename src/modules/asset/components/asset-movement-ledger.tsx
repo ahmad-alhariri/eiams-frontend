@@ -41,12 +41,15 @@ export function AssetMovementLedger({ assetId }: AssetMovementLedgerProps) {
           header: 'نوع الحركة',
           cell: ({ getValue }) => ASSET_MOVEMENT_TYPE_LABELS_AR[getValue()],
         }),
+        // The server redacts the document trio to null when the document is
+        // outside the caller's visible scope; render the shared fallback
+        // instead of an empty reference (and never the document id).
         columnHelper.accessor('documentType', {
           id: 'documentType',
           header: 'نوع السند',
           cell: ({ getValue }) => (
             <span dir="ltr" className="font-mono text-xs">
-              {getValue()}
+              {getValue() ?? '—'}
             </span>
           ),
         }),
@@ -55,7 +58,7 @@ export function AssetMovementLedger({ assetId }: AssetMovementLedgerProps) {
           header: 'السند المرجعي',
           cell: ({ getValue }) => (
             <span dir="ltr" className="font-mono text-xs">
-              {getValue()}
+              {getValue() ?? '—'}
             </span>
           ),
         }),

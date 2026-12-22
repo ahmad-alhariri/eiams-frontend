@@ -75,6 +75,19 @@ const DESTRUCTIVE_CONFIRM_ACTIONS: ReadonlySet<string> = new Set([
   'deleteattachment',
 ])
 
+/**
+ * Server-enforced reason ceilings per reasoned lifecycle action, read from the
+ * backend command validators (return-to-draft / reject / cancel: 1000,
+ * reversal: 500). The dialog mirrors them so an over-long reason is refused in
+ * Arabic before the request instead of surfacing as a 422 envelope.
+ */
+const REASON_MAX_LENGTH_BY_ACTION: Readonly<Record<string, number>> = {
+  cancel: 1000,
+  reject: 1000,
+  reverse: 500,
+  revise: 1000,
+}
+
 function normalizeActionKey(action: string): string {
   return action.replace(/^document\./i, '').toLowerCase()
 }
@@ -161,21 +174,28 @@ function LifecycleActionBar({
   }
 
   const handleClick = (entry: ActionableAvailability) => {
-    if (!entry.availability.confirmationRequired) {
+    const { confirmationRequired, reasonRequired } = entry.availability
+    // A reason-required action opens the dialog even when the server does not
+    // also ask for a confirmation: the reason is an input, not a confirmation,
+    // and without this branch Revise (reasonRequired, confirmationRequired
+    // false) executed with no reason channel at all.
+    if (!confirmationRequired && !reasonRequired) {
       void onExecute(entry.action, undefined)
       return
     }
     const label = getActionLabel(entry.action)
+    const reasonMaxLength = REASON_MAX_LENGTH_BY_ACTION[normalizeActionKey(entry.action)]
     void confirm({
       title: 'تأكيد الإجراء',
       message: `هل تريد تنفيذ «${label}»؟`,
       variant: requiresDestructiveConfirmation(entry.action) ? 'destructive' : 'confirm',
       confirmLabel: label,
-      ...(entry.availability.reasonRequired
+      ...(reasonRequired
         ? {
             requireReason: true,
             reasonLabel: 'سبب الإجراء',
             reasonPlaceholder: 'اكتب سبب الإجراء...',
+            ...(reasonMaxLength === undefined ? {} : { reasonMaxLength }),
           }
         : {}),
       execute: async (reason) => {

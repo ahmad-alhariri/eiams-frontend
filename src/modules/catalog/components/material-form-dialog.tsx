@@ -48,6 +48,21 @@ const EMPTY_VALUES: MaterialFormValues = {
   attributes: null,
 }
 
+/**
+ * The open form captured a material row the server has since refused.
+ *
+ * While this is set the form is a DEAD EDIT: its values stay visible (nothing
+ * the operator typed is discarded), but its captured version is known stale, so
+ * it must not be submitted again. `onReload` is the only authoritative way out:
+ * it reads the server's current row and, when that read succeeds, the page
+ * closes this form instead of pairing old edits with a newer token.
+ */
+export interface MaterialStaleConflict {
+  readonly isReloading: boolean
+  readonly reloadFailed: boolean
+  readonly onReload: () => void
+}
+
 export interface MaterialFormDialogProps {
   families: readonly MaterialFamily[]
   isReferencesError: boolean
@@ -55,6 +70,11 @@ export interface MaterialFormDialogProps {
   isPending: boolean
   material: Material | null
   open: boolean
+  /**
+   * Set while the captured material version is known stale after a 409. The
+   * form keeps the draft but blocks saving until an authoritative reload.
+   */
+  staleConflict?: MaterialStaleConflict | undefined
   units: readonly UnitOfMeasure[]
   onOpenChange: (open: boolean) => void
   onSubmit: (values: MaterialFormValues) => Promise<void>
@@ -87,6 +107,7 @@ export function MaterialFormDialog({
   isPending,
   material,
   open,
+  staleConflict,
   units,
   onOpenChange,
   onSubmit,
@@ -473,8 +494,33 @@ export function MaterialFormDialog({
                   يجب توفير عائلة مواد ووحدة قياس نشطتين قبل إضافة مادة.
                 </p>
               ) : null}
+              {staleConflict === undefined ? null : (
+                <div
+                  role="alert"
+                  className="flex flex-col gap-3 rounded-lg border border-warning/40 bg-warning/5 p-3"
+                >
+                  <p className="text-sm text-foreground">
+                    {staleConflict.reloadFailed
+                      ? 'تعذّر التحقق من وجود نسخة أحدث على الخادم. لم تُفقد القيم المعروضة في النموذج، لكن الحفظ بقي موقوفاً حتى ينجح التحقق.'
+                      : 'تغيّرت هذه المادة على الخادم بعد فتح النموذج، ولم يعد الحفظ آمناً برقم الإصدار المعروض. الحفظ موقوف حتى يثبت وجود نسخة أحدث على الخادم. إعادة التحميل قد تغلق هذا النموذج القديم بعد تحديث القائمة، فراجع القيم واحتفظ بما تحتاجه قبل المتابعة.'}
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    loading={staleConflict.isReloading}
+                    onClick={staleConflict.onReload}
+                  >
+                    تحميل النسخة الحالية
+                  </Button>
+                </div>
+              )}
               <DialogFooter>
-                <Button type="submit" disabled={referencesUnavailable} loading={isPending}>
+                <Button
+                  type="submit"
+                  disabled={referencesUnavailable || staleConflict !== undefined}
+                  loading={isPending}
+                >
                   {material ? 'حفظ التعديلات' : 'إضافة المادة'}
                 </Button>
                 <Button

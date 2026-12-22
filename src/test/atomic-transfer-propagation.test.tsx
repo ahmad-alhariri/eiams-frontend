@@ -378,18 +378,24 @@ function registerScenarioHandlers(
     http.get(`${environment.apiBaseUrl}/warehouse-documents/${transfer.documentId}/policy`, () =>
       apiJson(toWirePolicy(transfer)),
     ),
-    // The transfer petal resolves the destination id through the warehouse
-    // single-read; serve it so the journey sees the real name, not a fallback.
-    http.get(`${environment.apiBaseUrl}/warehouses/:warehouseId`, ({ params }) => {
-      const warehouse = [scenario.warehouses.source, scenario.warehouses.destination].find(
-        (candidate) => candidate.id === params['warehouseId'],
-      )
-      // `okJson`, not `apiJson`: a Warehouse carries a business `code`
-      // property, which `apiJson`'s shape heuristic misclassifies as a
-      // ProblemDetails error body (see envelope.ts) — the page then correctly
-      // fell back to "مستودع غير معروف" and the resolved name never appeared.
-      return warehouse === undefined ? new HttpResponse(null, { status: 404 }) : okJson(warehouse)
-    }),
+    // The transfer petal resolves the destination id through the
+    // document-scoped destination list (`document.view` + source-warehouse
+    // access), never the by-id warehouse read: serve the list so the journey
+    // sees the real name, not the neutral fallback. `okJson`, not `apiJson`:
+    // a destination carries a business `code` property, which `apiJson`'s
+    // shape heuristic misclassifies as a ProblemDetails error body (see
+    // envelope.ts).
+    http.get(
+      `${environment.apiBaseUrl}/warehouse-documents/${transfer.documentId}/transfer-destinations`,
+      () =>
+        okJson([
+          {
+            id: scenario.warehouses.destination.id,
+            name: scenario.warehouses.destination.name,
+            code: scenario.warehouses.destination.code,
+          },
+        ]),
+    ),
     http.get(`${environment.apiBaseUrl}/inventory/movements`, ({ request }) => {
       movementListQueries.push(Object.fromEntries(new URL(request.url).searchParams))
       return okPageJson(movements, { page: 1, pageSize: 10 })

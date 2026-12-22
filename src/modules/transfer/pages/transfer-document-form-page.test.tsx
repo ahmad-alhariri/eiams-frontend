@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { delay, HttpResponse, http } from 'msw'
 import { createMemoryRouter, RouterProvider } from 'react-router'
@@ -14,7 +14,11 @@ import {
   createWarehouseCapability,
   createWarehouseDocument,
 } from '@/test/msw/factories'
-import { wireMaterial } from '@/test/msw/catalog-wire-fixtures'
+import {
+  wireMaterial,
+  wireMaterialUnitConversion,
+  wireUnitOfMeasure,
+} from '@/test/msw/catalog-wire-fixtures'
 import { wireDocumentDetails } from '@/test/msw/document-wire-fixtures'
 import { okJson, okPageJson } from '@/test/msw/envelope'
 import { server } from '@/test/msw/server'
@@ -35,6 +39,8 @@ const DESTINATION_WAREHOUSE_ID = '66666666-6666-4666-8666-666666666602'
 const MATERIAL_ID = '77777777-7777-4777-8777-777777777703'
 const MATERIAL_DOMAIN_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa20'
 const RETURN_DOC_ID = '88888888-8888-4888-8888-888888888804'
+const ALTERNATIVE_UNIT_ID = '99999999-9999-4999-8999-999999999902'
+const CONVERSION_ID = '99999999-9999-4999-8999-999999999903'
 
 function sessionWith(permissionCodes: readonly string[]): SessionResponse {
   return {
@@ -305,6 +311,64 @@ describe('TransferDocumentFormPage (e17-t04/t05/t06)', () => {
     expect(perLineHint).toHaveTextContent('(٣)')
     expect(perLineHint).not.toHaveTextContent('3')
   }, 30000)
+
+  it('blocks a converted quantity that exceeds the base-unit balance after quantity edits', async () => {
+    useHandlers(15)
+    server.use(
+      http.get(`${API_BASE_URL}/catalog/materials/:materialId/unit-conversions`, () =>
+        okJson([
+          wireMaterialUnitConversion({
+            id: CONVERSION_ID,
+            materialId: MATERIAL_ID,
+            fromUnitId: ALTERNATIVE_UNIT_ID,
+            toBaseUnitId: fixtureUomId(),
+            factor: 10,
+          }),
+        ]),
+      ),
+      http.get(`${API_BASE_URL}/catalog/units-of-measure`, () =>
+        okPageJson([
+          wireUnitOfMeasure({ id: ALTERNATIVE_UNIT_ID, name: 'صندوق' }),
+          wireUnitOfMeasure({ id: fixtureUomId(), name: 'قطعة' }),
+        ]),
+      ),
+    )
+    const user = userEvent.setup()
+    renderPage()
+
+    await screen.findByText('سند تحويل جديد')
+    await fillHeader(user)
+    const materialInput = [...document.querySelectorAll('form input')].find(
+      (input) =>
+        input instanceof HTMLInputElement && input.placeholder === 'ابحث بالاسم أو الرمز...',
+    )
+    if (!(materialInput instanceof HTMLInputElement)) throw new Error('material input not found')
+    await user.click(materialInput)
+    await user.type(materialInput, 'pc')
+    const materialOption = (await screen.findAllByRole('option')).find((option) =>
+      (option.textContent ?? '').includes(material.nameAr),
+    )
+    expect(materialOption).toBeDefined()
+    if (materialOption) await user.click(materialOption)
+
+    const quantity = screen.getByLabelText('الكمية')
+    await user.type(quantity, '1')
+    await user.click(screen.getByRole('combobox', { name: 'وحدة البند ١' }))
+    await user.click(await screen.findByRole('option', { name: /صندوق/ }))
+    await user.clear(quantity)
+    await user.type(quantity, '2')
+
+    expect
+      .soft(
+        screen.queryByText(/الكمية المطلوبة في البند 1 تتجاوز الرصيد المتاح في المستودع المصدر/),
+      )
+      .toBeInTheDocument()
+    expect.soft(screen.getByRole('button', { name: 'حفظ المسودة' })).toBeDisabled()
+    const form = document.querySelector<HTMLFormElement>('form[data-slot="transfer-document-form"]')
+    if (form === null) throw new Error('transfer form not found')
+    fireEvent.submit(form)
+    expect.soft(postedBody).toBeUndefined()
+  }, 40000)
 
   it('posts a contract-shaped Transfer draft and navigates to the detail route', async () => {
     useHandlers()

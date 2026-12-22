@@ -106,6 +106,8 @@ interface MutableJourney {
   events: DocumentLifecycleEvent[]
   actionCalls: Record<LifecycleActionKind, number>
   capturedKeys: Record<LifecycleActionKind, (string | null)[]>
+  /** Compensating document created by Reverse, once it exists. */
+  reversalDocumentId: string | null
 }
 
 function useMutableJourney(delayMs = 0): MutableJourney {
@@ -134,6 +136,7 @@ function useMutableJourney(delayMs = 0): MutableJourney {
     ],
     actionCalls: { Submit: 0, Post: 0, Reject: 0, Revise: 0, Cancel: 0, Reverse: 0 },
     capturedKeys: { Submit: [], Post: [], Reject: [], Revise: [], Cancel: [], Reverse: [] },
+    reversalDocumentId: null,
   }
 
   // Every read is answered on the live wire contract: the detail read is the flat
@@ -144,7 +147,12 @@ function useMutableJourney(delayMs = 0): MutableJourney {
   // where the wire promises a Uuid.
   server.use(
     http.get(`${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}`, () =>
-      okJson(wireDocumentDetails(journey.documents[0]!)),
+      // Mirror the backend detail read: `reversedByDocumentId` names any
+      // linked compensating row (null until a reversal exists).
+      okJson({
+        ...wireDocumentDetails(journey.documents[0]!),
+        reversedByDocumentId: journey.reversalDocumentId,
+      }),
     ),
     http.get(`${API_BASE_URL}/warehouse-documents/${DOCUMENT_ID}/history`, () =>
       okJson(
@@ -202,6 +210,7 @@ function useMutableJourney(delayMs = 0): MutableJourney {
           // re-reads the document rather than trusting a returned copy.
           if (action === 'Reverse') {
             const reversalId = outcome.compensatingDocument?.documentId
+            journey.reversalDocumentId = reversalId ?? null
             return reversalId === undefined
               ? okJson({})
               : apiJson({ id: reversalId }, { status: 201 })
@@ -281,7 +290,7 @@ describe('composed canonical document lifecycle journey', () => {
     await user.type(within(dialog).getByLabelText('سبب الإجراء'), 'خطأ في الترحيل')
     await user.click(confirmIn(dialog, 'عكس'))
 
-    await screen.findByText('تم عكس السند')
+    await screen.findByText('تم إنشاء مسودة العكس')
     expect(journey.documents[0]).toMatchObject({ documentStatus: 'Reversed', rowVersion: 4 })
     await waitFor(() => expect(screen.getAllByText('معكوس').length).toBeGreaterThanOrEqual(1))
     await waitFor(() => expect(screen.getAllByText('الإصدار: ٤').length).toBeGreaterThan(0))
@@ -298,6 +307,14 @@ describe('composed canonical document lifecycle journey', () => {
     expect(
       screen.getByText('عرض للقراءة فقط — المستند معكوس وهو غير قابل للتعديل'),
     ).toBeInTheDocument()
+    // The refetched detail carries `reversedByDocumentId` for the
+    // compensating document, linked in place on the same route type.
+    const reversalLink = await screen.findByRole('link', { name: 'عرض سند العكس' })
+    expect(journey.reversalDocumentId).not.toBeNull()
+    expect(reversalLink).toHaveAttribute(
+      'href',
+      `/documents/receiving/${journey.reversalDocumentId}`,
+    )
 
     expect(journey.actionCalls).toEqual({
       Submit: 1,

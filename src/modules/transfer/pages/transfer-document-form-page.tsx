@@ -22,8 +22,11 @@ import {
 } from '@/shared/documents/document-header-form'
 import { useScopedWarehouseSelector } from '@/shared/scopes/use-scoped-warehouse-selector'
 import {
+  baseQuantityForBalance,
   createEmptyQuantityLine,
   linesHaveUniqueMaterials,
+  needsBaseQuantityPreview,
+  overBalance,
   quantityLineSchema,
   toCompleteDraftLines,
 } from '@/shared/documents/schemas/document-lines.schemas'
@@ -125,13 +128,17 @@ export default function TransferDocumentFormPage() {
   const lines = useWatch({ control: form.control, name: 'lines' }) ?? EMPTY_LINES
 
   const materialIds = useMemo(() => lines.map((line) => line?.materialId ?? ''), [lines])
-  const quantities = useMemo(() => lines.map((line) => line?.quantity ?? 0), [lines])
   const {
     balanceByMaterialId,
     isLoading: balancesLoading,
     isError: balancesFailed,
     retry: retryBalances,
   } = useIssueLineBalances(headerWarehouseId || undefined, materialIds)
+
+  const conversionPreviewUnavailable = useMemo(
+    () => lines.some((line) => needsBaseQuantityPreview(line)),
+    [lines],
+  )
 
   /**
    * First over-balance line, or null while every known balance covers its
@@ -142,28 +149,49 @@ export default function TransferDocumentFormPage() {
    * below instead, and it still blocks Save (fail closed) until it recovers.
    */
   const overBalanceMessageAr = useMemo(() => {
-    for (let index = 0; index < materialIds.length; index += 1) {
-      if ((materialIds[index] ?? '') === '') continue
-      const balance = balanceByMaterialId.get(materialIds[index] ?? '')
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index]
+      if ((line?.materialId ?? '') === '') continue
+      const balance = balanceByMaterialId.get(line?.materialId ?? '')
       if (balance === undefined) continue // unknown/loading → never blocks
       const available = balance === null ? 0 : balance
-      if ((quantities[index] ?? 0) > available) {
+      if (overBalance(balance, baseQuantityForBalance(line ?? {}))) {
         // Same numeral policy as the per-line hint (`balanceHintAr` → formatNumber):
         // alert and hint sit on one screen, so the balance must read identically.
         return `الكمية المطلوبة في البند ${index + 1} تتجاوز الرصيد المتاح في المستودع المصدر (${formatNumber(available)}).`
       }
     }
     return null
-  }, [balanceByMaterialId, materialIds, quantities])
+  }, [balanceByMaterialId, lines])
 
   // Fail CLOSED: an unverifiable source balance blocks persistence, but the
   // reason shown to the user is the failed read — never a fabricated shortfall
   // (AGENTS.md rule 3, D-LIFE-01: the server owns the balance decision).
   const saveDisabled =
-    isSubmitting || balancesLoading || balancesFailed || overBalanceMessageAr !== null
+    isSubmitting ||
+    balancesLoading ||
+    balancesFailed ||
+    conversionPreviewUnavailable ||
+    overBalanceMessageAr !== null
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    const currentLines = form.getValues().lines
+    const currentConversionPreviewUnavailable = currentLines.some((line) =>
+      needsBaseQuantityPreview(line),
+    )
+    const currentOverBalance = currentLines.some((line) => {
+      const balance = balanceByMaterialId.get(line.materialId)
+      return balance !== undefined && overBalance(balance, baseQuantityForBalance(line))
+    })
+    if (
+      balancesLoading ||
+      balancesFailed ||
+      currentConversionPreviewUnavailable ||
+      currentOverBalance
+    ) {
+      return
+    }
     // Mirror the Issue/Receiving forms' empty-lines guard: a zero-line
     // Transfer must never reach the server, where the error reads
     // confusingly. This runs before `handleSubmit` (and the schema `.min(1)`
@@ -256,6 +284,12 @@ export default function TransferDocumentFormPage() {
           {overBalanceMessageAr !== null ? (
             <p role="alert" className="text-sm text-destructive">
               {overBalanceMessageAr}
+            </p>
+          ) : null}
+          {conversionPreviewUnavailable ? (
+            <p role="alert" className="text-sm text-destructive">
+              تعذّر التحقق من الكمية المحوّلة إلى الوحدة الأساسية. أعد اختيار الوحدة أو أدخل كمية
+              صالحة.
             </p>
           ) : null}
           {balancesFailed ? <BalanceReadError onRetry={retryBalances} /> : null}

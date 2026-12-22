@@ -208,6 +208,129 @@ describe('AdjustmentActionBar (e21-t06)', () => {
     expect(document.querySelector('[role="alert"]')).toBeNull()
   })
 
+  // FQ15-ADJ-BLOCKERS: GetPolicy evaluates Submit alongside Post for every
+  // submit-ready Draft, so a count-adjustment Draft carries the Submit-only
+  // `PaperReferenceRequired` blocker even though this bar never offers Submit.
+  // Alerting it told the manager Post was missing its paper reference while the
+  // server presented (and accepted) Post as Enabled.
+  it('does not alert a Submit-only blocker on an adjustment Draft that posts directly', () => {
+    render(
+      <Harness
+        status="Draft"
+        purpose="CountVariance"
+        actions={ENABLED_POST}
+        blockers={[
+          {
+            action: 'Submit',
+            code: 'WarehouseDocuments.PaperReferenceRequired',
+            message: 'الرقم المرجعي الورقي مطلوب لهذه الوثيقة.',
+          },
+        ]}
+      />,
+    )
+
+    expect(screen.getByRole('button', { name: 'ترحيل السند' })).toBeEnabled()
+    expect(screen.queryByText('الرقم المرجعي الورقي مطلوب لهذه الوثيقة.')).toBeNull()
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  // FQ15-ADJ-BLOCKERS-NOTE (F-01): only a blocker the alert actually prints may
+  // suppress a Disabled action's reason in the body. A Submit-only blocker is
+  // filtered out of the alert, so its sentence must not hide an identical Post
+  // reason either — otherwise the reason is invisible everywhere (the alert
+  // never prints it, and the body skips it as a duplicate).
+  it('keeps a Disabled Post reason that matches a Submit-only blocker the alert never prints', () => {
+    const reasonAr = 'الرقم المرجعي الورقي مطلوب لهذه الوثيقة.'
+    render(
+      <Harness
+        status="Draft"
+        purpose="CountVariance"
+        actions={[
+          {
+            action: 'Post',
+            allowed: false,
+            confirmationRequired: false,
+            presentation: 'Disabled',
+            reasonCode: 'WarehouseDocuments.PaperReferenceRequired',
+            reason: reasonAr,
+            reasonRequired: false,
+          },
+        ]}
+        blockers={[
+          {
+            action: 'Submit',
+            code: 'WarehouseDocuments.PaperReferenceRequired',
+            message: reasonAr,
+          },
+        ]}
+      />,
+    )
+
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByText(reasonAr)).toBeInTheDocument()
+  })
+
+  it('still alerts a blocker the server attached to a Post this bar renders', () => {
+    render(
+      <Harness
+        status="Draft"
+        purpose="CountVariance"
+        actions={ENABLED_POST}
+        blockers={[
+          {
+            action: 'Post',
+            code: 'WarehouseDocuments.PostScopeDenied',
+            message: 'صلاحية الترحيل مطلوبة في كل مستودع من المستودعات المعنية.',
+          },
+        ]}
+      />,
+    )
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'صلاحية الترحيل مطلوبة في كل مستودع من المستودعات المعنية.',
+    )
+  })
+
+  it('still alerts a blocker the server attached to a Reverse this bar renders', () => {
+    render(
+      <Harness
+        status="Posted"
+        purpose="CountVariance"
+        actions={ENABLED_REVERSE}
+        blockers={[
+          {
+            action: 'Reverse',
+            code: 'InventoryAdjustments.DisposalReversalNotAllowed',
+            message: 'لا يمكن عكس السند لوجود اعتماد لاحق عليه.',
+          },
+        ]}
+      />,
+    )
+
+    expect(screen.getByRole('alert')).toHaveTextContent('لا يمكن عكس السند لوجود اعتماد لاحق عليه.')
+  })
+
+  it('preserves a blocker whose action is not part of the document vocabulary', () => {
+    // An action code this build does not recognise cannot be attributed to
+    // another surface, so it stays visible rather than being silently dropped.
+    render(
+      <Harness
+        status="Draft"
+        purpose="CountVariance"
+        actions={ENABLED_POST}
+        blockers={[
+          {
+            action: 'SomeFutureAction',
+            code: 'WarehouseDocuments.SomeFutureRequirement',
+            message: 'قيد عام على الوثيقة يجب عرضه.',
+          },
+        ]}
+      />,
+    )
+
+    expect(screen.getByRole('alert')).toHaveTextContent('قيد عام على الوثيقة يجب عرضه.')
+  })
+
   it('never renders Post for a Posted adjustment or Reverse for a disposal', () => {
     render(<Harness status="Posted" purpose="Disposal" actions={[]} />)
 

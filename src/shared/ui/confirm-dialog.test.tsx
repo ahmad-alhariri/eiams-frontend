@@ -70,6 +70,16 @@ describe('ConfirmDialog', () => {
     expect(onConfirm).toHaveBeenCalledWith('تعديل على سعر المادة')
   })
 
+  it('blocks a reason longer than reasonMaxLength in Arabic', async () => {
+    const { user, onConfirm } = renderDialog({ requireReason: true, reasonMaxLength: 10 })
+
+    await user.type(screen.getByLabelText('سبب الإجراء'), 'abcdefghijk')
+    await user.click(screen.getByRole('button', { name: 'تأكيد' }))
+
+    expect(screen.getByRole('alert')).toHaveTextContent('10')
+    expect(onConfirm).not.toHaveBeenCalled()
+  })
+
   it('passes the entered reason to onConfirm when the reason field is present', async () => {
     const { user, onConfirm } = renderDialog({
       reasonLabel: 'سبب الإجراء',

@@ -10,10 +10,11 @@ export interface CountConflictRecovery {
   /** Called by the save path when the mutation failed with a conflict. */
   reportConflict: () => void
   /**
-   * Load the authoritative count and lines. The operator chose this explicitly,
-   * so any in-progress entries are intentionally replaced by the server's state.
-   * Never rejects: a failed refetch still closes the dialog and the inline
-   * Arabic error from the mutation already said what happened.
+   * Load the authoritative count (and lines, when the caller has a lines read).
+   * The operator chose this explicitly, so any in-progress entries are
+   * intentionally replaced by the server's state. Never rejects: a failed
+   * refetch still closes the dialog and the inline Arabic error from the
+   * mutation already said what happened.
    */
   recover: () => Promise<void>
   /**
@@ -28,8 +29,12 @@ export interface CountConflictRecovery {
 export interface CountConflictRecoveryOptions {
   /** Refetches the count header, which is where the session `rowVersion` lives. */
   refetchCount: () => Promise<unknown>
-  /** Refetches the count-lines page currently on screen. */
-  refetchLines: () => Promise<unknown>
+  /**
+   * Refetches the count-lines page currently on screen. Omitted where the
+   * caller shows no lines (the count detail page's lifecycle actions): only
+   * the reads that exist are refetched.
+   */
+  refetchLines?: () => Promise<unknown>
   /** When false the recovery is inert, so a read-only viewer is unaffected. */
   enabled?: boolean
 }
@@ -79,8 +84,13 @@ export function useCountConflictRecovery({
     try {
       // `allSettled`, not `all`: a failed refetch must not strand the dialog in
       // a permanent busy state. The server may be unreachable entirely, and the
-      // operator still needs the dialog to close.
-      await Promise.allSettled([refetchCount(), refetchLines()])
+      // operator still needs the dialog to close. Independent refetches start
+      // together; a caller with no lines read simply passes one.
+      const refetches: Promise<unknown>[] = [refetchCount()]
+      if (refetchLines !== undefined) {
+        refetches.push(refetchLines())
+      }
+      await Promise.allSettled(refetches)
     } finally {
       setIsRefreshing(false)
       setActive(false)

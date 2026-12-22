@@ -50,6 +50,27 @@ describe('DatePicker primitive', () => {
     expect(screen.queryByRole('grid')).not.toBeInTheDocument()
   })
 
+  it('renders only the day number in each day cell', async () => {
+    const user = userEvent.setup()
+    render(<DatePicker value={new Date(2026, 7, 28)} />)
+
+    await user.click(screen.getByRole('button', { name: 'التاريخ المحدد: 28 أغسطس 2026' }))
+
+    // Regression (live AXI check on the opening-date field): the day cell's
+    // `standard-allow` marker was written as JSX children, so it rendered as
+    // text and day 28 read "// standard-allow: raw-number-interpolation … 28".
+    // The marker is now a comment inside the button's opening tag, so it never
+    // reaches the DOM.
+    const grid = screen.getByRole('grid')
+    expect(grid.textContent).not.toContain('standard-allow')
+    expect(grid.textContent).not.toContain('//')
+
+    expect(screen.getByRole('button', { name: '28 أغسطس 2026' })).toHaveTextContent(/^28$/u)
+    for (const cell of screen.getAllByRole('gridcell')) {
+      expect(cell.textContent).toMatch(/^\d{1,2}$/u)
+    }
+  })
+
   it('clears the selected date through the clear control', async () => {
     const user = userEvent.setup()
     const onChange = vi.fn()

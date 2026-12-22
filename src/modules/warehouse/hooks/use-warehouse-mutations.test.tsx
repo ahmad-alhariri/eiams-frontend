@@ -8,8 +8,13 @@ import { warehouseQueryKeys } from '@/modules/warehouse/hooks/use-warehouse-quer
 import type { Warehouse } from '@/modules/warehouse/types/warehouse.types'
 import { createQueryClient } from '@/shared/services/query.client'
 import { queryKeys } from '@/shared/services/query-keys'
-import { apiJson } from '@/test/msw/envelope'
+import { toast } from '@/shared/ui/toast-manager'
+import { apiJson, errJson } from '@/test/msw/envelope'
 import { server } from '@/test/msw/server'
+
+vi.mock('@/shared/ui/toast-manager', () => ({
+  toast: { success: vi.fn(), error: vi.fn() },
+}))
 
 const activeScope = vi.hoisted(() => ({ key: { kind: 'enterprise' as const } }))
 
@@ -18,7 +23,9 @@ vi.mock('@/modules/auth/hooks/use-active-scope-context', () => ({
 }))
 
 import {
+  ACTIVATE_WAREHOUSE_CONFLICT_GUIDANCE_AR,
   useCreateWarehouseMutation,
+  useSetWarehouseStatusMutation,
   useUpdateWarehouseMutation,
   useInitializeWarehouseZeroStockMutation,
 } from './use-warehouse-mutations'
@@ -202,5 +209,102 @@ describe('warehouse mutation hooks', () => {
       expect(client.getQueryState(initKey)?.isInvalidated).toBe(true)
     })
     expect(client.getQueryState(warehousesKey)?.isInvalidated).toBe(false)
+  })
+
+  it('sends the status ordinal with the read rowVersion and invalidates the detail and the list', async () => {
+    const client = createQueryClient()
+    const scope = { kind: 'enterprise' as const }
+    const detailKey = warehouseQueryKeys.warehouse(scope, WAREHOUSE.id)
+    const warehousesKey = warehouseQueryKeys.warehouses(scope, {})
+    client.setQueryData(detailKey, WAREHOUSE)
+    client.setQueryData(warehousesKey, [])
+
+    let receivedBody: unknown = null
+    let receivedPath = ''
+    server.use(
+      http.put(`${API_BASE_URL}/warehouses/${WAREHOUSE_ID}/status`, async ({ request }) => {
+        receivedBody = await request.json()
+        receivedPath = new URL(request.url).pathname
+        return new HttpResponse(null, { status: 200 })
+      }),
+    )
+
+    function QueryWrapper({ children }: PropsWithChildren) {
+      return <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    }
+
+    const { result } = renderHook(() => useSetWarehouseStatusMutation(), {
+      wrapper: QueryWrapper,
+    })
+
+    await expect(
+      result.current.mutateAsync({
+        warehouseId: WAREHOUSE.id,
+        status: 'Inactive',
+        expectedRowVersion: WAREHOUSE.rowVersion,
+      }),
+    ).resolves.toBeUndefined()
+
+    // Domain.Common.Status binds as an int on the write: Inactive = 1.
+    expect(receivedBody).toEqual({ status: 1, expectedRowVersion: 3 })
+    expect(receivedPath).toBe(`${API_BASE_URL}/warehouses/${WAREHOUSE_ID}/status`)
+
+    // The resource key prefixes both the detail and the list, so one
+    // invalidation refreshes both projections of the row.
+    await waitFor(() => {
+      expect(client.getQueryState(detailKey)?.isInvalidated).toBe(true)
+      expect(client.getQueryState(warehousesKey)?.isInvalidated).toBe(true)
+    })
+    expect(toast.success).toHaveBeenCalledWith({ title: 'تم تعطيل المستودع.' })
+  })
+
+  it('refetches on a 409 and reports Arabic conflict guidance instead of success', async () => {
+    const client = createQueryClient()
+    const scope = { kind: 'enterprise' as const }
+    const detailKey = warehouseQueryKeys.warehouse(scope, WAREHOUSE.id)
+    const warehousesKey = warehouseQueryKeys.warehouses(scope, {})
+    client.setQueryData(detailKey, WAREHOUSE)
+    client.setQueryData(warehousesKey, [])
+    vi.mocked(toast.success).mockClear()
+    vi.mocked(toast.error).mockClear()
+
+    server.use(
+      http.put(`${API_BASE_URL}/warehouses/${WAREHOUSE_ID}/status`, () =>
+        // Domain.Warehouses.WarehouseErrors.RowVersionMismatch → 409
+        errJson(409, {
+          code: 'Warehouses.RowVersionMismatch',
+          message: 'The warehouse was modified by another request.',
+        }),
+      ),
+    )
+
+    function QueryWrapper({ children }: PropsWithChildren) {
+      return <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    }
+
+    const { result } = renderHook(() => useSetWarehouseStatusMutation(), {
+      wrapper: QueryWrapper,
+    })
+
+    await expect(
+      result.current.mutateAsync({
+        warehouseId: WAREHOUSE.id,
+        status: 'Active',
+        expectedRowVersion: WAREHOUSE.rowVersion,
+      }),
+    ).rejects.toBeDefined()
+
+    // The rejected concurrency token means the cached reads are stale: both
+    // are invalidated so the page refetches authoritative state.
+    await waitFor(() => {
+      expect(client.getQueryState(detailKey)?.isInvalidated).toBe(true)
+      expect(client.getQueryState(warehousesKey)?.isInvalidated).toBe(true)
+    })
+    expect(toast.error).toHaveBeenCalledWith({
+      title: 'تغيرت البيانات. حدّث الصفحة ثم حاول مجدداً.',
+      description: ACTIVATE_WAREHOUSE_CONFLICT_GUIDANCE_AR,
+    })
+    // A 409 is not a success: no success toast may claim the write applied.
+    expect(toast.success).not.toHaveBeenCalled()
   })
 })

@@ -294,6 +294,55 @@ describe('UserFormDialog', () => {
     expect(within(dialog).queryByLabelText('الدور')).not.toBeInTheDocument()
   })
 
+  it('submits a metadata edit without the create-only fields', async () => {
+    // Regression guard for the silent no-op: the edit reset seeds only the four
+    // metadata fields, so a resolver that still required password/role/scope
+    // rejected every edit before `handleSubmit` could call `onSubmit` and the
+    // dialog sent zero requests while looking like it saved.
+    const user = userEvent.setup()
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    const existing = createUserDirectoryRow({
+      email: 'ahmad@eiams.local',
+      username: 'ahmad.login',
+      firstName: 'أحمد',
+      lastName: 'محمد',
+    })
+    render(
+      <UserFormDialog
+        user={existing}
+        open
+        isPending={false}
+        roles={[ROLE_A, ROLE_B]}
+        onOpenChange={() => undefined}
+        onSubmit={onSubmit}
+      />,
+      { wrapper: createWrapper() },
+    )
+
+    const dialog = await screen.findByRole('dialog')
+    const email = within(dialog).getByLabelText('البريد الإلكتروني')
+    await user.clear(email)
+    await user.type(email, 'edited@eiams.local')
+    await user.click(within(dialog).getByRole('button', { name: 'حفظ التعديلات' }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    expect(onSubmit).toHaveBeenCalledWith({
+      email: 'edited@eiams.local',
+      username: 'ahmad.login',
+      firstName: 'أحمد',
+      lastName: 'محمد',
+      password: '',
+      roleId: '',
+      scopeType: 'Enterprise',
+      scopeId: '',
+    })
+    // No Arabic validation message is left accusing the untouched create-only
+    // fields the operator cannot even see in this mode.
+    expect(within(dialog).queryByText(/كلمة المرور/u)).not.toBeInTheDocument()
+    expect(within(dialog).queryByText(/يجب اختيار دور صالح/u)).not.toBeInTheDocument()
+    expect(within(dialog).queryByText(/يجب اختيار نطاق صالح/u)).not.toBeInTheDocument()
+  })
+
   it('submits the full create contract including the assignment', async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()
@@ -506,6 +555,41 @@ describe('UserFormDialog server-error contract', () => {
       'تعذر تنفيذ الطلب. راجع البيانات المدخلة.',
     )
     expect(onSubmit).toHaveBeenCalledTimes(1)
+  })
+
+  it('maps a server field error onto the edit form inline in Arabic', async () => {
+    // The edit branch must reach the server-error mapping too: the shared
+    // allow-list is the four metadata fields, and the message shown is the
+    // contract's Arabic copy, not a raw server string.
+    const user = userEvent.setup()
+    const onSubmit = vi
+      .fn()
+      .mockRejectedValue(serverError(400, 'REQUEST_VALIDATION_FAILED', { email: ['invalid'] }))
+    const existing = createUserDirectoryRow({ email: 'ahmad@eiams.local' })
+    render(
+      <UserFormDialog
+        user={existing}
+        open
+        isPending={false}
+        roles={[ROLE_A, ROLE_B]}
+        onOpenChange={() => undefined}
+        onSubmit={onSubmit}
+      />,
+      { wrapper: createWrapper() },
+    )
+
+    const dialog = await screen.findByRole('dialog')
+    const email = within(dialog).getByLabelText('البريد الإلكتروني')
+    await user.clear(email)
+    await user.type(email, 'edited@eiams.local')
+    await user.click(within(dialog).getByRole('button', { name: 'حفظ التعديلات' }))
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(email).toHaveAttribute('aria-invalid', 'true'))
+    const messageId = email.getAttribute('aria-describedby') ?? ''
+    expect(document.getElementById(messageId)?.textContent).toBe(
+      'تعذر تنفيذ الطلب. راجع البيانات المدخلة.',
+    )
   })
 
   it('keeps previous generic-error outcome when no field errors map', async () => {

@@ -132,11 +132,11 @@ function materialsQuery(query: ListMaterialsQuery): WireQuery {
  * Create and update are DELIBERATELY separate types, not one "upsert": the
  * update routes accept strictly smaller bodies (domains drop `code`,
  * categories drop `materialDomainId`/`parentCategoryId`, families drop
- * `categoryId`, materials drop `familyId`/`baseUnitId`) and only Material is
- * versioned. A single upsert type is what previously let the UI send
- * `rowVersion` — a field no catalog entity except Material's
- * `catalogVersion` equivalent even has — on every material save, which the
- * backend rejects with 400 `REQUEST_VALIDATION_FAILED`.
+ * `categoryId`, materials drop `familyId`/`baseUnitId`) and only Material and
+ * the material unit conversion are versioned at all (Material by
+ * `catalogVersion`, the conversion by `rowVersion`). A single upsert type is
+ * what previously let the UI send `rowVersion` on every material save, which
+ * the backend rejects with 400 `REQUEST_VALIDATION_FAILED`.
  *
  * Return types follow the controllers: a `Result<Guid>` handler answers
  * `{ id }` (`ResourceIdResponse`, HTTP 200 — never 201), and a plain `Result`
@@ -237,6 +237,7 @@ export interface CatalogService {
   removeMaterialUnitConversion: (
     materialId: string,
     materialUnitConversionId: string,
+    expectedRowVersion: number,
   ) => Promise<void>
 }
 
@@ -492,7 +493,7 @@ export function createCatalogService(transport: ApiTransport): CatalogService {
       })
     },
 
-    async removeMaterialUnitConversion(materialId, materialUnitConversionId) {
+    async removeMaterialUnitConversion(materialId, materialUnitConversionId, expectedRowVersion) {
       await transport.requestEmpty({
         path: pathWithId(
           pathWithId(MATERIAL_UNIT_CONVERSION_PATH, '{materialId}', materialId),
@@ -500,6 +501,9 @@ export function createCatalogService(transport: ApiTransport): CatalogService {
           materialUnitConversionId,
         ),
         method: 'DELETE',
+        // `[FromQuery, BindRequired] int expectedRowVersion` on RemoveController:
+        // omitting it is a 400 before the handler runs, and a stale value is 409.
+        query: { expectedRowVersion },
       })
     },
   }

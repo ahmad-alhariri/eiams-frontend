@@ -1,7 +1,7 @@
 import axios from 'axios'
 
 import { toast } from '@/shared/ui/toast-manager'
-import { isConflictError } from '@/shared/services/mutation-safety'
+import { isConflictError, isConcurrencyConflict } from '@/shared/services/mutation-safety'
 import { arabicCopyForCode } from '@/shared/api/error-copy-ar'
 import { normalizeWireErrorCode, readApiError } from '@/shared/api/envelope'
 
@@ -138,25 +138,51 @@ function nonEmptyString(value: unknown): string | null {
  * Two producers exist and both are real:
  *  - FluentValidation (`{ name, message }`) — the property path plus an English
  *    message, emitted by the validation filter.
+ *  - The backend `Error` shape (`{ code, description, type, details, field }`) —
+ *    the validation decorator now copies the FluentValidation PropertyName into
+ *    `field`, so `field` carries a PascalCase, possibly indexed path
+ *    (`WarehouseId`, `Lines[0].Quantity`).
  *  - The legacy snapshot (`{ field, code, messageAr }`) — the shape the
  *    provisional OpenAPI described, kept so an older fixture still resolves.
  *
- * The returned `messageAr` is the APPROVED Arabic for the operation's code, not
- * the wire text: the backend's per-field messages are English and must never be
+ * The wire field is reduced through `toFormFieldName` (last path segment) and
+ * decapitalized, because form keys are camelCase: `WarehouseId` must land on
+ * the `warehouseId` input and `Lines[0].Quantity` on `quantity`. Legacy
+ * already-camelCase fields pass through unchanged.
+ *
+ * The returned `messageAr` is the APPROVED Arabic for the error's code, not the
+ * wire text: the backend's per-field messages are English and must never be
  * rendered in an Arabic-first UI.
+ *
+ * Arabic precedence: the entry's own code first (`NotEmptyValidator`-style
+ * FluentValidation defaults and dotted domain codes such as
+ * `WarehouseDocuments.BareCreateUnsupportedType` are usually ABSENT from the
+ * Arabic table, so a miss there cannot be allowed to drop the entry). On an
+ * inner-code miss the copy falls back to `operationCode` — the outer envelope
+ * code, e.g. governed `VALIDATION_GENERAL` — while the returned entry keeps
+ * the normalized field and the inner code. Only when BOTH lookups miss is the
+ * entry dropped.
  */
 function toFieldError(value: unknown, operationCode: string): FieldError | null {
   if (!isRecord(value)) {
     return null
   }
 
-  const field = nonEmptyString(value['field']) ?? nonEmptyString(value['name'])
-  if (field === null) {
+  const wireField = nonEmptyString(value['field']) ?? nonEmptyString(value['name'])
+  if (wireField === null) {
     return null
   }
 
+  const reduced = toFormFieldName(wireField)
+  const field = reduced.charAt(0).toLowerCase() + reduced.slice(1)
+
   const code = nonEmptyString(value['code']) ?? operationCode
-  const copy = arabicCopyForCode(normalizeWireErrorCode(code))
+  // Inner code first; on a table miss (the common FluentValidation case) fall
+  // back to the operation code's copy. The entry survives with its inner code
+  // intact; it is dropped only when both lookups miss.
+  const copy =
+    arabicCopyForCode(normalizeWireErrorCode(code)) ??
+    arabicCopyForCode(normalizeWireErrorCode(operationCode))
   const messageAr = copy?.detailAr ?? copy?.titleAr
 
   return messageAr === null || messageAr === undefined ? null : { field, code, messageAr }
@@ -410,17 +436,28 @@ export interface ReportApiErrorOptions {
 /**
  * Shared error-toast reporter.
  *
- * Intentional behaviour delta vs. the old document-lifecycle site: a 409 with
- * no `detailAr` now renders the shared conflict guidance at EVERY site class,
- * matching the adjustment site's existing behaviour. Previously the document
- * site applied guidance only to VERSION_MISMATCH 409s.
+ * A 409 with no `detailAr` renders the shared conflict guidance when the
+ * code-keyed table has no copy for its code OR the code is an optimistic-
+ * concurrency (`*VERSION_MISMATCH`) conflict. A mapped, non-concurrency 409
+ * (a duplicate code, a state conflict) keeps only the table's own message:
+ * the stale-row sentence would misattribute its cause. An unmapped 409 keeps
+ * the adjustment site's original behaviour of showing the shared guidance.
  */
 export function reportApiError(error: unknown, options: ReportApiErrorOptions = {}): void {
   const apiError = normalizeApiError(error)
   let description = apiError.detailAr
-  if (description === null && isConflictError(error)) {
-    const guidance = options.conflictGuidanceAr ?? CONFLICT_GUIDANCE_AR
-    description = guidance
+  // The code-keyed table is the PRIMARY producer of Arabic copy. When it
+  // already speaks for this code, the shared row-version guidance must not be
+  // appended on top: a duplicate code is not a stale row, and the two
+  // sentences would contradict each other. The guidance stays for a genuine
+  // concurrency conflict and for a 409 whose code the table cannot name.
+  const hasMappedCopy = arabicCopyForCode(apiError.code) !== null
+  if (
+    description === null &&
+    isConflictError(error) &&
+    (!hasMappedCopy || isConcurrencyConflict(error))
+  ) {
+    description = options.conflictGuidanceAr ?? CONFLICT_GUIDANCE_AR
   }
   toast.error({
     title: apiError.titleAr,

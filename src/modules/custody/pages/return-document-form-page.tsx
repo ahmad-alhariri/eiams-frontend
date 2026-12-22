@@ -135,10 +135,22 @@ export default function ReturnDocumentFormPage() {
   // until the rows are readable again.
   const {
     items: eligibleItems,
+    isTruncated: eligibleItemsTruncated,
+    totalItems: eligibleItemsTotal,
     isLoading: eligibleItemsLoading,
     isError: eligibleItemsFailed,
     retry: retryEligibleItems,
   } = useReturnEligibleItems(selectedIssueDocumentId)
+
+  // FQ13: the bounded walk may have stopped before the Issue's last eligible
+  // page. The rows it did read stay usable, but the slice must be ADMITTED in
+  // Arabic: showing it as if it were the whole Issue is what made materials
+  // past the first page look non-returnable in the first place.
+  const eligibleItemsTruncationNoticeAr = eligibleItemsTruncated
+    ? eligibleItemsTotal === null
+      ? `لم تُعرض جميع العناصر القابلة للإرجاع: عُرض أول ${formatNumber(eligibleItems.length)} عنصراً، وقد لا تظهر بعض المواد في القوائم.`
+      : `لم تُعرض جميع العناصر القابلة للإرجاع: عُرض أول ${formatNumber(eligibleItems.length)} من أصل ${formatNumber(eligibleItemsTotal)}، وقد لا تظهر بعض المواد في القوائم.`
+    : null
 
   /**
    * Defect 3 — the line's material picker must not offer a material the
@@ -449,6 +461,12 @@ export default function ReturnDocumentFormPage() {
                 </Button>
               }
             />
+          ) : null}
+
+          {eligibleItemsTruncationNoticeAr !== null ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              {eligibleItemsTruncationNoticeAr}
+            </p>
           ) : null}
 
           <section

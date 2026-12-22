@@ -65,6 +65,33 @@ const custodyRow: Custody = {
 /** Another Asset-subject row, so a page can be scanned without a hit. */
 const otherCustodyRow: Custody = { ...custodyRow, custodyId: OTHER_CUSTODY_ID }
 
+/** The serial-tracked durable row: status vocabulary Issued/Returned/Disposed. */
+const trackedUnitRow: Custody = {
+  ...custodyRow,
+  subjectType: 'TrackedUnit',
+  custodyId: '44444444-4444-4444-8444-444444444445',
+  materialKind: 'Durable',
+  assetNumber: null,
+  serialNumber: 'SN-DUR-0007',
+  status: 'Issued',
+}
+
+/** The quantity-tracked durable row: status vocabulary Active/FullyReturned. */
+const materialQuantityRow: Custody = {
+  ...custodyRow,
+  subjectType: 'MaterialQuantity',
+  custodyId: '44444444-4444-4444-8444-444444444446',
+  materialNameAr: 'ورق تصوير',
+  materialKind: 'Durable',
+  trackingType: 'Quantity',
+  assetNumber: null,
+  serialNumber: null,
+  issuedQuantity: 5,
+  activeQuantity: 3,
+  returnedQuantity: 2,
+  status: 'Active',
+}
+
 /**
  * The custody row key used to be a hand-rolled
  * `['custody', 'row', scope, custodyId]`. Nothing matched it: not
@@ -218,12 +245,14 @@ describe('custody row cache key (e24-t10 review)', () => {
 
 /**
  * The live API has no `GET /custodies/{id}` and no `custodyId` filter, so the
- * hook resolves the row by scanning the ONE-based pages of the Asset-scoped
- * list. It used to look at page 1 only: a row past the first hundred entries
- * resolved to `null` and the detail page reported a load failure for a row
- * that exists and is reachable from /custody/register.
+ * hook resolves the row by scanning the ONE-based pages of the custody list,
+ * across every subject kind. It used to look at page 1 only: a row past the
+ * first hundred entries resolved to `null` and the detail page reported a load
+ * failure for a row that exists and is reachable from /custody/register. It
+ * also used to pin `subjectType=Asset`, which made every durable row linked
+ * from the register unresolvable.
  */
-describe('custody row resolution across the Asset-scoped pages', () => {
+describe('custody row resolution across the subject-agnostic pages', () => {
   it('resolves a row that sits on page 2 of a two-page list', async () => {
     const requested: URLSearchParams[] = []
     server.use(
@@ -249,11 +278,47 @@ describe('custody row resolution across the Asset-scoped pages', () => {
     expect(result.current.data).toMatchObject({ custodyId: CUSTODY_ID })
     // The scan walks the pages in order and stops at the first hit.
     expect(requested.map((params) => params.get('page'))).toEqual(['1', '2'])
-    // The wire carries the ONE-based page, the bound page size and the
-    // subject filter — and nothing the server does not bind.
+    // The wire carries the ONE-based page and the bound page size. It does
+    // NOT pin `subjectType`: the detail route serves every subject kind and
+    // carries only the custody id, so an Asset-only scan hid durable rows.
     expect(requested.map((params) => params.get('pageSize'))).toEqual(['100', '100'])
-    expect(requested.map((params) => params.get('subjectType'))).toEqual(['Asset', 'Asset'])
+    expect(requested.every((params) => !params.has('subjectType'))).toBe(true)
     expect(requested.every((params) => !params.has('pageIndex'))).toBe(true)
+  })
+
+  it.each([
+    ['TrackedUnit', trackedUnitRow],
+    ['MaterialQuantity', materialQuantityRow],
+  ] as const)('resolves a %s row from the subject-agnostic scan', async (_type, durableRow) => {
+    const requested: URLSearchParams[] = []
+    server.use(
+      http.get(`${API_BASE_URL}/custodies`, ({ request }) => {
+        const params = new URL(request.url).searchParams
+        requested.push(params)
+        // The live endpoint honours `subjectType`: an Asset-pinned scan never
+        // sees a durable row.
+        const subjectType = params.get('subjectType')
+        const rows = [custodyRow, durableRow].filter(
+          (row) => subjectType === null || row.subjectType === subjectType,
+        )
+        return okPageJson(rows, {
+          page: 1,
+          pageSize: 100,
+          totalCount: rows.length,
+          totalPages: rows.length === 0 ? 0 : 1,
+        })
+      }),
+    )
+    const wrapper = createWrapper()
+
+    const { result } = renderHook(() => useCustodyRowQuery(durableRow.custodyId), { wrapper })
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    expect(result.current.data).toMatchObject({
+      custodyId: durableRow.custodyId,
+      subjectType: durableRow.subjectType,
+    })
+    expect(requested.every((params) => !params.has('subjectType'))).toBe(true)
   })
 
   it('returns null and stops at the last page when no page holds the row', async () => {

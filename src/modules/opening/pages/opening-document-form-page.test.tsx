@@ -34,6 +34,7 @@ vi.mock('@/modules/auth/hooks/use-active-scope-context', () => ({
 }))
 
 import OpeningDocumentFormPage from './opening-document-form-page'
+import { openingQuantityLineSchema } from '@/modules/opening/opening-document-form.schema'
 
 const API_BASE_URL = '/api/v1'
 const WAREHOUSE_ID = fixtureUuid(500)
@@ -138,6 +139,7 @@ function usePageHandlers(
   nextSystemReference: () => string,
   capabilityResponse = [capability],
   initializationStatus: WarehouseInitializationStatus = 'NotInitialized',
+  onDraftRequest?: (request: unknown) => void,
 ) {
   server.use(
     http.get(`${API_BASE_URL}/warehouses`, () => okPageJson([warehouse])),
@@ -176,6 +178,7 @@ function usePageHandlers(
           warehouseId === WAREHOUSE_ID ? warehouse : undefined,
       },
       nextSystemReference,
+      ...(onDraftRequest === undefined ? {} : { onRequest: onDraftRequest }),
     }),
     // The paper pair is NOT part of `complete-draft`: it is written immediately
     // afterwards through its own guarded route.
@@ -316,23 +319,31 @@ describe('OpeningDocumentFormPage', () => {
     expect(screen.queryByRole('option', { name: 'افتتاحية تصحيحية' })).not.toBeInTheDocument()
   })
 
-  it('refuses to save when a line carries no openingType', async () => {
-    const store: WarehouseDocument[] = []
-    usePageHandlers(store, () => 'OPEN-2026-0006')
+  it('defaults every added quantity row to Initial', async () => {
     const user = userEvent.setup()
     render(<OpeningDocumentFormPage />, { wrapper: createWrapper() })
 
-    await fillValidForm(user)
-
-    // A freshly added row starts blank; the requirement — not the first-line
-    // default — is what has to stop the submit on it.
     await user.click(screen.getByRole('button', { name: 'إضافة بند' }))
-    expect(screen.getByLabelText('نوع الافتتاحية للبند ٢')).toHaveTextContent('اختر النوع')
 
-    await user.click(screen.getByRole('button', { name: 'حفظ المسودة' }))
+    expect(screen.getByLabelText('نوع الافتتاحية للبند ٢')).toHaveTextContent('افتتاحية أولية')
+  })
 
-    expect(await screen.findByText('يجب اختيار نوع الافتتاحية لكل بند.')).toBeInTheDocument()
-    expect(store).toHaveLength(0)
+  it('schema rejects a valid quantity line when openingType is missing', () => {
+    const result = openingQuantityLineSchema.safeParse({
+      materialId: MATERIAL_ID,
+      materialNameAr: 'مادة اختبار',
+      quantity: 10,
+    })
+
+    expect(result.success).toBe(false)
+    if (!result.success) {
+      expect(result.error.issues).toContainEqual(
+        expect.objectContaining({
+          path: ['openingType'],
+          message: 'يجب اختيار نوع الافتتاحية لكل بند.',
+        }),
+      )
+    }
   })
 
   it('posts the Opening spine and selected opening type as a draft, then navigates to detail', async () => {
@@ -449,7 +460,14 @@ describe('OpeningDocumentFormPage', () => {
 
   it('saves an asset-only Opening draft, sending only what the contract can carry', async () => {
     const store: WarehouseDocument[] = []
-    usePageHandlers(store, () => 'EIAMS-OPN-2024-0005')
+    const payloadBodies: unknown[] = []
+    usePageHandlers(
+      store,
+      () => 'EIAMS-OPN-2024-0005',
+      [capability],
+      'NotInitialized',
+      (body) => payloadBodies.push(body),
+    )
 
     const user = userEvent.setup()
     render(<OpeningDocumentFormPage />, { wrapper: createWrapper() })
@@ -464,9 +482,18 @@ describe('OpeningDocumentFormPage', () => {
     await waitFor(() => expect(screen.getByTestId('detail-stub')).toBeInTheDocument())
     expect(store).toHaveLength(1)
     expect(store[0]?.lines).toHaveLength(1)
-    // KNOWN CONTRACT GAP: `CompleteWarehouseDocumentDraftLine` has no per-unit
-    // identity collection, so the captured asset numbers have nowhere to travel
-    // and the draft carries the material and its unit count only.
+    expect(payloadBodies).toHaveLength(1)
+    expect(payloadBodies[0]).toMatchObject({
+      lines: [
+        {
+          openingType: 'Initial',
+          assetInputs: [
+            expect.objectContaining({ assetNumber: 'AST-2024-001', serialNumber: 'SN-77' }),
+            expect.objectContaining({ serialNumber: 'SN-78' }),
+          ],
+        },
+      ],
+    })
     expect(store[0]?.lines[0]).toMatchObject({
       lineType: 'Asset',
       material: expect.objectContaining({ materialId: ASSET_MATERIAL_ID }),
@@ -476,7 +503,14 @@ describe('OpeningDocumentFormPage', () => {
 
   it('saves mixed quantity and asset Opening lines in the one contract draft payload', async () => {
     const store: WarehouseDocument[] = []
-    usePageHandlers(store, () => 'EIAMS-OPN-2024-0006')
+    const payloadBodies: unknown[] = []
+    usePageHandlers(
+      store,
+      () => 'EIAMS-OPN-2024-0006',
+      [capability],
+      'NotInitialized',
+      (body) => payloadBodies.push(body),
+    )
 
     const user = userEvent.setup()
     render(<OpeningDocumentFormPage />, { wrapper: createWrapper() })
@@ -486,6 +520,18 @@ describe('OpeningDocumentFormPage', () => {
     await user.click(screen.getByRole('button', { name: 'حفظ المسودة' }))
 
     await waitFor(() => expect(screen.getByTestId('detail-stub')).toBeInTheDocument())
+    expect(payloadBodies).toHaveLength(1)
+    expect(payloadBodies[0]).toMatchObject({
+      lines: [
+        { openingType: 'Initial' },
+        {
+          openingType: 'Initial',
+          assetInputs: [
+            expect.objectContaining({ assetNumber: 'AST-2024-001', serialNumber: 'SN-77' }),
+          ],
+        },
+      ],
+    })
     expect(store[0]?.lines).toHaveLength(2)
     expect(store[0]?.lines[0]).toMatchObject({
       material: expect.objectContaining({ materialId: MATERIAL_ID }),
@@ -516,12 +562,9 @@ describe('OpeningDocumentFormPage', () => {
     await fillValidForm(user)
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'حفظ المسودة' })).toBeDisabled())
-    // The REAL capability-block copy comes from the line editor's
-    // `validates(domainId, 'Receiving')` gate — the old expectation named a
-    // per-domain sentence the product never renders.
     expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toStrictEqual([
-      'العملية استلام غير مدعومة لهذا المستودع والمجال المطلوبين.',
-      'العملية استلام غير مدعومة لهذا المستودع والمجال المطلوبين.',
+      'العملية فتح افتتاحي غير مدعومة لهذا المستودع والمجال المطلوبين.',
+      'العملية فتح افتتاحي غير مدعومة لهذا المستودع والمجال المطلوبين.',
     ])
 
     fireEvent.submit(openingForm())
@@ -529,7 +572,7 @@ describe('OpeningDocumentFormPage', () => {
     expect(screen.queryByTestId('detail-stub')).not.toBeInTheDocument()
   }, 10_000)
 
-  it('blocks an asset-only Opening draft when its domain lacks Receiving capability', async () => {
+  it('blocks an asset-only Opening draft when its domain lacks Opening capability', async () => {
     const store: WarehouseDocument[] = []
     const unsupportedCapability = createWarehouseCapability({
       warehouseId: WAREHOUSE_ID,
@@ -549,12 +592,71 @@ describe('OpeningDocumentFormPage', () => {
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'حفظ المسودة' })).toBeDisabled())
     expect(screen.getAllByRole('alert').map((alert) => alert.textContent)).toStrictEqual([
-      'العملية استلام غير مدعومة لهذا المستودع والمجال المطلوبين.',
-      'العملية استلام غير مدعومة لهذا المستودع والمجال المطلوبين.',
+      'العملية فتح افتتاحي غير مدعومة لهذا المستودع والمجال المطلوبين.',
+      'العملية فتح افتتاحي غير مدعومة لهذا المستودع والمجال المطلوبين.',
     ])
 
     fireEvent.submit(openingForm())
     await waitFor(() => expect(store).toHaveLength(0))
+  }, 10_000)
+
+  it('blocks a quantity Opening draft when the domain has Receiving but not Opening capability', async () => {
+    const store: WarehouseDocument[] = []
+    const receivingOnly = createWarehouseCapability({
+      warehouseId: WAREHOUSE_ID,
+      materialDomainId: material.materialDomainId,
+      materialDomainName: material.materialDomainName,
+      materialDomainCode: 'TEST',
+      operations: ['Receiving'],
+    })
+    usePageHandlers(store, () => 'EIAMS-OPN-2024-0012', [receivingOnly])
+    const user = userEvent.setup()
+    render(<OpeningDocumentFormPage />, { wrapper: createWrapper() })
+    await fillValidForm(user)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'حفظ المسودة' })).toBeDisabled())
+    fireEvent.submit(openingForm())
+    await waitFor(() => expect(store).toHaveLength(0))
+  }, 10_000)
+
+  it('blocks an asset Opening draft when the domain has Receiving but not Opening capability', async () => {
+    const store: WarehouseDocument[] = []
+    const receivingOnly = createWarehouseCapability({
+      warehouseId: WAREHOUSE_ID,
+      materialDomainId: assetMaterial.materialDomainId,
+      materialDomainName: assetMaterial.materialDomainName,
+      materialDomainCode: 'TEST',
+      operations: ['Receiving'],
+    })
+    usePageHandlers(store, () => 'EIAMS-OPN-2024-0013', [receivingOnly])
+    const user = userEvent.setup()
+    render(<OpeningDocumentFormPage />, { wrapper: createWrapper() })
+    await user.click(screen.getByRole('button', { name: 'إزالة البند ١' }))
+    await fillHeader(user)
+    await fillAssetLine(user)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'حفظ المسودة' })).toBeDisabled())
+    fireEvent.submit(openingForm())
+    await waitFor(() => expect(store).toHaveLength(0))
+  }, 10_000)
+
+  it('allows quantity and asset Opening drafts when each domain grants only Opening capability', async () => {
+    const store: WarehouseDocument[] = []
+    const openingOnly = createWarehouseCapability({
+      warehouseId: WAREHOUSE_ID,
+      materialDomainId: MATERIAL_DOMAIN_ID,
+      materialDomainName: material.materialDomainName,
+      materialDomainCode: 'TEST',
+      operations: ['Opening'],
+    })
+    usePageHandlers(store, () => 'EIAMS-OPN-2024-0014', [openingOnly])
+    const user = userEvent.setup()
+    render(<OpeningDocumentFormPage />, { wrapper: createWrapper() })
+    await fillValidForm(user)
+    await fillAssetLine(user)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'حفظ المسودة' })).toBeEnabled())
+    await user.click(screen.getByRole('button', { name: 'حفظ المسودة' }))
+    await waitFor(() => expect(screen.getByTestId('detail-stub')).toBeInTheDocument())
+    expect(store).toHaveLength(1)
+    expect(store[0]?.lines).toHaveLength(2)
   }, 10_000)
 
   it('waits for capability verification before posting an otherwise valid Opening draft', async () => {
@@ -896,10 +998,7 @@ describe('OpeningDocumentFormPage', () => {
       expect(screen.queryByText(/سبق تهيئة هذا المستودع/)).toBeNull()
     })
 
-    it('leaves save available on a Reversed state, because the wire does not refuse re-initialization', async () => {
-      // `Reversed` preserves the source document for audit and its contract note
-      // says re-initialization is "not permitted by the default policy" — which
-      // is not a refusal. Blocking here would be the browser inventing a rule.
+    it('blocks a Reversed state, explains why, and never posts even when submitted directly', async () => {
       const store: WarehouseDocument[] = []
       usePageHandlers(store, () => 'EIAMS-OPN-2024-0001', [capability], 'Reversed')
 
@@ -907,7 +1006,14 @@ describe('OpeningDocumentFormPage', () => {
       render(<OpeningDocumentFormPage />, { wrapper: createWrapper() })
 
       await fillValidForm(user)
-      await waitFor(() => expect(screen.getByRole('button', { name: 'حفظ المسودة' })).toBeEnabled())
+      const save = await screen.findByRole('button', { name: 'حفظ المسودة' })
+      await waitFor(() => expect(save).toBeDisabled())
+      expect(
+        await screen.findByText(/سبق تهيئة هذا المستودع|لا يمكن إنشاء سند افتتاحي جديد/u),
+      ).toBeInTheDocument()
+      fireEvent.submit(openingForm())
+      await waitFor(() => expect(store).toHaveLength(0))
+      expect(screen.queryByTestId('detail-stub')).not.toBeInTheDocument()
     })
 
     it('fails closed when the initialization read cannot be answered, and offers a retry', async () => {

@@ -67,6 +67,7 @@ function MaterialFamiliesPage() {
     [currentPage, pageSize],
   )
   const familiesQuery = useMaterialFamiliesQuery(familiesQueryInput)
+  const { refetch: refetchFamilies } = familiesQuery
   const categoriesQuery = useMaterialCategoriesQuery(CATEGORY_REFERENCE_PAGE)
   const createMutation = useCreateMaterialFamilyMutation()
   const updateMutation = useUpdateMaterialFamilyMutation()
@@ -143,7 +144,13 @@ function MaterialFamiliesPage() {
 
     try {
       await statusMutation.mutateAsync({ familyId: statusTarget.id, status: nextStatus })
-    } catch {
+    } catch (error: unknown) {
+      // Report the refusal and drop the captured row: its version may be the
+      // one the server just refused, so it is never sent again; the re-read
+      // gives the next attempt the server's current row.
+      reportApiError(error)
+      setStatusTarget(null)
+      void refetchFamilies()
       return
     }
 
@@ -154,7 +161,7 @@ function MaterialFamiliesPage() {
           : 'تم تنشيط العائلة من جديد.',
     })
     setStatusTarget(null)
-  }, [statusMutation, statusTarget])
+  }, [refetchFamilies, statusMutation, statusTarget])
 
   const columns = useMemo(
     () =>

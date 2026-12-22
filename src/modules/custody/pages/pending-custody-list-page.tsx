@@ -3,6 +3,7 @@ import { createColumnHelper } from '@tanstack/react-table'
 import { Link } from 'react-router'
 
 import { useActiveScopeContext } from '@/modules/auth/hooks/use-active-scope-context'
+import type { SessionScope } from '@/modules/auth/types/session.types'
 import { usePermission } from '@/modules/auth/hooks/use-permission'
 import { usePendingCustodiesQuery } from '@/modules/custody/hooks/use-custody-queries'
 import { AssignCustodyDialog } from '@/modules/custody/components/assign-custody-dialog'
@@ -15,12 +16,39 @@ import { PageHeader } from '@/shared/layout/page-header'
 import { useServerPagination } from '@/shared/hooks/use-server-pagination'
 import { dataTableFeatures } from '@/shared/ui/data-table'
 import { DataTableServer } from '@/shared/ui/data-table-server'
-import { AsyncSelect } from '@/shared/ui/async-select'
+import { AsyncSelect, type AsyncSelectOption } from '@/shared/ui/async-select'
 import { Button } from '@/shared/ui/button'
 import { pageRows } from '@/shared/utils/table-data'
 import { formatDateTime } from '@/shared/utils/format'
 
 const columnHelper = createColumnHelper<typeof dataTableFeatures, PendingCustody>()
+
+/** Neutral Arabic label the warehouse filter shows when it cannot name its id. */
+const UNRESOLVED_WAREHOUSE_LABEL = 'مستودع محدد'
+
+/**
+ * The warehouse filter is seeded from the active scope before any warehouse
+ * option is loaded, and AsyncSelect falls back to the raw value as the label
+ * when it has no option for it. The id must never be shown: the name comes from
+ * the session's own scope name when it names exactly this warehouse, and a
+ * neutral Arabic label stands in otherwise. The loaded warehouse list may be
+ * scope-limited and not contain the id at all, so it is not required here.
+ */
+function toWarehouseFilterOption(
+  warehouseId: string,
+  activeScope: SessionScope | undefined,
+): AsyncSelectOption {
+  const scopeName =
+    activeScope !== undefined &&
+    activeScope.scopeType === 'Warehouse' &&
+    activeScope.scopeId === warehouseId
+      ? (activeScope.scopeName?.trim() ?? '')
+      : ''
+  return {
+    value: warehouseId,
+    label: scopeName.length > 0 ? scopeName : UNRESOLVED_WAREHOUSE_LABEL,
+  }
+}
 
 /**
  * Pending-assignment rows are always Asset-subject custody rows (PRD §12.8);
@@ -36,7 +64,7 @@ export default function PendingCustodyListPage() {
   const { page, pageSize, setPage, setPageSize } = useServerPagination()
   const [assigningRow, setAssigningRow] = useState<PendingCustody | null>(null)
   const { has } = usePermission()
-  const { activeScopeCacheKey } = useActiveScopeContext()
+  const { activeScope, activeScopeCacheKey } = useActiveScopeContext()
   const warehouseSelector = useScopedWarehouseSelector()
   const [selectedWarehouseId, setSelectedWarehouseId] = useState<string | undefined>()
 
@@ -47,6 +75,8 @@ export default function PendingCustodyListPage() {
   const warehouseId =
     selectedWarehouseId ??
     (activeScopeCacheKey?.kind === 'warehouse' ? activeScopeCacheKey.id : undefined)
+  const warehouseFilterOption =
+    warehouseId === undefined ? null : toWarehouseFilterOption(warehouseId, activeScope)
 
   const handleWarehouseChange = useCallback(
     (value: string | null) => {
@@ -66,6 +96,7 @@ export default function PendingCustodyListPage() {
             <span className="text-sm font-medium text-foreground">المستودع</span>
             <AsyncSelect
               value={warehouseId ?? null}
+              initialOption={warehouseFilterOption}
               onValueChange={handleWarehouseChange}
               loadOptions={warehouseSelector.loadOptions}
               disabled={!warehouseSelector.scopeReady}

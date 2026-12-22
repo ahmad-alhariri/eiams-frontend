@@ -440,6 +440,48 @@ describe('DataTableServer', () => {
     expect(onPageChange).toHaveBeenCalledWith(2)
   })
 
+  it('shows page 1 of 1 with both buttons disabled for an empty result', () => {
+    const onPageChange = vi.fn()
+
+    render(
+      <DataTableServer
+        columns={columns}
+        data={[]}
+        page={1}
+        pageSize={10}
+        totalCount={0}
+        totalPages={0}
+        onPageChange={onPageChange}
+        onPageSizeChange={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByText('صفحة ١ من ١')).toBeInTheDocument()
+    expect(screen.queryByText('صفحة ١ من ٠')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'الصفحة السابقة' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'الصفحة التالية' })).toBeDisabled()
+    // Flooring the displayed page count must not trigger a page correction fetch.
+    expect(onPageChange).not.toHaveBeenCalled()
+  })
+
+  it('keeps the unknown cursor total unshown while controls stay on page 1', () => {
+    render(
+      <DataTableServer
+        columns={columns}
+        data={warehouseRows}
+        page={1}
+        pageSize={10}
+        totalCount={undefined}
+        totalPages={null}
+        onPageChange={vi.fn()}
+        onPageSizeChange={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByText('صفحة ١')).toBeInTheDocument()
+    expect(screen.queryByText(/^صفحة .+ من /u)).not.toBeInTheDocument()
+  })
+
   it('scrolls the table inside its own container instead of widening the page', () => {
     const { container } = render(
       <DataTableServer

@@ -48,6 +48,18 @@ describe('countLinePageStats', () => {
     expect(stats).toEqual({ countedCount: 0, varianceCount: 0, totalVariance: 0 })
   })
 
+  it('excludes over-precise entries and counts an entered zero with trailing zeros', () => {
+    const stats = countLinePageStats(
+      [line(10, 'L1'), line(5, 'L2'), line(2, 'L3')],
+      [
+        { actualQuantity: '1.2345', reason: '' },
+        { actualQuantity: '0.0000', reason: '' },
+        { actualQuantity: '999999999.9990000001', reason: '' },
+      ],
+    )
+    expect(stats).toEqual({ countedCount: 1, varianceCount: 1, totalVariance: -5 })
+  })
+
   it('treats a matching quantity as counted but not a variance', () => {
     const stats = countLinePageStats([line(10, 'L1')], [{ actualQuantity: '10', reason: '' }])
     expect(stats).toEqual({ countedCount: 1, varianceCount: 0, totalVariance: 0 })

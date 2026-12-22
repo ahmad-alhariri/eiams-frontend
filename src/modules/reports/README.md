@@ -54,10 +54,17 @@ Consequences worth knowing before editing this module:
 - A counter the server withholds arrives as `null` and is OMITTED, never
   rendered as zero (D-RPT-02 §4.1).
 
-## External blockers (NOT implemented in this wave)
+## Export contract (ratified: D-EXP-01, recorded as D-RPT-03)
 
-- `eiams-frontend-opv2` (P1 decision) — export/print contract. Until
-  ratified, no export button is rendered and no print layout is shipped.
+- Synchronous CSV only, on five report surfaces (inventory balance, assets,
+  count adjustments, operational documents, stock movements). No PDF, XLSX or
+  async export job in v1.
+- Print of reports is sunset; browser print is not an export path.
+- Server gates: `report.view` for the four report exports, `inventory.view`
+  for stock movements, `inventory.balance.verify` for reconciliation. The
+  frontend mirrors them (`export-button.tsx`, `routes.ts`).
+- Full contract: `docs/report-export-print-contract-decision.md` (2026-12-18
+  amendment).
 
 ## File map
 
@@ -127,4 +134,4 @@ projections that no other module's factory produces.
 - Stock movement report: hits `/inventory/movements`, never a fabricated
   `/reports/movements`.
 
-46 tests, 11 test files.
+80 tests, 12 test files.

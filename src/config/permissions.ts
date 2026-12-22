@@ -23,6 +23,14 @@ export const PERMISSION_CODES = [
   'document.update',
   'document.submit',
   'document.post',
+  /**
+   * FQ12 opt-in Site approval for transfers: `document.view` +
+   * `document.transfer.post` may post a normal same-site transfer. Mirrors the
+   * backend catalog code `PermissionCodes.WarehouseDocuments.TransferPost`
+   * (`document.transfer.post`); it never replaces the generic
+   * `document.post` path and never applies to reversals.
+   */
+  'document.transfer.post',
   'document.reject',
   'document.revise',
   'document.cancel',

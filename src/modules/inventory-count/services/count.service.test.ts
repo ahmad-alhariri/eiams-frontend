@@ -132,7 +132,7 @@ describe('createCountService (IC-FE-1 live wire)', () => {
     })
   })
 
-  it('completes a count idempotently and closes with the live bodies', async () => {
+  it('sends the complete Idempotency-Key and closes with the live bodies', async () => {
     mockedRequest.mockReturnValue(envelope({}) as never)
     const service = createCountService(testTransport)
 
@@ -246,9 +246,10 @@ describe('createCountService (IC-FE-1 live wire)', () => {
     expect(body.actuals[0]).not.toHaveProperty('reason')
   })
 
-  it('carries an Idempotency-Key so an equivalent retry is replayable server-side', async () => {
-    // RESOLUTION-025: the actuals endpoint accepts an idempotency key and
-    // returns the original result for an equivalent retry.
+  it('carries an Idempotency-Key on the actuals batch (forward-compatible, not replayed today)', async () => {
+    // RESOLUTION-025: the actuals request carries an idempotency key. The
+    // backend does not replay it today (only the adjustment-from-count route
+    // does), so this pins the wire header, not a server-side guarantee.
     mockedRequest.mockReturnValue(envelope({}) as never)
     const service = createCountService(testTransport)
 

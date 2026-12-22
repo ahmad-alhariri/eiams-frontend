@@ -35,7 +35,10 @@ import {
   MATERIAL_UPDATE_CONFLICT_COPY,
   useCreateMaterialDomainMutation,
   useMaterialUpdateWithConflict,
+  useRemoveMaterialUnitConversionMutation,
   useSetMaterialDomainStatusMutation,
+  useSetMaterialStatusMutation,
+  useUpdateMaterialUnitConversionMutation,
   useUpdateMaterialMutation,
 } from './use-catalog-mutations'
 
@@ -43,6 +46,7 @@ const API_BASE_URL = '/api/v1'
 
 const DOMAIN_ID = '00000000-0000-4000-8000-000000000020'
 const MATERIAL_ID = '00000000-0000-4000-8000-000000000024'
+const CONVERSION_ID = '00000000-0000-4000-8000-000000000025'
 const MATERIAL_CATALOG_VERSION = 3
 
 // The catalog wire fixtures are typed against the real `catalog.api-types`
@@ -268,5 +272,92 @@ describe('catalog mutation hooks', () => {
     // toast and inline field-error mapping remain the only feedback.
     await waitFor(() => expect(result.current.dialog).toBeNull())
     expect(toast.error).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * The version fields are `[JsonRequired]` on the wire and validated `> 0`
+ * server-side. A missing/zero token must stop at the hook: sending `0` is a
+ * 400, and defaulting it (`?? 0`, `|| 1`) could silently target another
+ * revision. These assert NO request leaves the hook in that case.
+ */
+describe('catalog version fail-closed', () => {
+  function makeWrapper() {
+    const client = createQueryClient()
+    return function QueryWrapper({ children }: PropsWithChildren) {
+      return <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    }
+  }
+
+  it('refuses a material status command without a loaded catalogVersion', async () => {
+    const requests: string[] = []
+    server.use(
+      http.put(`${API_BASE_URL}/catalog/materials/${MATERIAL_ID}/status`, () => {
+        requests.push('status')
+        return new Response(null, { status: 204 })
+      }),
+    )
+    const { result } = renderHook(() => useSetMaterialStatusMutation(), {
+      wrapper: makeWrapper(),
+    })
+
+    await expect(
+      result.current.mutateAsync({
+        materialId: MATERIAL_ID,
+        status: 'Inactive',
+        expectedCatalogVersion: 0,
+      }),
+    ).rejects.toThrow(/expectedCatalogVersion/)
+    expect(requests).toEqual([])
+  })
+
+  it('refuses a conversion update without a loaded rowVersion', async () => {
+    const requests: string[] = []
+    server.use(
+      http.put(
+        `${API_BASE_URL}/catalog/materials/${MATERIAL_ID}/unit-conversions/${CONVERSION_ID}`,
+        () => {
+          requests.push('update')
+          return new Response(null, { status: 204 })
+        },
+      ),
+    )
+    const { result } = renderHook(() => useUpdateMaterialUnitConversionMutation(), {
+      wrapper: makeWrapper(),
+    })
+
+    await expect(
+      result.current.mutateAsync({
+        materialId: MATERIAL_ID,
+        conversionId: CONVERSION_ID,
+        request: { factor: 12, expectedRowVersion: Number.NaN },
+      }),
+    ).rejects.toThrow(/expectedRowVersion/)
+    expect(requests).toEqual([])
+  })
+
+  it('refuses a conversion removal without a loaded rowVersion', async () => {
+    const requests: string[] = []
+    server.use(
+      http.delete(
+        `${API_BASE_URL}/catalog/materials/${MATERIAL_ID}/unit-conversions/${CONVERSION_ID}`,
+        () => {
+          requests.push('remove')
+          return new Response(null, { status: 204 })
+        },
+      ),
+    )
+    const { result } = renderHook(() => useRemoveMaterialUnitConversionMutation(), {
+      wrapper: makeWrapper(),
+    })
+
+    await expect(
+      result.current.mutateAsync({
+        materialId: MATERIAL_ID,
+        conversionId: CONVERSION_ID,
+        expectedRowVersion: 0,
+      }),
+    ).rejects.toThrow(/expectedRowVersion/)
+    expect(requests).toEqual([])
   })
 })

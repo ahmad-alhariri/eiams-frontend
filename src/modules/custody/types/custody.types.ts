@@ -32,9 +32,13 @@ export type CustodyStatus =
 /**
  * `GET /custodies` row (`CustodyResponse`).
  *
- * `holderDisplayName` is served by the live API (resolved from the counterpart
- * lookup) and is `Unknown` when the counterpart cannot be resolved; the asset
- * row itself carries no name at all, so only this row may show one.
+ * `holderId` and `holderDisplayName` are null unless the actor has Employees.View
+ * and party access to the holder. Holder type remains present for display.
+ * When visible, `holderDisplayName` is `Unknown` if the counterpart cannot be resolved.
+ *
+ * `warehouseId` and `warehouseName` are null for an asset whose current warehouse
+ * is null (the server lists such rows only for enterprise-scoped actors and only
+ * without a warehouse filter). Render the Arabic fallback, never the raw null.
  */
 export interface Custody {
   readonly subjectType: CustodySubjectType
@@ -48,11 +52,11 @@ export interface Custody {
   readonly trackingType: string
   readonly serialNumber: string | null
   readonly assetNumber: string | null
-  readonly warehouseId: string
-  readonly warehouseName: string
+  readonly warehouseId: string | null
+  readonly warehouseName: string | null
   readonly holderType: CounterpartType
-  readonly holderId: string
-  readonly holderDisplayName: string
+  readonly holderId: string | null
+  readonly holderDisplayName: string | null
   readonly custodyKind: CustodyKind
   readonly issuedQuantity: number
   readonly activeQuantity: number
@@ -79,7 +83,7 @@ export interface PendingCustody {
   readonly assetNumber: string
   readonly materialId: string
   readonly holderType: CounterpartType
-  readonly holderId: string
+  readonly holderId: string | null
   readonly issueDocumentId: string
   readonly fromUtc: string
   readonly rowVersion: number

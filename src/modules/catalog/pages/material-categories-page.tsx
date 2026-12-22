@@ -66,6 +66,7 @@ function MaterialCategoriesPage() {
   const [statusTarget, setStatusTarget] = useState<MaterialCategory | null>(null)
   const search = useDebounce(searchInput)
   const categoriesQuery = useMaterialCategoriesQuery(CATEGORY_TREE_PAGE)
+  const { refetch: refetchCategories } = categoriesQuery
   const domainsQuery = useMaterialDomainsQuery(DOMAIN_REFERENCE_PAGE)
   const createMutation = useCreateMaterialCategoryMutation()
   const updateMutation = useUpdateMaterialCategoryMutation()
@@ -134,7 +135,13 @@ function MaterialCategoriesPage() {
         categoryId: statusTarget.id,
         status: nextStatus,
       })
-    } catch {
+    } catch (error: unknown) {
+      // Report the refusal and drop the captured row: its version may be the
+      // one the server just refused, so it is never sent again; the re-read
+      // gives the next attempt the server's current row.
+      reportApiError(error)
+      setStatusTarget(null)
+      void refetchCategories()
       return
     }
 
@@ -145,7 +152,7 @@ function MaterialCategoriesPage() {
           : 'تم تنشيط التصنيف من جديد.',
     })
     setStatusTarget(null)
-  }, [statusMutation, statusTarget])
+  }, [refetchCategories, statusMutation, statusTarget])
 
   const isStatusTargetActive = statusTarget?.status === 'Active'
 

@@ -103,6 +103,42 @@ export const quantityLineSchema = z.object({
 export type QuantityLineValues = z.infer<typeof quantityLineSchema>
 
 /**
+ * Demand in the material's base unit for inventory checks. Alternative-unit
+ * lines must use their derived preview; falling back to the entered quantity
+ * would compare unlike units when the preview is not available.
+ */
+export function baseQuantityForBalance(
+  line: Pick<Partial<QuantityLineValues>, 'quantity' | 'conversionId' | 'baseQuantity'>,
+): number | undefined {
+  if (line.conversionId !== undefined && line.conversionId !== null && line.conversionId !== '') {
+    return typeof line.baseQuantity === 'number' &&
+      Number.isFinite(line.baseQuantity) &&
+      line.baseQuantity >= 0
+      ? line.baseQuantity
+      : undefined
+  }
+
+  return typeof line.quantity === 'number' && Number.isFinite(line.quantity)
+    ? line.quantity
+    : undefined
+}
+
+/** A valid entered alternative-unit quantity without a trustworthy base preview. */
+export function needsBaseQuantityPreview(
+  line: Pick<Partial<QuantityLineValues>, 'quantity' | 'conversionId' | 'baseQuantity'>,
+): boolean {
+  return (
+    line.conversionId !== undefined &&
+    line.conversionId !== null &&
+    line.conversionId !== '' &&
+    typeof line.quantity === 'number' &&
+    Number.isFinite(line.quantity) &&
+    line.quantity > 0 &&
+    baseQuantityForBalance(line) === undefined
+  )
+}
+
+/**
  * Blank row appended by the editor's "إضافة بند" button. `materialId` is an
  * empty string (mapped to a uuid error by the schema) so an untouched row is
  * visibly incomplete, and `quantity` starts at 0 so the input renders the
@@ -146,6 +182,64 @@ export const documentLinesSchema = z
 
 export type DocumentLinesValues = z.infer<typeof documentLinesSchema>
 
+/**
+ * A decimal read EXACTLY from a JS number's shortest round-trip string:
+ * `value = coefficient × 10^-scale`. JS numbers are binary, so `3 × 0.1` is
+ * `0.30000000000000004`; keeping the printed decimal instead of the binary
+ * approximation is what lets the client compare at the server's scale.
+ */
+interface DecimalValue {
+  readonly coefficient: bigint
+  readonly scale: number
+}
+
+/** Reads `value` as the decimal it prints as, or null when not finite. */
+function decimalFromNumber(value: number): DecimalValue | null {
+  if (!Number.isFinite(value)) return null
+  const match = /^(-?)(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(String(value))
+  if (match === null) return null
+  const [, sign = '', integerPart = '0', fractionPart = '', exponentPart = '0'] = match
+  const digits = `${integerPart}${fractionPart}`.replace(/^0+(?=\d)/, '')
+  const coefficient = BigInt(digits) * (sign === '-' ? -1n : 1n)
+  const scale = fractionPart.length - Number(exponentPart)
+  if (scale >= 0) return { coefficient, scale }
+  return { coefficient: coefficient * 10n ** BigInt(-scale), scale: 0 }
+}
+
+/**
+ * Rounds a decimal to integer thousandths (the server's decimal(18,3) scale),
+ * midpoint away from zero like `BaseQuantityCalculator`'s `decimal.Round(...,
+ * 3, MidpointRounding.AwayFromZero)`. Exact integer arithmetic: no epsilon.
+ */
+function toThousandths(decimal: DecimalValue): bigint {
+  if (decimal.scale <= 3) {
+    return decimal.coefficient * 10n ** BigInt(3 - decimal.scale)
+  }
+  const divisor = 10n ** BigInt(decimal.scale - 3)
+  const magnitude = decimal.coefficient < 0n ? -decimal.coefficient : decimal.coefficient
+  const quotient = magnitude / divisor
+  const remainder = magnitude % divisor
+  const rounded = remainder * 2n >= divisor ? quotient + 1n : quotient
+  return decimal.coefficient < 0n ? -rounded : rounded
+}
+
+/**
+ * Compares two quantities at the server's 3-decimal scale. Tolerance-free
+ * decimal arithmetic, so the binary boundary `3 × 0.1` (0.30000000000000004)
+ * compares EQUAL to 0.3 instead of falsely exceeding it; the hint and the form
+ * gate both go through this one rule.
+ */
+export function compareQuantities(left: number, right: number): number {
+  const leftDecimal = decimalFromNumber(left)
+  const rightDecimal = decimalFromNumber(right)
+  if (leftDecimal === null || rightDecimal === null) {
+    return left === right ? 0 : left < right ? -1 : 1
+  }
+  const leftThousandths = toThousandths(leftDecimal)
+  const rightThousandths = toThousandths(rightDecimal)
+  return leftThousandths === rightThousandths ? 0 : leftThousandths < rightThousandths ? -1 : 1
+}
+
 /** True when a known balance cannot cover the requested line quantity (e16-t04). */
 export function overBalance(
   balance: number | null | undefined,
@@ -154,8 +248,10 @@ export function overBalance(
   // undefined = lookup loading/unknown → never blocks; a null balance row
   // means the warehouse holds nothing, which DOES block any positive request.
   if (balance === undefined) return false
-  const requested = typeof quantity === 'number' ? quantity : 0
-  return requested > (balance === null ? 0 : balance)
+  if (typeof quantity !== 'number' || Number.isNaN(quantity)) return false
+  const available = balance === null ? 0 : balance
+  if (!Number.isFinite(quantity)) return quantity > available
+  return compareQuantities(quantity, available) > 0
 }
 
 /**
@@ -175,9 +271,42 @@ export function balanceHintAr(
   return `الكمية المطلوبة تتجاوز الرصيد المتاح (${formatNumber(available)}).`
 }
 
-/** quantity × factor, the D-UOM-01 draft preview shown to the keeper. */
+/**
+ * quantity × factor rounded to the server's decimal(18,3) scale, the D-UOM-01
+ * draft preview shown to the keeper. The multiplication is done in exact
+ * decimal arithmetic (see {@link DecimalValue}), so `3 × 0.1` is 0.3 and a
+ * midpoint such as `1.2345` rounds away from zero exactly like
+ * `BaseQuantityCalculator`.
+ */
 export function deriveBaseQuantity(quantity: number, factor: number): number {
-  return quantity * factor
+  const quantityDecimal = decimalFromNumber(quantity)
+  const factorDecimal = decimalFromNumber(factor)
+  if (quantityDecimal === null || factorDecimal === null) return quantity * factor
+  const product: DecimalValue = {
+    coefficient: quantityDecimal.coefficient * factorDecimal.coefficient,
+    scale: quantityDecimal.scale + factorDecimal.scale,
+  }
+  return Number(toThousandths(product)) / 1000
+}
+
+/**
+ * The base-quantity preview for an entered quantity and conversion factor,
+ * or undefined when either side cannot produce a trustworthy preview. One rule
+ * for the input handler, the conversion-selection handler and the effect that
+ * recomputes after a material change.
+ */
+export function baseQuantityPreview(
+  quantity: number | undefined,
+  factor: number | undefined,
+): number | undefined {
+  return typeof quantity === 'number' &&
+    Number.isFinite(quantity) &&
+    quantity > 0 &&
+    typeof factor === 'number' &&
+    Number.isFinite(factor) &&
+    factor > 0
+    ? deriveBaseQuantity(quantity, factor)
+    : undefined
 }
 
 /**
@@ -356,10 +485,14 @@ export type AssetLinesValues = z.infer<typeof assetLinesSchema>
  * saved field). The draft schema keeps them only so removal does not ripple the
  * focused validation tests; see the CONTRACT GAP note on `assetInputSchema`.
  */
-export function toCompleteDraftAssetLines(lines: readonly AssetLineValues[]): CompleteDraftLine[] {
+export function toCompleteDraftAssetLines(
+  lines: readonly AssetLineValues[],
+  openingType?: OpeningType,
+): CompleteDraftLine[] {
   return lines.map((line) => ({
     materialId: line.materialId,
     quantity: line.quantity,
+    ...(openingType === undefined ? {} : { openingType }),
     ...(line.assetInputs.length === 0
       ? {}
       : {

@@ -1,7 +1,9 @@
 import { IconCheck, IconEdit, IconPlus, IconUserOff } from '@tabler/icons-react'
 import { createColumnHelper } from '@tanstack/react-table'
 import { useCallback, useMemo, useState } from 'react'
+import { generatePath, Link } from 'react-router'
 
+import { ROUTE_PATHS } from '@/config/routes'
 import { usePermission } from '@/modules/auth/hooks/use-permission'
 import { SiteFormDialog } from '@/modules/organization/components/site-form-dialog'
 import {
@@ -149,10 +151,22 @@ function SitesListPage() {
   const columns = useMemo(
     () =>
       siteColumnHelper.columns([
+        // The site name is the detail entry point for every viewer of this
+        // list: the detail route shares `organization.view` with the list, so
+        // the link is deliberately NOT manager-gated. It renders as a native
+        // anchor (href + tab stop) rather than a button, and stays its own
+        // stop beside — never merged with — the edit/status icon buttons.
         siteColumnHelper.accessor('name', {
           id: 'name',
           header: 'اسم الموقع',
-          cell: (info) => <span className="font-semibold text-foreground">{info.getValue()}</span>,
+          cell: ({ getValue, row }) => (
+            <Link
+              className="font-semibold text-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              to={generatePath(ROUTE_PATHS.organizationSiteDetail, { siteId: row.original.id })}
+            >
+              {getValue()}
+            </Link>
+          ),
         }),
         siteColumnHelper.accessor('code', {
           id: 'code',

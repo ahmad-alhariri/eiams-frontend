@@ -99,7 +99,14 @@ export function UserFormDialog({
     // The login is disabled on edit (not an HTML `readOnly` input): the backend serves
     // it on reads and the update body no longer accepts it, so it can neither be lost
     // nor renamed here.
+    //
+    // The create-only members are kept at their empty defaults rather than dropped:
+    // `reset` replaces the whole value set, and one resolver validates the shared
+    // superset shape in both modes. A reset carrying only the four metadata fields
+    // left password/role/scope undefined, so the resolver rejected EVERY edit before
+    // `handleSubmit` ran and the dialog silently sent no request at all.
     form.reset({
+      ...emptyUserForm(),
       email: user.email,
       username: user.username,
       firstName: user.firstName,

@@ -1,4 +1,4 @@
-import { useParams } from 'react-router'
+import { Link, useParams } from 'react-router'
 
 import { AcquisitionProvenancePanel } from '@/modules/asset/components/acquisition-provenance-panel'
 import { AssetMovementLedger } from '@/modules/asset/components/asset-movement-ledger'
@@ -10,8 +10,9 @@ import {
   useAssetQuery,
 } from '@/modules/asset/hooks/use-asset-queries'
 import type { AssetDetails } from '@/modules/asset/types/asset.types'
+import { usePermission } from '@/modules/auth/hooks/use-permission'
 import { formatCustodyHolder } from '@/modules/custody/utils/custody-holder-display'
-import { ROUTE_METADATA } from '@/config/routes'
+import { ROUTE_METADATA, ROUTE_PATHS } from '@/config/routes'
 import { ErrorState } from '@/shared/feedback/error-state'
 import { LoadingSpinner } from '@/shared/feedback/loading-spinner'
 import { StatusBadge } from '@/shared/feedback/status-badge'
@@ -19,8 +20,8 @@ import { ContentCard } from '@/shared/layout/content-card'
 import { DetailField } from '@/shared/layout/detail-field'
 import { PageHeader } from '@/shared/layout/page-header'
 import { normalizeApiError } from '@/shared/services/api-error'
-import { Button } from '@/shared/ui/button'
-import { formatDate, formatDateTime } from '@/shared/utils/format'
+import { Button, buttonVariants } from '@/shared/ui/button'
+import { formatDate, formatDateTime, formatNumber } from '@/shared/utils/format'
 
 /**
  * Asset detail page: the asset record and its acquisition provenance, the
@@ -36,6 +37,7 @@ export default function AssetDetailPage() {
   const assetQuery = useAssetQuery(assetId)
   const asset = assetQuery.data
   const statusQuery = useAssetCurrentStatusQuery(assetId)
+  const canViewAudit = usePermission().has('audit.view')
 
   // A missing asset and a failed read are DIFFERENT facts. The shared copy
   // table owns the Arabic for the server's not-found code
@@ -98,6 +100,20 @@ export default function AssetDetailPage() {
           <ContentCard
             title="سجل حركات الأصل"
             description="السجل غير القابل للتعديل لكل أحداث هذا الأصل: استلام، تحويل، صرف، إرجاع، استبعاد."
+            // The asset's audit trail, handed to the audit explorer as ITS
+            // initial filter (`Asset` is exactly `KnownAuditEntityTypes`'s
+            // canonical name). Only offered when the session can read audit;
+            // the explorer itself stays the authority on the read.
+            action={
+              canViewAudit ? (
+                <Link
+                  to={toAssetAuditPath(asset.id)}
+                  className={buttonVariants({ variant: 'outline', size: 'sm' })}
+                >
+                  عرض في سجل التدقيق
+                </Link>
+              ) : undefined
+            }
           >
             <AssetMovementLedger assetId={asset.id} />
           </ContentCard>
@@ -105,6 +121,10 @@ export default function AssetDetailPage() {
       ) : null}
     </div>
   )
+}
+
+function toAssetAuditPath(assetId: string): string {
+  return `${ROUTE_PATHS.audit}?entityType=Asset&entityId=${encodeURIComponent(assetId)}`
 }
 
 function SpineFields({ asset }: { asset: AssetDetails }) {
@@ -206,12 +226,38 @@ function CurrentStatusSection({ assetId }: { assetId: string }) {
 
 function CustodySection({ assetId }: { assetId: string }) {
   const custodyQuery = useAssetCustodyTimelineQuery(assetId)
-  const timeline = custodyQuery.data?.items ?? []
+  const timelineResult = custodyQuery.data
+  const timeline = timelineResult?.items ?? []
+  const totalItems = timelineResult?.totalItems ?? null
+  // FQ16-17 (ع4): the service walks at most MAX_ASSET_CUSTODY_TIMELINE_PAGES
+  // pages. Rendering only `items` presented a capped walk as the whole
+  // history; the flag is the service's own statement that it stopped early.
+  const isTruncated = timelineResult?.isTruncated ?? false
+  const custodyHistoryPath = ROUTE_PATHS.assetCustodyHistory.replace(':assetId', assetId)
+
+  // Same Arabic as the full-history page so the two surfaces of one ledger
+  // describe the same partial result the same way.
+  const truncationNotice = !isTruncated
+    ? null
+    : totalItems === null
+      ? `عُرضت أول ${formatNumber(timeline.length)} سطرًا من سجل العهدة، ويوجد المزيد.`
+      : `عُرضت أول ${formatNumber(timeline.length)} من ${formatNumber(totalItems)} سطرًا.`
 
   return (
     <ContentCard
       title="سجل العهدة"
       description="الحالات العهدية المرتبطة بهذا الأصل (شخصية أو تشغيلية) وفق التسلسل الزمني."
+      // FQ16-17 (ع2): /assets/:assetId/custody was routed but undiscoverable.
+      // The section header always offers the full page, not only when the
+      // inline walk is capped.
+      action={
+        <Link
+          to={custodyHistoryPath}
+          className={buttonVariants({ variant: 'outline', size: 'sm' })}
+        >
+          عرض سجل العهدة الكامل
+        </Link>
+      }
     >
       {/* e24-t10 / B4: these three states were one ternary, so a FAILED read
           rendered "no custody is recorded for this asset" — a claim about the
@@ -236,42 +282,51 @@ function CustodySection({ assetId }: { assetId: string }) {
             </Button>
           }
         />
-      ) : timeline.length === 0 ? (
-        <p className="text-sm text-muted-foreground">لا توجد عهدة مسجّلة لهذا الأصل.</p>
       ) : (
-        <ol className="grid gap-3">
-          {timeline.map((entry) => {
-            const holder = formatCustodyHolder(entry)
-            return (
-              <li
-                key={entry.custodyId}
-                className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border p-3"
-              >
-                {/* Live row has the status enum — Active | Closed — so the badge accepts it. */}
-                <StatusBadge entity="custody" status={entry.status} />
-                <span className="text-sm font-medium text-foreground">
-                  {entry.custodyKind === 'Personal' ? 'حفظ شخصي' : 'حفظ تشغيلي'}
-                </span>
-                <span className="text-sm text-muted-foreground" title={holder.title}>
-                  الحائز: {holder.label}
-                  {holder.secondary !== undefined ? <> — {holder.secondary}</> : null}
-                </span>
-                <span className="text-xs text-muted-foreground" dir="ltr">
-                  {formatDateTime(entry.fromUtc)}
-                </span>
-                {/* e24-t08: a closed custody row's end time is the only record of
-                    when the asset came back. The custody timeline page already
-                    shows it; omitting it here made the two surfaces of the same
-                    append-only data disagree. */}
-                {entry.status === 'Closed' && entry.toUtc ? (
-                  <span className="text-xs text-muted-foreground">
-                    نهاية العهدة: <span dir="ltr">{formatDateTime(entry.toUtc)}</span>
-                  </span>
-                ) : null}
-              </li>
-            )
-          })}
-        </ol>
+        <>
+          {truncationNotice !== null ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              {truncationNotice}
+            </p>
+          ) : null}
+          {timeline.length === 0 ? (
+            <p className="text-sm text-muted-foreground">لا توجد عهدة مسجّلة لهذا الأصل.</p>
+          ) : (
+            <ol className="grid gap-3">
+              {timeline.map((entry) => {
+                const holder = formatCustodyHolder(entry)
+                return (
+                  <li
+                    key={entry.custodyId}
+                    className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border p-3"
+                  >
+                    {/* Live row has the status enum — Active | Closed — so the badge accepts it. */}
+                    <StatusBadge entity="custody" status={entry.status} />
+                    <span className="text-sm font-medium text-foreground">
+                      {entry.custodyKind === 'Personal' ? 'حفظ شخصي' : 'حفظ تشغيلي'}
+                    </span>
+                    <span className="text-sm text-muted-foreground" title={holder.title}>
+                      الحائز: {holder.label}
+                      {holder.secondary !== undefined ? <> — {holder.secondary}</> : null}
+                    </span>
+                    <span className="text-xs text-muted-foreground" dir="ltr">
+                      {formatDateTime(entry.fromUtc)}
+                    </span>
+                    {/* e24-t08: a closed custody row's end time is the only record of
+                        when the asset came back. The custody timeline page already
+                        shows it; omitting it here made the two surfaces of the same
+                        append-only data disagree. */}
+                    {entry.status === 'Closed' && entry.toUtc ? (
+                      <span className="text-xs text-muted-foreground">
+                        نهاية العهدة: <span dir="ltr">{formatDateTime(entry.toUtc)}</span>
+                      </span>
+                    ) : null}
+                  </li>
+                )
+              })}
+            </ol>
+          )}
+        </>
       )}
     </ContentCard>
   )

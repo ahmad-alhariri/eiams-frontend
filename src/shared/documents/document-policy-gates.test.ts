@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest'
 
 import {
   actionAvailabilityReasonAr,
+  attachmentContentTypesLabelAr,
   evaluateActionDecision,
   evaluateBalanceGate,
   evaluateCapabilityGate,
   evaluateDocumentPreflight,
+  capabilityOperationForDocumentType,
   signedOriginalGate,
   type CapabilityEvaluation,
   type DocumentPreflightInput,
@@ -247,6 +249,13 @@ describe('evaluateCapabilityGate', () => {
     expect(
       evaluateCapabilityGate([line({ materialDomainId: DOMAIN_ID })], capability, 'Issue'),
     ).toEqual({ gate: 'capability', status: 'pass', messageAr: null, blockerCode: null })
+  })
+})
+
+describe('capabilityOperationForDocumentType', () => {
+  it('maps Opening to Opening while leaving Adjustment without a capability operation', () => {
+    expect(capabilityOperationForDocumentType('Opening')).toBe('Opening')
+    expect(capabilityOperationForDocumentType('Adjustment')).toBeUndefined()
   })
 })
 
@@ -502,5 +511,42 @@ describe('actionAvailabilityReasonAr (F-15 server-provided reason)', () => {
   ])('arabicCopyForCode resolves the bare code %s', (code, expectedAr) => {
     expect(arabicCopyForCode(code)).toEqual({ titleAr: expectedAr, detailAr: null })
     expect(expectedAr).not.toMatch(/[A-Za-z]/u)
+  })
+})
+
+describe('attachmentContentTypesLabelAr', () => {
+  it('renders the duplicated Opening server list once, in first-seen order', () => {
+    // The actual Q0 Opening detail screenshot repeated
+    // "PDF / JPG / PNG / image/tiff" twice: `allowedContentTypes` arrived as
+    // the four server types concatenated with themselves.
+    expect(
+      attachmentContentTypesLabelAr([
+        'application/pdf',
+        'image/jpeg',
+        'image/png',
+        'image/tiff',
+        'application/pdf',
+        'image/jpeg',
+        'image/png',
+        'image/tiff',
+      ]),
+    ).toBe('PDF / JPG / PNG / TIFF')
+  })
+
+  it('labels image/tiff as TIFF instead of leaking the raw MIME', () => {
+    expect(attachmentContentTypesLabelAr(['image/tiff'])).toBe('TIFF')
+  })
+
+  it('falls back to the raw MIME for an unknown type, once', () => {
+    expect(attachmentContentTypesLabelAr(['application/x-unknown', 'application/x-unknown'])).toBe(
+      'application/x-unknown',
+    )
+    expect(attachmentContentTypesLabelAr(['image/webp', 'image/png'])).toBe('image/webp / PNG')
+  })
+
+  it('returns null when no server limit is set', () => {
+    expect(attachmentContentTypesLabelAr(null)).toBeNull()
+    expect(attachmentContentTypesLabelAr(undefined)).toBeNull()
+    expect(attachmentContentTypesLabelAr([])).toBeNull()
   })
 })

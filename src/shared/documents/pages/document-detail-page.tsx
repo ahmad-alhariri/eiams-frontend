@@ -192,6 +192,21 @@ function findDocumentDetailRoute(pathname: string): DocumentDetailRouteEntry | u
   return undefined
 }
 
+/**
+ * The registry entry for a SERVER-reported document type, or `undefined`
+ * when that type has no shared detail route (Adjustment). Reversal links
+ * resolve through this — never through the URL segment — because the
+ * detail read is by id alone, so a mismatched URL segment must not send a
+ * link into the wrong module's renderer.
+ */
+function findDocumentDetailRouteByType(
+  documentType: DocumentType,
+): DocumentDetailRouteEntry | undefined {
+  return Object.values(DOCUMENT_DETAIL_ROUTE_ENTRIES).find(
+    (entry) => entry.documentType === documentType,
+  )
+}
+
 const NOOP_UPLOAD: (files: File[], attachmentType: AttachmentType) => void = () => undefined
 const NOOP_REMOVE: (attachment: DocumentAttachmentResponse) => void = () => undefined
 const NOOP_CANCEL_PENDING: (file: File) => void = () => undefined
@@ -623,6 +638,10 @@ export function DocumentDetailBody({
 
   const backLabel = `العودة إلى ${ROUTE_METADATA[listRouteKey].labelAr}`
 
+  // Reversal-link route, resolved from the loaded document's server type
+  // (see the render block below). `undefined` hides both links entirely.
+  const reversalRouteEntry = findDocumentDetailRouteByType(document.documentType)
+
   return (
     <div dir="rtl" data-slot="document-detail-page" className={cn('min-w-0', className)}>
       <PageHeader
@@ -792,6 +811,49 @@ export function DocumentDetailBody({
             </p>
           </div>
         )}
+        {/* Reversal links are facts on the server detail read, never local
+            state: `reversedByDocumentId` names the compensating document
+            linked to this one (returned by the backend for ANY linked row —
+            Draft, Posted or Cancelled — so the label stays neutral), and
+            `reversalOfDocumentId` names the source when THIS document is the
+            compensating one. Both arrive through the scoped detail query, so
+            the links survive a reload and can never leak across scope or
+            account from a stale client-side value. The href route derives
+            from the LOADED document's validated server type via the
+            registry above — not the URL segment (`detailRouteKey`), which
+            need not match the document fetched by id — and both links hide
+            when the server type has no shared detail route. */}
+        {reversalRouteEntry !== undefined &&
+        (document.reversedByDocumentId !== null || document.reversalOfDocumentId !== null) ? (
+          <div data-slot="document-reversal-links" className="flex flex-col gap-1.5 text-sm">
+            {document.reversedByDocumentId !== null ? (
+              <p data-slot="reversal-document-link">
+                <Link
+                  to={ROUTE_PATHS[reversalRouteEntry.detailRouteKey].replace(
+                    ':documentId',
+                    document.reversedByDocumentId,
+                  )}
+                  className="font-medium text-foreground underline underline-offset-4"
+                >
+                  عرض سند العكس
+                </Link>
+              </p>
+            ) : null}
+            {document.reversalOfDocumentId !== null ? (
+              <p data-slot="source-document-link">
+                <Link
+                  to={ROUTE_PATHS[reversalRouteEntry.detailRouteKey].replace(
+                    ':documentId',
+                    document.reversalOfDocumentId,
+                  )}
+                  className="font-medium text-foreground underline underline-offset-4"
+                >
+                  عرض السند الأصلي
+                </Link>
+              </p>
+            ) : null}
+          </div>
+        ) : null}
         {timelineSlot}
       </ContentCard>
     </div>
@@ -961,6 +1023,10 @@ function DocumentDetailPage({
         })
         .then(
           () => {
+            // For Reverse the returned compensating id is deliberately not
+            // cached locally: the mutation's scoped invalidation refetches
+            // this detail, whose `reversedByDocumentId` is the authoritative,
+            // reload-persisted link the body renders.
             delete idempotencyKeysRef.current[action]
           },
           (error: unknown) => {

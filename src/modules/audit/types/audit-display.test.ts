@@ -10,13 +10,19 @@ import {
   getAuditFieldDisplay,
   toAuditEntityFilter,
   toAuditEntryDisplay,
+  toAuditRowAccessibleName,
 } from './audit-display'
 
 /**
  * The backend's closed action vocabulary, one entry per constant declared by
- * `Domain/AuditLogs/AuditActions.cs` (24 constants, no others).
+ * `Domain/AuditLogs/AuditActions.cs` (27 constants, no others).
+ *
+ * Mirrored by hand because the backend source is a different repository: an
+ * action added there must be added to `AUDIT_ACTION_LABELS_AR` and here in the
+ * same change, or the table silently degrades that row to a raw code.
  */
 const BACKEND_AUDIT_ACTIONS = [
+  'AccessDenied',
   'Activate',
   'Add',
   'Assign',
@@ -31,6 +37,7 @@ const BACKEND_AUDIT_ACTIONS = [
   'Logout',
   'Move',
   'Post',
+  'Reactivate',
   'RecordActual',
   'Reject',
   'Remove',
@@ -40,6 +47,7 @@ const BACKEND_AUDIT_ACTIONS = [
   'Start',
   'Submit',
   'TokenRefresh',
+  'Unlink',
   'Update',
 ] as const
 
@@ -109,6 +117,21 @@ describe('audit display mapping', () => {
     ).toBe(DEFAULT_REDACTION_REASON_AR)
   })
 
+  // FQ18 F-02. A plain object lookup also reads inherited keys, so
+  // `constructor` used to resolve to Object's function instead of the Arabic
+  // fallback (the summary path already guarded with Object.hasOwn).
+  it('never resolves an inherited key as an entry redaction reason', () => {
+    for (const reason of ['constructor', 'toString', 'hasOwnProperty']) {
+      expect(toAuditEntryDisplay({ ...ENTRY, redactionReason: reason }).redactionReasonAr).toBe(
+        DEFAULT_REDACTION_REASON_AR,
+      )
+    }
+    // The control: an own key still translates.
+    expect(toAuditEntryDisplay(ENTRY).redactionReasonAr).toBe(
+      'القيمة محجوبة لارتباطها ببيانات اعتماد سرية.',
+    )
+  })
+
   it('prefers the server Arabic label and keeps an unratified code raw', () => {
     expect(getAuditActionDisplay('Update', 'تعديل')).toEqual({ isKnown: true, text: 'تعديل' })
     expect(getAuditActionDisplay('Post')).toEqual({ isKnown: true, text: 'ترحيل' })
@@ -148,6 +171,24 @@ describe('audit display mapping', () => {
     for (const action of REMOVED_AUDIT_ACTIONS) {
       expect(getAuditActionDisplay(action)).toEqual({ isKnown: false, text: action })
     }
+  })
+
+  it('speaks the actions the server vocabulary gained last', () => {
+    // The server has no Arabic label for these three, so the frontend table is
+    // the only Arabic source; the wording follows the product's own terms.
+    expect(getAuditActionDisplay('Reactivate')).toEqual({ isKnown: true, text: 'إعادة تفعيل' })
+    expect(getAuditActionDisplay('Unlink')).toEqual({ isKnown: true, text: 'فصل ارتباط' })
+    expect(getAuditActionDisplay('AccessDenied')).toEqual({ isKnown: true, text: 'رفض وصول' })
+  })
+
+  it('names a row by what it shows, falling back to the audit log id', () => {
+    const named = toAuditRowAccessibleName(HEADER)
+    expect(named).toContain('تعديل')
+    expect(named).toContain(`WarehouseDocument ${HEADER.entityId}`)
+
+    const withoutEntity = toAuditRowAccessibleName({ ...HEADER, entityId: '' })
+    expect(withoutEntity).toContain(HEADER.id)
+    expect(withoutEntity).not.toContain('WarehouseDocument')
   })
 
   it('creates entity-only correlation filters without deriving audit content from current state', () => {

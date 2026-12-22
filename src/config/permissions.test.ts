@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { isPermissionCode, PERMISSION_CODES, type PermissionCode } from '@/config/permissions'
 
 describe('Permission vocabulary (D-RBAC-01)', () => {
-  it('exposes exactly the 32 v1 codes from the matrix', () => {
-    expect(PERMISSION_CODES).toHaveLength(32)
+  it('exposes the 32 v1 codes from the matrix plus the FQ12 Transfer opt-in', () => {
+    expect(PERMISSION_CODES).toHaveLength(33)
     expect(PERMISSION_CODES).toEqual([
       'catalog.view',
       'catalog.manage',
@@ -20,6 +20,9 @@ describe('Permission vocabulary (D-RBAC-01)', () => {
       'document.update',
       'document.submit',
       'document.post',
+      // FQ12: the opt-in Site transfer approval code the backend catalog now
+      // serves (document.transfer.post) — a vocabulary entry, never a grant.
+      'document.transfer.post',
       'document.reject',
       'document.revise',
       'document.cancel',

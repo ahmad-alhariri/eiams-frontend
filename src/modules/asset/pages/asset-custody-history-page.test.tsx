@@ -107,6 +107,42 @@ describe('AssetCustodyHistoryPage (e19-t08)', () => {
     expect(screen.getByText('حفظ تشغيلي')).toBeInTheDocument()
   })
 
+  it('renders a null-holder row with the holder type only and no exposed id', async () => {
+    // Server-valid null row: `Guid? HolderId` / `Guid? IssueDocumentId`,
+    // nulled when the holder identity or issue document is outside the
+    // caller's visible scope. The Arabic holder type and custody kind still
+    // render; with no id there is no shortened identifier, no title, and no
+    // document link.
+    server.use(
+      http.get(`${API_BASE_URL}/assets/:assetId/custody-timeline`, () =>
+        okJson([
+          {
+            assetId: ASSET_ID,
+            custodyId: fixtureUuid(63),
+            custodyKind: 'Personal',
+            fromUtc: '2026-09-01T08:00:00.000Z',
+            toUtc: '2026-09-15T08:00:00.000Z',
+            holderId: null,
+            holderType: 'Employee',
+            issueDocumentId: null,
+            returnDocumentId: null,
+            rowVersion: 1,
+            status: 'Closed',
+          },
+        ]),
+      ),
+    )
+    renderPage()
+
+    const holder = await screen.findByText('موظف')
+    // No secondary shortened id and no `title` tooltip without an id.
+    expect(holder.textContent).toBe('موظف')
+    expect(holder).not.toHaveAttribute('title')
+    expect(screen.getByText('حفظ شخصي')).toBeInTheDocument()
+    expect(document.body.textContent).not.toContain('null')
+    expect(document.body.textContent).not.toContain(fixtureUuid(63))
+  })
+
   it('shows the read-only notice and no mutation actions', async () => {
     useCustodyTimelineHandler()
     renderPage()

@@ -14,7 +14,6 @@ import { dataTableFeatures } from '@/shared/ui/data-table'
 import { DataTableServer } from '@/shared/ui/data-table-server'
 import { AsyncSelect } from '@/shared/ui/async-select'
 import { ExportButton } from '@/modules/reports/components/export-button'
-import { PrintButton } from '@/shared/ui/print-button'
 import { formatDateTime, formatNumber } from '@/shared/utils/format'
 import { pageRows } from '@/shared/utils/table-data'
 
@@ -120,7 +119,7 @@ function InventoryBalanceReportTableImpl() {
         title="تقرير أرصدة المخزون"
         subtitle="ملخص لكل مادة ضمن نطاق العمل الحالي. تُنفَّذ التصفية والترقيم في الخادم."
         toolbar={
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <div className="flex min-w-44 flex-col gap-2 text-sm font-medium text-foreground">
               <span>المستودع</span>
               <AsyncSelect
@@ -133,12 +132,12 @@ function InventoryBalanceReportTableImpl() {
               />
             </div>
 
-            {/* Report actions — D-RPT-03 §6 informal print + §3 export */}
+            {/* Report actions — D-RPT-03 §3 formal CSV export; the §6 interim
+                print bridge is retired now that the formal export is live. */}
             <div className="flex items-center gap-1" role="toolbar" aria-label="إجراءات التقرير">
-              <PrintButton aria-label="طباعة تقرير أرصدة المخزون" />
               <ExportButton
                 reportType="inventory"
-                requiredPermission="inventory.view"
+                requiredPermission="report.view"
                 filters={{
                   ...(warehouseId === undefined ? {} : { warehouseId }),
                   ...(search.trim() === '' ? {} : { search: search.trim() }),

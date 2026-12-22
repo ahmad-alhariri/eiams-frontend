@@ -179,6 +179,73 @@ describe('StockMovementsPage', () => {
     expect(screen.queryByRole('option', { name: /إرجاع/ })).not.toBeInTheDocument()
   })
 
+  it('qualifies opposite-effect adjustment rows while keeping literal filter labels and API value', async () => {
+    const user = userEvent.setup()
+    const requests: Record<string, string>[] = []
+    const movements = [
+      // Real AXI case: a compensating `AdjustmentIn` with delta -2 is not an increase.
+      createMovement({
+        id: '00000000-0000-4000-8000-000000000201',
+        movementType: 'AdjustmentIn',
+        quantityDelta: -2,
+      }),
+      createMovement({
+        id: '00000000-0000-4000-8000-000000000202',
+        movementType: 'AdjustmentOut',
+        quantityDelta: 3,
+      }),
+      createMovement({
+        id: '00000000-0000-4000-8000-000000000203',
+        movementType: 'AdjustmentIn',
+        quantityDelta: 5,
+      }),
+      createMovement({
+        id: '00000000-0000-4000-8000-000000000204',
+        movementType: 'AdjustmentOut',
+        quantityDelta: -4,
+      }),
+      createMovement({
+        id: '00000000-0000-4000-8000-000000000205',
+        movementType: 'AdjustmentIn',
+        quantityDelta: 0,
+      }),
+      createMovement({
+        id: '00000000-0000-4000-8000-000000000206',
+        movementType: 'Receipt',
+        quantityDelta: -1,
+      }),
+    ]
+    server.use(
+      http.get(`${API_BASE_URL}/inventory/movements`, ({ request }) => {
+        requests.push(Object.fromEntries(new URL(request.url).searchParams))
+        return okPageJson(movements, {
+          page: 1,
+          pageSize: 10,
+          totalCount: movements.length,
+          totalPages: 1,
+        })
+      }),
+    )
+
+    render(<StockMovementsPage />, { wrapper: createWrapper() })
+
+    expect(await screen.findByText('تسوية بالزيادة (أثرها نقص في الرصيد)')).toBeInTheDocument()
+    expect(screen.getByText('تسوية بالنقص (أثرها زيادة في الرصيد)')).toBeInTheDocument()
+    // Normal-sign adjustments (plus the zero-delta control) keep the literal label.
+    expect(screen.getAllByText('تسوية بالزيادة')).toHaveLength(2)
+    expect(screen.getAllByText('تسوية بالنقص')).toHaveLength(1)
+    // Other movement types are unaffected by the qualifier.
+    expect(screen.getByText('استلام')).toBeInTheDocument()
+    expect(screen.queryByText(/عكس|إلغاء|استرداد|مرتبط/)).not.toBeInTheDocument()
+
+    // Filters keep the literal labels, and the API still receives the canonical enum.
+    await user.click(screen.getByRole('combobox', { name: 'تصفية حسب نوع الحركة' }))
+    expect(await screen.findByRole('option', { name: 'تسوية بالزيادة' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'تسوية بالنقص' })).toBeInTheDocument()
+    await user.click(screen.getByRole('option', { name: 'تسوية بالزيادة' }))
+    await waitFor(() => expect(requests.at(-1)?.['movementType']).toBe('AdjustmentIn'))
+  })
+
   it('renders Arabic RTL date pickers instead of native mm/dd/yyyy inputs', async () => {
     const user = userEvent.setup()
     server.use(

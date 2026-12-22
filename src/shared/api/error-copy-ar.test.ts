@@ -64,3 +64,52 @@ describe('Arabic error copy for the asset and custody write path', () => {
     expect(arabicCopyForCode('SOMETHING_NEW_FROM_THE_API')).toBeNull()
   })
 })
+
+/**
+ * The audit READ path's whole error surface, from `Domain/AuditLogs/
+ * AuditLogErrors.cs` — the codes the list and detail endpoints can put on the
+ * wire: `NotFound` (404), `FilterInvalid` (400), `Unauthorized` (403) and
+ * `NoScopeAssigned` (403).
+ *
+ * The file's other members (and `AuditLogEntryErrors`) guard the server's own
+ * audit WRITES: they describe invariants of the audit trail itself, never a
+ * user-correctable input, so they are deliberately not mapped. The exact-set
+ * assertion below keeps an invented or stale `AUDIT_LOGS_*` key out of the map.
+ */
+const AUDIT_READ_WIRE_CODES = [
+  'AUDIT_LOGS_NOT_FOUND',
+  'AUDIT_LOGS_FILTER_INVALID',
+  'AUDIT_LOGS_UNAUTHORIZED',
+  'AUDIT_LOGS_NO_SCOPE_ASSIGNED',
+] as const
+
+describe('Arabic error copy for the audit read path', () => {
+  it('pins the wire codes this guard covers', () => {
+    expect(AUDIT_READ_WIRE_CODES).toHaveLength(4)
+  })
+
+  it('maps the whole audit read path and nothing else', () => {
+    expect(KNOWN_ERROR_CODES.filter((code) => code.startsWith('AUDIT_LOGS_'))).toEqual(
+      [...AUDIT_READ_WIRE_CODES].sort(),
+    )
+  })
+
+  it.each(AUDIT_READ_WIRE_CODES)('maps the wire code %s to a key of the same name', (code) => {
+    expect(KNOWN_ERROR_CODES, code).toContain(code)
+  })
+
+  it.each(AUDIT_READ_WIRE_CODES)('gives the wire code %s a non-empty Arabic title', (code) => {
+    const copy = arabicCopyForCode(code)
+    expect(copy, `no Arabic copy for ${code}`).not.toBeNull()
+    expect(copy?.titleAr.trim().length ?? 0, code).toBeGreaterThan(0)
+    expect(copy?.titleAr ?? '', code).not.toMatch(/[A-Za-z]/u)
+  })
+
+  it.each(AUDIT_READ_WIRE_CODES)('keeps the wire code %s in the shape the lookup uses', (code) => {
+    expect(normalizeWireErrorCode(code), code).toBe(code)
+  })
+
+  it('keeps the generic fallback for an unmapped audit code', () => {
+    expect(arabicCopyForCode('AUDIT_LOGS_FUTURE_CODE')).toBeNull()
+  })
+})

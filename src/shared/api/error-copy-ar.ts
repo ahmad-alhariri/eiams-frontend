@@ -689,6 +689,22 @@ const DOMAIN: Readonly<Record<string, ArabicErrorCopy>> = {
   // fabricated generic `RESOURCE_NOT_FOUND` that fixtures used to assert, so a 404
   // now names the entity that is actually missing instead of "some resource".
   AUDIT_LOGS_NOT_FOUND: { titleAr: 'لم يتم العثور على سجل التدقيق.', detailAr: null },
+  // The audit READ path's own failures (`Domain/AuditLogs/AuditLogErrors.cs`):
+  // an invalid filter is a 400, a missing permission or an active scope a 403.
+  // Without these entries the screen showed the generic per-status wording,
+  // which never named the audit log or the scope the caller lacks.
+  AUDIT_LOGS_FILTER_INVALID: {
+    titleAr: 'عوامل تصفية سجل التدقيق غير صالحة.',
+    detailAr: 'راجع معرّف السجل ونطاق التاريخ ثم أعد المحاولة.',
+  },
+  AUDIT_LOGS_UNAUTHORIZED: {
+    titleAr: 'لا تملك صلاحية عرض سجلات التدقيق.',
+    detailAr: null,
+  },
+  AUDIT_LOGS_NO_SCOPE_ASSIGNED: {
+    titleAr: 'ليس لديك نطاق صلاحية نشط لعرض سجلات التدقيق.',
+    detailAr: 'تواصل مع مسؤول النظام لإسناد نطاق لك.',
+  },
   ASSETS_NOT_FOUND: { titleAr: 'لم يتم العثور على الأصل.', detailAr: null },
   CUSTODIES_NOT_FOUND: { titleAr: 'لم يتم العثور على العهدة.', detailAr: null },
   // The custody-transfer endpoint answers 404 (NOT 403) for a custody outside

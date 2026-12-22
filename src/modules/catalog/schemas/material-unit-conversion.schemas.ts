@@ -15,9 +15,11 @@ const POSITIVE_NUMBER = z
   .positive('يجب أن يكون عامل التحويل أكبر من صفر.')
 
 /**
- * A conversion carries NO `status`: it is not a suspendable master record and
- * its lifecycle is DELETE, not status change. That is why there is no
+ * A conversion carries NO `status` in this screen: its lifecycle is DELETE,
+ * not status change. That is why there is no
  * `setMaterialUnitConversionStatus` and why this schema has no status field.
+ * The row version is not a form value either: the parent echoes the SELECTED
+ * row's token into the update body.
  */
 export const materialUnitConversionSchema = z.object({
   fromUnitId: z.string('اختر وحدة قياس بديلة صالحة.').uuid('اختر وحدة قياس بديلة صالحة.'),
@@ -43,17 +45,22 @@ export function toCreateMaterialUnitConversionRequest(
 }
 
 /**
- * `PUT .../unit-conversions/{conversionId}` body — `factor` ONLY.
+ * `PUT .../unit-conversions/{conversionId}` body: `factor` plus the conversion
+ * `rowVersion` the read served, echoed as `expectedRowVersion`.
  *
  * Correcting a factor does not re-point the units: changing
  * `fromUnitId`/`toBaseUnitId` means remove-and-add, not update, so those two are
  * dropped here rather than silently ignored by a route that does not bind them.
- * Not versioned, so there is no `existing` parameter to read a token from.
+ * The caller passes the token of the SELECTED conversion row; nothing is
+ * defaulted, because a fabricated version would either be refused with 409 or,
+ * worse, match an unrelated revision.
  */
 export function toUpdateMaterialUnitConversionRequest(
   values: MaterialUnitConversionFormValues,
+  expectedRowVersion: number,
 ): UpdateMaterialUnitConversionRequest {
   return {
     factor: values.factor,
+    expectedRowVersion,
   }
 }
